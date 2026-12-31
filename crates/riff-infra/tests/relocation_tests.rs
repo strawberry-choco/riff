@@ -292,7 +292,10 @@ fn preview_includes_unicode_normalization_different_spelling() {
         Some("vol-identity"),
         "volume identity falls back to the record's last-known identity"
     );
-    assert!(preview.collisions.is_empty());
+    assert_eq!(
+        preview.collisions,
+        [] as [riff_persistence::store::RelocationCollision; 0]
+    );
     assert!(preview.is_confirmable());
 }
 
@@ -708,14 +711,20 @@ fn preview_on_an_empty_store_returns_zero_counts() {
 
     assert_eq!(preview.library_path_id, "lp-empty");
     assert_eq!(preview.volume_identity.as_deref(), Some("vol-empty"));
-    assert!(preview.rewrites.is_empty());
+    assert_eq!(
+        preview.rewrites,
+        [] as [riff_persistence::store::PathRewrite; 0]
+    );
     assert_eq!(preview.track_count, 0);
     assert_eq!(preview.playlist_entry_count, 0);
     assert_eq!(preview.fingerprint_count, 0);
     assert_eq!(preview.fidelity_count, 0);
     assert_eq!(preview.duplicate_edge_count, 0);
     assert_eq!(preview.missing_files, 0);
-    assert!(preview.collisions.is_empty());
+    assert_eq!(
+        preview.collisions,
+        [] as [riff_persistence::store::RelocationCollision; 0]
+    );
     assert!(preview.is_confirmable());
 }
 

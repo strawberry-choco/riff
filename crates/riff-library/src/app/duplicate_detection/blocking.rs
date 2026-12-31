@@ -386,7 +386,10 @@ mod tests {
     fn unrelated_sequences_are_not_candidates() {
         let a = sequence(160, 4);
         let b = sequence(160, 5);
-        assert!(block_tracks(&[track(0, &a), track(1, &b)]).is_empty());
+        assert_eq!(
+            block_tracks(&[track(0, &a), track(1, &b)]),
+            [] as [crate::app::duplicate_detection::blocking::CandidatePair; 0]
+        );
     }
 
     #[test]
@@ -413,7 +416,10 @@ mod tests {
         let a = sequence(160, 7);
         // Fifteen bit flips per hash: a different performance, not a master.
         let b: Vec<u32> = a.iter().map(|&h| h ^ 0x7FFF).collect();
-        assert!(block_tracks(&[track(0, &a), track(1, &b)]).is_empty());
+        assert_eq!(
+            block_tracks(&[track(0, &a), track(1, &b)]),
+            [] as [crate::app::duplicate_detection::blocking::CandidatePair; 0]
+        );
     }
 
     #[test]
@@ -483,6 +489,9 @@ mod tests {
             .find(|&i| band_of(a[i]).is_some())
             .expect("a sampled position exists");
         b[sampled] = a[sampled];
-        assert!(block_tracks(&[track(0, &a), track(1, &b)]).is_empty());
+        assert_eq!(
+            block_tracks(&[track(0, &a), track(1, &b)]),
+            [] as [crate::app::duplicate_detection::blocking::CandidatePair; 0]
+        );
     }
 }

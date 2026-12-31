@@ -742,7 +742,10 @@ fn all_platforms_report_the_same_neutral_volume_and_event_shape() {
     );
 
     // Same volume, same mount: no event.
-    assert!(diff_volumes(&volumes, &volumes).is_empty());
+    assert_eq!(
+        diff_volumes(&volumes, &volumes),
+        [] as [riff_library::domain::VolumeChangeEvent; 0]
+    );
 }
 
 #[test]
@@ -777,7 +780,7 @@ fn system_volume_observer_implements_the_volume_observer_port() {
     let snapshot = observer.snapshot();
     for volume in &snapshot.volumes {
         assert!(!volume.mount_path.as_os_str().is_empty());
-        assert!(!volume.identity.value.is_empty());
+        assert_ne!(volume.identity.value, "");
         if volume.kind == VolumeKind::Network {
             assert_eq!(
                 volume.identity.source,

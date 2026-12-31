@@ -625,7 +625,10 @@ mod tests {
         assert_eq!(report.verified_pairs, 0);
         let commits = mutations.commits();
         assert_eq!(commits.len(), 1);
-        assert!(commits[0].0.is_empty());
+        assert_eq!(
+            commits[0].0,
+            [] as [riff_persistence::fingerprint::DuplicateEdge; 0]
+        );
         assert_eq!(commits[0].1.len(), 1);
     }
 
@@ -791,7 +794,13 @@ mod tests {
         assert_eq!(report.matched, 0);
         assert_eq!(report.edges_committed, 0);
         assert_eq!(report.pending_remaining, 1);
-        assert!(mutations.commits().is_empty());
+        assert_eq!(
+            mutations.commits(),
+            [] as [(
+                std::vec::Vec<riff_persistence::fingerprint::DuplicateEdge>,
+                std::vec::Vec<riff_persistence::track::TrackId>
+            ); 0]
+        );
         let metadata = store.all_fingerprint_metadata().expect("metadata");
         let pending = metadata
             .iter()
@@ -854,7 +863,13 @@ mod tests {
         assert_eq!(report.matched, 0);
         assert_eq!(report.edges_committed, 0);
         assert_eq!(report.pending_remaining, 1);
-        assert!(mutations.commits().is_empty());
+        assert_eq!(
+            mutations.commits(),
+            [] as [(
+                std::vec::Vec<riff_persistence::fingerprint::DuplicateEdge>,
+                std::vec::Vec<riff_persistence::track::TrackId>
+            ); 0]
+        );
         let metadata = store.all_fingerprint_metadata().expect("metadata");
         assert!(
             !metadata
@@ -932,7 +947,13 @@ mod tests {
             &mut |_, _| {},
         );
         assert_eq!(report.matched, 0);
-        assert!(mutations.commits().is_empty());
+        assert_eq!(
+            mutations.commits(),
+            [] as [(
+                std::vec::Vec<riff_persistence::fingerprint::DuplicateEdge>,
+                std::vec::Vec<riff_persistence::track::TrackId>
+            ); 0]
+        );
     }
 
     #[test]

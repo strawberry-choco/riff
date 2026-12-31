@@ -905,7 +905,10 @@ fn batch_upsert_is_atomic_and_an_empty_batch_is_a_no_op() {
         .upsert_fidelity_batch(&[])
         .expect("an empty batch is Ok");
     assert_eq!(generation.current(), 0);
-    assert!(drain_changes(&changes_rx).is_empty());
+    assert_eq!(
+        drain_changes(&changes_rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
 
     let first_a = masked(TrackFidelity {
         analysis_version: 1,
@@ -972,7 +975,10 @@ fn batch_upsert_is_atomic_and_an_empty_batch_is_a_no_op() {
         "the refusal is wrapped by the operation context: {err}"
     );
     assert_eq!(generation.current(), 1);
-    assert!(drain_changes(&changes_rx).is_empty());
+    assert_eq!(
+        drain_changes(&changes_rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
     assert_eq!(
         store
             .track_fidelity(&TrackId(path_b.to_string()))
@@ -1626,7 +1632,10 @@ fn fidelity_generation_and_notice_are_isolated_from_library_and_playlist_mutatio
         .expect("playlist creation works");
     assert_eq!(playlist_gen.current(), 1);
     assert_eq!(fidelity_gen.current(), 1);
-    assert!(drain_changes(&changes_rx).is_empty());
+    assert_eq!(
+        drain_changes(&changes_rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
 
     assert_eq!(
         store
@@ -1662,5 +1671,5 @@ fn fidelity_generation_and_notice_are_isolated_from_library_and_playlist_mutatio
     assert_eq!(fidelity_gen.current(), 2);
     assert_eq!(library_gen.current(), 5);
     assert_eq!(drain_changes(&changes_rx), vec![StoreChanged::Fidelity(2)]);
-    assert!(!playlist.0.is_empty());
+    assert_ne!(playlist.0, "");
 }

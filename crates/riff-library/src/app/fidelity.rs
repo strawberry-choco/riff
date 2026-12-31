@@ -451,7 +451,10 @@ mod tests {
         let mut facts = fullband_facts();
         facts.clipped_samples = 0;
         facts.clipped_runs = 3;
-        assert!(findings(&ready(&facts)).is_empty());
+        assert_eq!(
+            findings(&ready(&facts)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
     }
 
     #[test]
@@ -460,7 +463,10 @@ mod tests {
         facts.codec = AudioCodec::Mp3;
         facts.clipped_samples = 412;
         facts.clipped_runs = 7;
-        assert!(findings(&ready(&facts)).is_empty());
+        assert_eq!(
+            findings(&ready(&facts)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
     }
 
     // --- IntegrityMismatch ---
@@ -484,7 +490,10 @@ mod tests {
     fn missing_checksum_is_a_row_fact_not_an_integrity_finding() {
         let mut facts = fullband_facts();
         facts.integrity = IntegrityOutcome::NoChecksum;
-        assert!(findings(&ready(&facts)).is_empty());
+        assert_eq!(
+            findings(&ready(&facts)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
     }
 
     // --- Truncated ---
@@ -506,7 +515,10 @@ mod tests {
         let mut facts = fullband_facts();
         facts.expected_frames = Some(220_500);
         facts.decoded_frames = 218_295;
-        assert!(findings(&ready(&facts)).is_empty());
+        assert_eq!(
+            findings(&ready(&facts)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
     }
 
     #[test]
@@ -516,14 +528,20 @@ mod tests {
         let mut facts = fullband_facts();
         facts.expected_frames = Some(4_410_000);
         facts.decoded_frames = 4_387_950;
-        assert!(findings(&ready(&facts)).is_empty());
+        assert_eq!(
+            findings(&ready(&facts)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
     }
 
     #[test]
     fn truncated_needs_a_shortfall() {
         let mut facts = fullband_facts();
         facts.decoded_frames = facts.expected_frames.expect("declared");
-        assert!(findings(&ready(&facts)).is_empty());
+        assert_eq!(
+            findings(&ready(&facts)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
     }
 
     #[test]
@@ -532,7 +550,10 @@ mod tests {
         // nothing invented.
         let mut facts = silent_facts();
         facts.integrity = IntegrityOutcome::Verified;
-        assert!(findings(&silent(&facts)).is_empty());
+        assert_eq!(
+            findings(&silent(&facts)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
     }
 
     // --- PossibleTranscode ---
@@ -758,7 +779,10 @@ mod tests {
         let mut at_16 = fullband_facts();
         at_16.bit_depth = Some(16);
         at_16.effective_bit_depth = Some(14);
-        assert!(findings(&ready(&at_16)).is_empty());
+        assert_eq!(
+            findings(&ready(&at_16)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
 
         let mut at_17 = fullband_facts();
         at_17.bit_depth = Some(17);
@@ -771,7 +795,10 @@ mod tests {
         let mut at_17 = fullband_facts();
         at_17.bit_depth = Some(24);
         at_17.effective_bit_depth = Some(17);
-        assert!(findings(&ready(&at_17)).is_empty());
+        assert_eq!(
+            findings(&ready(&at_17)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
 
         let mut at_16 = fullband_facts();
         at_16.bit_depth = Some(24);
@@ -784,18 +811,27 @@ mod tests {
         let mut no_declared = fullband_facts();
         no_declared.bit_depth = None;
         no_declared.effective_bit_depth = Some(16);
-        assert!(findings(&ready(&no_declared)).is_empty());
+        assert_eq!(
+            findings(&ready(&no_declared)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
 
         let mut no_effective = fullband_facts();
         no_effective.bit_depth = Some(24);
         no_effective.effective_bit_depth = None;
-        assert!(findings(&ready(&no_effective)).is_empty());
+        assert_eq!(
+            findings(&ready(&no_effective)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
 
         let mut lossy = fullband_facts();
         lossy.codec = AudioCodec::Aac;
         lossy.bit_depth = Some(24);
         lossy.effective_bit_depth = Some(16);
-        assert!(findings(&ready(&lossy)).is_empty());
+        assert_eq!(
+            findings(&ready(&lossy)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
     }
 
     // --- Unreadable and status handling ---
@@ -877,7 +913,10 @@ mod tests {
     #[test]
     fn a_clean_silent_row_invents_no_number_and_fires_nothing() {
         let facts = silent_facts();
-        assert!(findings(&silent(&facts)).is_empty());
+        assert_eq!(
+            findings(&silent(&facts)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
         assert_eq!(finding_mask(&silent(&facts)), 0);
     }
 

@@ -324,7 +324,7 @@ mod tests {
             started.elapsed() < Duration::from_secs(1),
             "a stop raised on the observed lever aborts the chunk wait promptly"
         );
-        assert!(found.is_empty());
+        assert_eq!(found, [] as [std::path::PathBuf; 0]);
     }
 
     #[test]

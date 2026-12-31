@@ -945,7 +945,10 @@ mod tests {
             "the targeted report carries a clean skip reason, not an analysis failure"
         );
         assert!(targeted_calls.lock().unwrap().is_empty());
-        assert!(targeted_store.batches().is_empty());
+        assert_eq!(
+            targeted_store.batches(),
+            [] as [std::vec::Vec<riff_persistence::fidelity::TrackFidelity>; 0]
+        );
     }
 
     #[test]
@@ -1241,6 +1244,10 @@ mod tests {
         assert!(!report.cancelled);
         assert_eq!(report.first_failure, None);
         assert!(analyze_calls.lock().unwrap().is_empty());
+        assert_eq!(
+            store.batches(),
+            [] as [std::vec::Vec<riff_persistence::fidelity::TrackFidelity>; 0]
+        );
         assert_eq!(
             *progress.lock().unwrap(),
             [(0, 0)],

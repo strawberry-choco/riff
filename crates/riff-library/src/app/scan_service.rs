@@ -1131,7 +1131,10 @@ mod tests {
                 trigger: ScanTrigger::Automatic,
             }]
         );
-        assert!(service.poll().is_empty());
+        assert_eq!(
+            service.poll(),
+            [] as [crate::app::scan_service::ScanOutcome; 0]
+        );
     }
 
     #[test]
@@ -1996,7 +1999,10 @@ mod tests {
         wait_until("root token cascade clears the waiting root", || {
             !service.is_scanning(&root)
         });
-        assert!(service.poll().is_empty());
+        assert_eq!(
+            service.poll(),
+            [] as [crate::app::scan_service::ScanOutcome; 0]
+        );
         assert_eq!(walked.load(Ordering::SeqCst), 0);
         stop.store(true, Ordering::Relaxed);
         assert!(join_within(handle, TEST_TIMEOUT), "coordinator joins");
@@ -2215,7 +2221,10 @@ mod tests {
         wait_until("cancel unblocks the permit wait promptly", || {
             !service.is_scanning(&root)
         });
-        assert!(service.poll().is_empty());
+        assert_eq!(
+            service.poll(),
+            [] as [crate::app::scan_service::ScanOutcome; 0]
+        );
         assert_eq!(walked.load(Ordering::SeqCst), 0);
 
         let second = PathBuf::from("/music/zero-stop");

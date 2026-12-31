@@ -1323,7 +1323,13 @@ mod tests {
         wired.service.submit(FingerprintCommand::RunPass);
         wait_until_running(&wired.service);
         thread::sleep(Duration::from_millis(50));
-        assert!(mutations.match_batches().is_empty());
+        assert_eq!(
+            mutations.match_batches(),
+            [] as [(
+                std::vec::Vec<riff_persistence::fingerprint::DuplicateEdge>,
+                std::vec::Vec<riff_persistence::track::TrackId>
+            ); 0]
+        );
         let started = Instant::now();
         wired.service.cancel();
         let report = wait_outcome(&wired.service);
@@ -1333,7 +1339,13 @@ mod tests {
             started.elapsed() < Duration::from_secs(1),
             "cancelling a permit wait returns promptly"
         );
-        assert!(mutations.match_batches().is_empty());
+        assert_eq!(
+            mutations.match_batches(),
+            [] as [(
+                std::vec::Vec<riff_persistence::fingerprint::DuplicateEdge>,
+                std::vec::Vec<riff_persistence::track::TrackId>
+            ); 0]
+        );
         wired.shutdown();
     }
 
@@ -1345,7 +1357,13 @@ mod tests {
         wired.service.submit(FingerprintCommand::RunPass);
         wait_until_running(&wired.service);
         thread::sleep(Duration::from_millis(50));
-        assert!(mutations.match_batches().is_empty());
+        assert_eq!(
+            mutations.match_batches(),
+            [] as [(
+                std::vec::Vec<riff_persistence::fingerprint::DuplicateEdge>,
+                std::vec::Vec<riff_persistence::track::TrackId>
+            ); 0]
+        );
 
         let started = Instant::now();
         let handle = wired.handle;
@@ -1381,7 +1399,13 @@ mod tests {
         wired.service.submit(FingerprintCommand::RunPass);
         wait_until_running(&wired.service);
         thread::sleep(Duration::from_millis(50));
-        assert!(mutations.match_batches().is_empty());
+        assert_eq!(
+            mutations.match_batches(),
+            [] as [(
+                std::vec::Vec<riff_persistence::fingerprint::DuplicateEdge>,
+                std::vec::Vec<riff_persistence::track::TrackId>
+            ); 0]
+        );
         let started = Instant::now();
         wired.service_token.cancel();
         let report = wait_outcome(&wired.service);
@@ -1390,7 +1414,13 @@ mod tests {
             started.elapsed() < Duration::from_secs(1),
             "cancelling the service token returns promptly"
         );
-        assert!(mutations.match_batches().is_empty());
+        assert_eq!(
+            mutations.match_batches(),
+            [] as [(
+                std::vec::Vec<riff_persistence::fingerprint::DuplicateEdge>,
+                std::vec::Vec<riff_persistence::track::TrackId>
+            ); 0]
+        );
         wired.shutdown();
     }
 }

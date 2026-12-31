@@ -58,8 +58,8 @@ fn fingerprint_is_independent_of_missing_or_wrong_tags() {
         panic!("a six-second WAV should produce a ready fingerprint, got {first:?}");
     };
     assert_eq!(untagged.algorithm_version, CURRENT_ALGORITHM_VERSION);
-    assert!(!untagged.raw.is_empty());
-    assert!(!untagged.compressed.is_empty());
+    assert_ne!(untagged.raw, [] as [u32; 0]);
+    assert_ne!(untagged.compressed, [] as [u8; 0]);
     assert!(untagged.duration >= std::time::Duration::from_secs(5));
     assert_eq!(
         fingerprinter

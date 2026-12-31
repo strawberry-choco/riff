@@ -355,7 +355,10 @@ mod issue05_fidelity_events {
         );
 
         let _ = tx.send(StoreChanged::Fidelity(2));
-        assert!(f.events_at(start + Duration::from_millis(10)).is_empty());
+        assert_eq!(
+            f.events_at(start + Duration::from_millis(10)),
+            [] as [crate::app::events::BackendEvent; 0]
+        );
         assert!(
             f.events_at(start + Duration::from_millis(200)).is_empty(),
             "the pending generation survives empty drains inside the window"
@@ -380,6 +383,10 @@ mod issue05_fidelity_events {
         );
 
         let _ = tx.send(StoreChanged::Library(2));
+        assert_eq!(
+            f.events_at(start + Duration::from_millis(10)),
+            [] as [crate::app::events::BackendEvent; 0]
+        );
         assert_eq!(
             f.events_at(start + BackendEvents::COALESCE_WINDOW),
             vec![BackendEvent::LibraryChanged { generation: 2 }]

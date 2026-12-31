@@ -1240,6 +1240,10 @@ mod tests {
             vec![TrackId("music/online.flac".to_string())]
         );
         assert_eq!(
+            selection.to_match,
+            [] as [riff_persistence::track::TrackId; 0]
+        );
+        assert_eq!(
             selection.skipped, 1,
             "unavailable root is skipped, not classified"
         );
@@ -1585,7 +1589,10 @@ mod tests {
         assert_eq!(report.fingerprinted, 0);
         assert_eq!(report.skipped, 2);
         assert_eq!(report.match_pending, 1);
-        assert!(wired.mutations.batches().is_empty());
+        assert_eq!(
+            wired.mutations.batches(),
+            [] as [std::vec::Vec<riff_persistence::fingerprint::FingerprintWrite>; 0]
+        );
     }
 
     #[test]
@@ -1660,8 +1667,11 @@ mod tests {
 
         assert_eq!(report.failed, 1);
         assert_eq!(report.fingerprinted, 0);
-        assert!(wired.fingerprinter.calls().is_empty());
-        assert!(wired.mutations.batches().is_empty());
+        assert_eq!(wired.fingerprinter.calls(), [] as [std::string::String; 0]);
+        assert_eq!(
+            wired.mutations.batches(),
+            [] as [std::vec::Vec<riff_persistence::fingerprint::FingerprintWrite>; 0]
+        );
         assert!(
             report
                 .first_failure
@@ -1703,8 +1713,11 @@ mod tests {
         handle.join().expect("worker ends");
         assert!(report.cancelled);
         assert_eq!(report.fingerprinted, 0);
-        assert!(gate.calls().is_empty());
-        assert!(mutations.batches().is_empty());
+        assert_eq!(gate.calls(), [] as [std::string::String; 0]);
+        assert_eq!(
+            mutations.batches(),
+            [] as [std::vec::Vec<riff_persistence::fingerprint::FingerprintWrite>; 0]
+        );
     }
 
     #[test]
@@ -1950,7 +1963,13 @@ mod tests {
         handle.join().expect("worker ends");
         assert!(report.cancelled);
         assert_eq!(report.matched, 0);
-        assert!(mutations.match_batches().is_empty());
+        assert_eq!(
+            mutations.match_batches(),
+            [] as [(
+                std::vec::Vec<riff_persistence::fingerprint::DuplicateEdge>,
+                std::vec::Vec<riff_persistence::track::TrackId>
+            ); 0]
+        );
     }
 
     #[test]
@@ -1972,7 +1991,13 @@ mod tests {
         assert_eq!(report.fingerprinted, 1);
         assert_eq!(report.match_pending, 1, "the ready row awaits the next run");
         assert_eq!(report.matched, 0);
-        assert!(wired.mutations.match_batches().is_empty());
+        assert_eq!(
+            wired.mutations.match_batches(),
+            [] as [(
+                std::vec::Vec<riff_persistence::fingerprint::DuplicateEdge>,
+                std::vec::Vec<riff_persistence::track::TrackId>
+            ); 0]
+        );
     }
 
     #[test]

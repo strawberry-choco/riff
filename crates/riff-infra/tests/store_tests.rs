@@ -11528,17 +11528,15 @@ fn ready_fingerprints_streams_only_current_ready_rows_with_keyset_paging() {
     );
     assert_eq!(second[0].fingerprint, b"bb");
 
-    assert!(
+    assert_eq!(
         store
             .ready_fingerprints(1, Some(&TrackId(b.to_string())), 10)
-            .expect("past the end")
-            .is_empty()
+            .expect("past the end"),
+        [] as [riff_persistence::fingerprint::StoredFingerprint; 0]
     );
-    assert!(
-        store
-            .ready_fingerprints(1, None, 0)
-            .expect("zero limit")
-            .is_empty()
+    assert_eq!(
+        store.ready_fingerprints(1, None, 0).expect("zero limit"),
+        [] as [riff_persistence::fingerprint::StoredFingerprint; 0]
     );
     assert_eq!(
         store
@@ -12084,11 +12082,11 @@ fn clear_under_removes_only_the_root_fingerprints_and_cascades_their_edges() {
             .expect("clear parent root"),
         1
     );
-    assert!(
+    assert_eq!(
         store
             .fingerprint_metadata_under(std::path::Path::new("m:\\outer"))
-            .expect("scoped metadata")
-            .is_empty()
+            .expect("scoped metadata"),
+        [] as [riff_persistence::fingerprint::FingerprintMetadata; 0]
     );
     assert!(
         store.duplicate_edges().expect("edges").is_empty(),
@@ -12179,11 +12177,9 @@ fn clear_under_matches_like_metacharacters_and_bare_roots_literally() {
         remaining_before,
         "the bare root clears every remaining fingerprint on the drive"
     );
-    assert!(
-        store
-            .all_fingerprint_metadata()
-            .expect("metadata")
-            .is_empty()
+    assert_eq!(
+        store.all_fingerprint_metadata().expect("metadata"),
+        [] as [riff_persistence::fingerprint::FingerprintMetadata; 0]
     );
 }
 
@@ -12245,7 +12241,10 @@ fn library_lifecycle_sweeps_cascade_fingerprints_and_edges_without_a_fingerprint
             .is_empty(),
         "clear_library cascades every fingerprint"
     );
-    assert!(store.duplicate_edges().expect("edges").is_empty());
+    assert_eq!(
+        store.duplicate_edges().expect("edges"),
+        [] as [riff_persistence::fingerprint::DuplicateEdge; 0]
+    );
     assert_eq!(
         fingerprint_gen.current(),
         fingerprint_before,
@@ -12760,11 +12759,11 @@ fn clear_under_and_bounded_incremental_vacuum_reclaim_disk_after_checkpoint() {
         1,
         "the sibling edge persists across reopen after vacuum"
     );
-    assert!(
+    assert_eq!(
         reopened
             .fingerprint_metadata_under(std::path::Path::new(cleared_root))
-            .expect("reopened cleared metadata")
-            .is_empty()
+            .expect("reopened cleared metadata"),
+        [] as [riff_persistence::fingerprint::FingerprintMetadata; 0]
     );
 }
 
@@ -12948,7 +12947,7 @@ mod library_path_record_and_path_key_tests {
         assert_eq!(added.kind, LibraryPathKind::Local);
         assert_eq!(added.identity_source, VolumeIdentitySource::LocalPath);
         assert!(!added.forgotten);
-        assert!(!added.label.is_empty());
+        assert_ne!(added.label, "");
 
         reopened
             .save_library_paths(&[PathBuf::from("/music")])
@@ -13106,7 +13105,7 @@ mod library_path_record_and_path_key_tests {
             orphan.path_policy,
             riff_infra::store::platform_default_policy()
         );
-        assert!(!orphan.id.is_empty());
+        assert_ne!(orphan.id, "");
         assert!(!orphan.forgotten);
     }
 
@@ -13227,7 +13226,7 @@ mod library_path_record_and_path_key_tests {
             after.library_path_records.is_empty(),
             "the root's record is deleted even when spelled with different case/Unicode"
         );
-        assert!(after.library_paths.is_empty());
+        assert_eq!(after.library_paths, [] as [std::path::PathBuf; 0]);
         let raw_path_rows: Vec<String> = store
             .with_connection(|conn| {
                 let mut stmt = conn.prepare("SELECT path FROM library_paths")?;
@@ -13393,11 +13392,11 @@ mod library_path_record_and_path_key_tests {
             1,
             "clear removes exactly the policy-matching root's rows"
         );
-        assert!(
+        assert_eq!(
             store
                 .fingerprint_metadata_under(std::path::Path::new("/volumes/case/music"))
-                .expect("cleared metadata")
-                .is_empty()
+                .expect("cleared metadata"),
+            [] as [riff_persistence::fingerprint::FingerprintMetadata; 0]
         );
         assert_eq!(
             store

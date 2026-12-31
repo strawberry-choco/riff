@@ -2688,7 +2688,10 @@ mod tests {
         // Neither the session lock nor the settings lock was poisoned.
         assert!(!store.is_poisoned());
         assert!(!session.is_poisoned());
-        assert!(!session.lock_or_recover().library_paths.records.is_empty());
+        assert_ne!(
+            session.lock_or_recover().library_paths.records,
+            [] as [riff_persistence::store::LibraryPathRecord; 0]
+        );
     }
 
     #[test]

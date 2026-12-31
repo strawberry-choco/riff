@@ -1013,7 +1013,10 @@ fn commit_refuses_stale_preview_when_track_set_changes() {
         generation_values(&library_gen, &playlist_gen, &fingerprint_gen, &fidelity_gen),
         before_generations
     );
-    assert!(drain_changes(&rx).is_empty());
+    assert_eq!(
+        drain_changes(&rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
 }
 
 #[test]
@@ -1048,7 +1051,10 @@ fn commit_refuses_stale_preview_when_counts_change() {
         generation_values(&library_gen, &playlist_gen, &fingerprint_gen, &fidelity_gen),
         before_generations
     );
-    assert!(drain_changes(&rx).is_empty());
+    assert_eq!(
+        drain_changes(&rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
 }
 
 #[test]
@@ -1092,7 +1098,10 @@ fn commit_refuses_changed_record_policy_after_preview() {
         generation_values(&library_gen, &playlist_gen, &fingerprint_gen, &fidelity_gen),
         before_generations
     );
-    assert!(drain_changes(&rx).is_empty());
+    assert_eq!(
+        drain_changes(&rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
 }
 
 #[test]
@@ -1136,7 +1145,10 @@ fn commit_refuses_changed_record_root_after_preview() {
         generation_values(&library_gen, &playlist_gen, &fingerprint_gen, &fidelity_gen),
         before_generations
     );
-    assert!(drain_changes(&rx).is_empty());
+    assert_eq!(
+        drain_changes(&rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
 }
 
 #[test]
@@ -1182,7 +1194,10 @@ fn commit_refuses_changed_record_volume_identity() {
         generation_values(&library_gen, &playlist_gen, &fingerprint_gen, &fidelity_gen),
         before_generations
     );
-    assert!(drain_changes(&rx).is_empty());
+    assert_eq!(
+        drain_changes(&rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
 }
 
 #[test]
@@ -1219,7 +1234,10 @@ fn commit_refuses_changed_candidate_volume_identity() {
         generation_values(&library_gen, &playlist_gen, &fingerprint_gen, &fidelity_gen),
         before_generations
     );
-    assert!(drain_changes(&rx).is_empty());
+    assert_eq!(
+        drain_changes(&rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
 }
 
 #[test]
@@ -1258,7 +1276,10 @@ fn commit_refuses_changed_record_identity_when_preview_had_no_expected_identity(
     assert!(message.contains("vol-123"), "{message}");
     assert!(message.contains("vol-new"), "{message}");
     assert_eq!(store_snapshot(&store), snapshot);
-    assert!(drain_changes(&rx).is_empty());
+    assert_eq!(
+        drain_changes(&rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
 }
 
 #[test]
@@ -1297,7 +1318,10 @@ fn commit_refuses_collision_outside_the_relocation_set() {
         generation_values(&library_gen, &playlist_gen, &fingerprint_gen, &fidelity_gen),
         before_generations
     );
-    assert!(drain_changes(&rx).is_empty());
+    assert_eq!(
+        drain_changes(&rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
 }
 
 #[test]
@@ -1332,7 +1356,10 @@ fn commit_refuses_destination_occupied_after_preview() {
         generation_values(&library_gen, &playlist_gen, &fingerprint_gen, &fidelity_gen),
         before_generations
     );
-    assert!(drain_changes(&rx).is_empty());
+    assert_eq!(
+        drain_changes(&rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
 }
 
 #[test]
@@ -1371,7 +1398,10 @@ fn commit_refuses_second_commit_of_the_same_plan() {
         generation_values(&library_gen, &playlist_gen, &fingerprint_gen, &fidelity_gen),
         before_generations
     );
-    assert!(drain_changes(&rx).is_empty());
+    assert_eq!(
+        drain_changes(&rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
     assert_eq!(
         store
             .existing_track_ids(&[TrackId(new_a.to_string()), TrackId(new_b.to_string())])
@@ -1428,7 +1458,10 @@ fn commit_forced_transaction_failure_rolls_back_every_path() {
         generation_values(&library_gen, &playlist_gen, &fingerprint_gen, &fidelity_gen),
         before_generations
     );
-    assert!(drain_changes(&rx).is_empty());
+    assert_eq!(
+        drain_changes(&rx),
+        [] as [riff_library::domain::StoreChanged; 0]
+    );
     let present = store
         .existing_track_ids(&[
             TrackId(track_a.to_string()),

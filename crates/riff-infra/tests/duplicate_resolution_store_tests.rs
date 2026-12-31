@@ -54,7 +54,10 @@ fn ignored_pairs_persist_restore_and_cascade_with_the_track() {
         "a repeated ignore is a no-op"
     );
     assert_eq!(store.restore_duplicate_pairs(&pairs).expect("restore"), 1);
-    assert!(store.duplicate_ignores().expect("list").is_empty());
+    assert_eq!(
+        store.duplicate_ignores().expect("list"),
+        [] as [(riff_library::domain::TrackId, riff_library::domain::TrackId); 0]
+    );
 
     store.ignore_duplicate_pairs(&pairs).expect("re-ignore");
     assert_eq!(

@@ -7,8 +7,6 @@
 //! `riff-gui-components`. What stays here reads the app's model or its
 //! translation helper.
 
-pub mod loading;
-
 /// The shared surface every dropdown and the calendar float on: a filled,
 /// bordered, rounded panel, so a popup reads as a layer above the page
 /// instead of blending into it. `popover` and `border` are the theme's own

@@ -22,9 +22,9 @@ use riff_backend::app::state::{BrowseMode, BrowserSelection, LibrarySection};
 use riff_backend::domain::TrackId;
 use riff_backend::domain::messages::LibraryKey;
 
-use crate::components::loading;
-use crate::screens::library::list::{self, Listing, remember_position, restore_position};
-use crate::screens::library::search;
+use crate::library::list::{self, Listing, remember_position, restore_position};
+use crate::library::search;
+use crate::loading;
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::UiState;
 use riff_gui_model::{EntityView, StageKind, StageRows, stage_plan_parts};
@@ -34,46 +34,7 @@ use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
 
-/// The single-list stage's shell: the listing only — the flat stage's shape,
-/// the Folders stage's and the smart-list stages'. The browse sections
-/// compose their own columns in [`stage`].
-pub(crate) fn stage_shell(
-    palette: Signal<riff_gui_theme::Palette>,
-    listing: impl IntoElement,
-) -> impl IntoElement {
-    stage_shell_with_header(palette, None, listing)
-}
-
-/// The same shell with a header strip above the listing: the track stages
-/// pass their sort bar here, so the control sits on the listing's own 12 px
-/// gutter rather than inside the virtual list it heads.
-pub(crate) fn stage_shell_with_header(
-    palette: Signal<riff_gui_theme::Palette>,
-    header: Option<AnyElement>,
-    listing: impl IntoElement,
-) -> impl IntoElement {
-    let column = view().flex_1().flex_col().p(px(tokens::SPACE_LG));
-    let column = match header {
-        Some(header) => column.child(header),
-        None => column,
-    };
-    stage_frame(palette, "library-stage", column.child(listing))
-}
-
-/// The stage frame: the stage content alone. The Properties pane is shell
-/// chrome mounted beside the stage, on every screen, not owned by a stage.
-pub(crate) fn stage_frame(
-    palette: Signal<riff_gui_theme::Palette>,
-    test_id: &'static str,
-    listing: impl IntoElement,
-) -> impl IntoElement {
-    view()
-        .flex_1()
-        .flex_row()
-        .test_id(test_id)
-        .bg(move || palette.get().surface_row)
-        .child(listing)
-}
+use crate::shared::stage_frame;
 
 /// The browse stage: one column per entry of the section's plan, left to
 /// right, beside the inspector. The plan is the same pure
@@ -276,7 +237,7 @@ fn entity_listing(
                     move || state.search.get(),
                     plain,
                     filtered,
-                    move || crate::screens::library::empty_actions(model, state),
+                    move || crate::library::empty_actions(model, state),
                 )
                 .into_element()
             } else {
@@ -325,10 +286,7 @@ fn entity_listing(
 /// One stage's rows out of the pump's per-column batches. A stage whose
 /// read has not landed yet is absent here; callers gate the empty slot on
 /// [`UiState::stage_loaded`] so it paints the loading block instead.
-pub(crate) fn stage_rows(
-    columns: Signal<Arc<[StageRows]>>,
-    stage: &StageKind,
-) -> Arc<[EntityView]> {
+pub fn stage_rows(columns: Signal<Arc<[StageRows]>>, stage: &StageKind) -> Arc<[EntityView]> {
     columns
         .get()
         .iter()
@@ -538,7 +496,7 @@ pub fn select_entity(model: Stored<UiModel>, level: usize, selection: BrowserSel
 /// separator — the store's album identity joined — so the row a click
 /// selects and the selection the session stores are the same bytes.
 #[must_use]
-pub(crate) fn selection_at(stage: &StageKind, key: &str) -> Option<(usize, BrowserSelection)> {
+pub fn selection_at(stage: &StageKind, key: &str) -> Option<(usize, BrowserSelection)> {
     match stage {
         StageKind::ArtistsRoot => Some((0, BrowserSelection::Artist(key.to_owned()))),
         StageKind::AlbumsRoot => {

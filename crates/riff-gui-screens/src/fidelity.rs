@@ -29,7 +29,7 @@ use riff_backend::domain::messages::{
     CommonKey, DetailMessage, FidelityKey, MenusKey, Message, ShellKey,
 };
 
-use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds, FindingLine, FlagsView};
+use crate::fidelity_shared::{self, FidelityRow, FidelityRowIds, FindingLine, FlagsView};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::fidelity::{
     FidelitySceneView, drop_visuals, request_inspection, submit_analysis,
@@ -72,8 +72,8 @@ pub fn pane(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// and unsupported-view `Select track` placeholder is placeholder-only and
 /// stays open on Escape. Failed, analyzing, unanalyzed and inspector
 /// failure/loading states are report content and fold.
-pub(crate) fn shows_report(_model: Stored<UiModel>, state: UiState) -> bool {
-    crate::screens::inspector::supports_right_pane(state) && state.selection.get().is_some()
+pub fn shows_report(_model: Stored<UiModel>, state: UiState) -> bool {
+    crate::inspector::supports_right_pane(state) && state.selection.get().is_some()
 }
 
 /// Select a Track, activate the Fidelity tab, unfold the right pane, and
@@ -142,7 +142,7 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let palette = state.palette;
     // Every read below is tracked so a selection, navigation, revision,
     // palette or pane-state move repaints the body.
-    let supported = crate::screens::inspector::supports_right_pane(state);
+    let supported = crate::inspector::supports_right_pane(state);
     let selection = state.selection.get();
     let analysis = state.fidelity_analysis.get();
     let inspect = state.fidelity_inspect.get();
@@ -284,7 +284,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
                 .test_id("fidelity-kind"),
         )
         .child(analyze_action(model, state));
-    crate::screens::inspector::right_pane_header(
+    crate::inspector::right_pane_header(
         model,
         state,
         "fidelity-header",
@@ -325,7 +325,7 @@ fn analyze_action(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// action's visibility.
 fn selected_track_present(model: Stored<UiModel>, state: UiState) -> bool {
     let _ = state.library_revision.get();
-    if !crate::screens::inspector::supports_right_pane(state) {
+    if !crate::inspector::supports_right_pane(state) {
         return false;
     }
     let Some(id) = state.selection.get() else {
@@ -365,7 +365,7 @@ fn removed_state(
                     tr(ShellKey::ShortcutsCloseButton),
                     button::Weight::Secondary,
                     button::Density::Dense,
-                    move || crate::screens::inspector::close(model, state),
+                    move || crate::inspector::close(model, state),
                 )
                 .into_element()
             },

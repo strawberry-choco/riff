@@ -24,8 +24,8 @@ use riff_backend::domain::Track;
 use riff_backend::domain::messages::LibraryKey;
 use std::sync::Arc;
 
-use crate::components::loading;
-use crate::screens::library::search;
+use crate::library::search;
+use crate::loading;
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::rows::{row_of, track_row_of};
 use riff_gui_bridge::state::UiState;
@@ -87,7 +87,7 @@ pub fn stage(
             glyph: Icon::ListMusic,
         },
     );
-    crate::screens::library::browse::stage_shell_with_header(
+    crate::shared::stage_shell_with_header(
         state.palette,
         Some(
             riff_gui_bridge::sort::track_header(model, state, Listing::Flat.row_mode())
@@ -157,7 +157,7 @@ pub(crate) fn track_listing(
                     move || state.search.get(),
                     plain,
                     filtered,
-                    move || crate::screens::library::empty_actions(model, state),
+                    move || crate::library::empty_actions(model, state),
                 )
                 .into_element()
             } else {
@@ -278,7 +278,7 @@ pub(crate) fn prefetch_as(
 
 /// Which listing a track stage's window serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Listing {
+pub enum Listing {
     /// The flat All Tracks list (the search query included): rows read the
     /// seam by the window's stamp.
     Flat,
@@ -387,7 +387,7 @@ fn want_covers(model: &mut UiModel, start: usize, end: usize) {
 /// selection — the same window-then-seam read the row bindings take. Runs
 /// under the caller's stored borrow.
 #[must_use]
-pub(crate) fn track_at(model: &mut UiModel, index: usize, kind: Listing) -> Option<Arc<Track>> {
+pub fn track_at(model: &mut UiModel, index: usize, kind: Listing) -> Option<Arc<Track>> {
     model.list_window.row(index).or_else(|| match kind {
         Listing::Flat => model.rt.session_views.track_row(
             model.list_window.query(),
@@ -413,7 +413,7 @@ fn fingerprint(model: &mut UiModel, state: &UiState) -> (String, u8, u64) {
 /// Save the stage's position: every viewability report records the stage's
 /// first viewable row — the egui protocol's per-frame end-section, adapted
 /// to the stage table. Cheap, and the restore below reads it back.
-pub(crate) fn remember_position(
+pub fn remember_position(
     model: Stored<UiModel>,
     state: &UiState,
     slot: &StageKind,
@@ -433,7 +433,7 @@ pub(crate) fn remember_position(
 /// query, the sort or the Library moved behind the position) leaves the
 /// list at the top, the egui reset contract. `armed` is the mount's
 /// one-shot flag, created by the stage component so it dies with it.
-pub(crate) fn restore_position(
+pub fn restore_position(
     model: Stored<UiModel>,
     state: &UiState,
     slot: &StageKind,

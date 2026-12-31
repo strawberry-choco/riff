@@ -67,7 +67,7 @@ fn handler() -> IntentHandler {
                 }
             }
             TrackMenuIntent::EditTags(id) => {
-                crate::screens::inspector::tag_editor::begin(
+                riff_gui_screens::inspector::tag_editor::begin(
                     model,
                     TagEditTarget::Track(id.clone()),
                 );
@@ -76,10 +76,10 @@ fn handler() -> IntentHandler {
                 track::measure_replaygain(model, id.clone());
             }
             TrackMenuIntent::AnalyzeFidelity(id) => {
-                crate::screens::fidelity::analyze_track(model, state, id.clone());
+                riff_gui_screens::fidelity::analyze_track(model, state, id.clone());
             }
             TrackMenuIntent::InspectFidelity(id) => {
-                crate::screens::fidelity::inspect_track(model, state, id.clone());
+                riff_gui_screens::fidelity::inspect_track(model, state, id.clone());
             }
             TrackMenuIntent::RevealInFolder(id) => {
                 crate::platform::duplicate_files::reveal(

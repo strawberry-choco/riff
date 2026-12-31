@@ -71,14 +71,14 @@ pub fn stage(
                 palette,
                 Icon::Folder,
                 tr(LibraryKey::NoFoldersYet),
-                || tr(crate::screens::library::ADD_FOLDER_HINT),
-                move || crate::screens::library::empty_actions(model, state),
+                || tr(crate::library::ADD_FOLDER_HINT),
+                move || crate::library::empty_actions(model, state),
             )
             .into_element()
         },
     )
     .otherwise(move || tree(model, state, tree_ref, focus).into_element());
-    crate::screens::library::browse::stage_shell(palette, listing)
+    crate::shared::stage_shell(palette, listing)
 }
 
 /// The tree: one scrolling region painting the cached target list in display
@@ -405,7 +405,7 @@ fn folder_track_row(
 /// The folder row's press: toggle the expansion (the set signal is the
 /// tree's rebuild trigger) and write the selection — the session field
 /// through the guard, the signal mirror outside the borrow.
-pub(crate) fn toggle_folder(model: Stored<UiModel>, path: PathBuf) {
+pub fn toggle_folder(model: Stored<UiModel>, path: PathBuf) {
     let open = model.with(|m| m.state.folder_open);
     let selected = model.with(|m| m.state.folder_selected);
     model.with(|m| {

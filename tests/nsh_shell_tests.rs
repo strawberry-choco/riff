@@ -1740,9 +1740,9 @@ fn the_shell_restores_the_persisted_frame_at_launch() {
 // --- The N6 list and inspector probes ---------------------------------------
 
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
-use riff_gui::screens::library::list::{PREFETCH_LOOKAHEAD, PREFETCH_LOOKBACK};
 use riff_gui_bridge::rows::{RowFocus, row_of, track_row_of};
 use riff_gui_components::track_row::{RowMode, TrackRowView};
+use riff_gui_screens::library::list::{PREFETCH_LOOKAHEAD, PREFETCH_LOOKBACK};
 
 /// The row-focus predicate the probes hand the row builder: a production
 /// listing gets the shell's `Focus` mapped onto its slot; these probes draw
@@ -1895,7 +1895,7 @@ pub(crate) fn ListProbeApp() -> impl IntoElement {
             button()
                 .test_id("prefetch")
                 .on_press(move || {
-                    riff_gui::screens::library::list::prefetch(
+                    riff_gui_screens::library::list::prefetch(
                         prefetch_model,
                         &prefetch_state,
                         (0, 15),
@@ -2850,7 +2850,7 @@ fn n6_read_cost_probe() {
 
 use riff_backend::app::state::{BrowserSelection, LibrarySession};
 use riff_backend::domain::{Album, Artist, GenreCount};
-use riff_gui::screens::library::search;
+use riff_gui_screens::library::search;
 
 /// The browse probe's store: three artists, four albums, six tracks, two
 /// genres, and a synthetic folder tree — names the tests assert on, in the

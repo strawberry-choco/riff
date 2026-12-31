@@ -6,8 +6,9 @@
 //! The model is `crates/riff-gui-theme/tests/token_sweeps.rs`, adapted to
 //! the nsh vocabulary: this file sweeps **this crate's `src`, the theme
 //! crate's `src`, the components crate's `src`, the view vocabulary
-//! crate's `src`, the bridge crate's `src` and the shell crate's `src`** for
-//! what a reader of the design system must not do —
+//! crate's `src`, the bridge crate's `src`, the shell crate's `src` and the
+//! screens crate's `src`** for what a reader of the design system must not
+//! do —
 //! construct or derive an nsh color, declare a measured dimension of its
 //! own, or set a spacing gap by number. The theme crate's store files
 //! (`riff-gui-theme/src/{palette,tokens,fonts,icons,type_roles,motion}.rs`)
@@ -265,6 +266,11 @@ fn source_lines() -> Vec<(std::path::PathBuf, usize, String)> {
         &manifest.join("..").join("riff-gui-shell").join("src"),
         &mut lines,
     );
+    scan_dir(
+        &EXEMPT_FILES,
+        &manifest.join("..").join("riff-gui-screens").join("src"),
+        &mut lines,
+    );
     lines
 }
 
@@ -488,6 +494,18 @@ fn test_the_scan_covers_the_non_store_sources() {
             .iter()
             .any(|(path, _, _)| path.ends_with("riff-gui-shell/src/layout.rs")),
         "the shell crate's layout module must be among the swept sources"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|(path, _, _)| path.ends_with("riff-gui-screens/src/lib.rs")),
+        "the screens crate's sources must be among the swept sources"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|(path, _, _)| path.ends_with("riff-gui-screens/src/library/list.rs")),
+        "the screens crate's Library family must be among the swept sources"
     );
     assert!(
         lines

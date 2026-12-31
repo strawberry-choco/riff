@@ -96,6 +96,11 @@ riff-gui-bridge = { path = "../riff-gui-bridge" }
 # `Surfaces` value at mount and names no chrome path of its own.
 riff-gui-shell = { path = "../riff-gui-shell" }
 
+# The View surfaces, batch 1: the Library family, the Properties readout and
+# the Fidelity pane. The composition hands them the Stage, the Escape chain
+# and the row activation dispatch.
+riff-gui-screens = { path = "../riff-gui-screens" }
+
 # The one-shot console front end. A library crate the `riff` binary dispatches
 # to when arguments are present; the GUI crates name none of the console's own
 # dependencies (`clap`, `serde_json`) — those belong to `riff-cli`'s manifest.

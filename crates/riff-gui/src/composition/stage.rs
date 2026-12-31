@@ -44,17 +44,18 @@ pub(crate) fn stage(
             crate::screens::playlists::empty_stage(model, state).into_element()
         }
         StageOccupant::Folders => {
-            crate::screens::library::folders::stage(model, state, refs.tree, focus).into_element()
+            riff_gui_screens::library::folders::stage(model, state, refs.tree, focus).into_element()
         }
         StageOccupant::Section(section) => match section {
             LibrarySection::AllTracks => {
-                crate::screens::library::list::stage(model, state, refs.list, focus).into_element()
+                riff_gui_screens::library::list::stage(model, state, refs.list, focus)
+                    .into_element()
             }
-            _ => crate::screens::library::browse::stage(model, state, *section, refs.list, focus)
+            _ => riff_gui_screens::library::browse::stage(model, state, *section, refs.list, focus)
                 .into_element(),
         },
         StageOccupant::Flagged => {
-            crate::screens::library::flagged::screen(model, state, focus).into_element()
+            riff_gui_screens::library::flagged::screen(model, state, focus).into_element()
         }
     }
 }

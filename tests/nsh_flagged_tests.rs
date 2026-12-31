@@ -1110,11 +1110,11 @@ fn CoverageLineProbeApp() -> impl IntoElement {
     let zero = FidelityCoverage::default();
     view()
         .child(
-            text(move || riff_gui::screens::library::flagged::coverage_line(&coverage))
+            text(move || riff_gui_screens::library::flagged::coverage_line(&coverage))
                 .test_id("coverage-line"),
         )
         .child(
-            text(move || riff_gui::screens::library::flagged::coverage_line(&zero))
+            text(move || riff_gui_screens::library::flagged::coverage_line(&zero))
                 .test_id("coverage-line-zero"),
         )
 }

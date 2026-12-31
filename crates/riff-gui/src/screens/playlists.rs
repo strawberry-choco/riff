@@ -55,7 +55,7 @@ pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoE
         },
     );
     let palette = state.palette;
-    crate::screens::library::browse::stage_frame(
+    riff_gui_screens::shared::stage_frame(
         palette,
         "playlist-stage",
         view()
@@ -73,7 +73,7 @@ pub fn stage(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoE
 /// the stage never duplicates it.
 pub fn empty_stage(_model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     let palette = state.palette;
-    crate::screens::library::browse::stage_frame(
+    riff_gui_screens::shared::stage_frame(
         palette,
         "playlists-empty-stage",
         view()

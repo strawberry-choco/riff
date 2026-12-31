@@ -123,7 +123,7 @@ impl Surfaces for AppSurfaces {
     }
 
     fn toggle_folder(&self, model: Stored<UiModel>, path: std::path::PathBuf) {
-        crate::screens::library::folders::toggle_folder(model, path);
+        riff_gui_screens::library::folders::toggle_folder(model, path);
     }
 
     fn queue_refs(&self) -> QueueRefs {
@@ -150,23 +150,23 @@ impl Surfaces for AppSurfaces {
     }
 
     fn inspector_panel(&self, model: Stored<UiModel>, state: UiState) -> AnyElement {
-        crate::screens::inspector::panel(model, state).into_element()
+        riff_gui_screens::inspector::panel(model, state).into_element()
     }
 
     fn inspector_rail(&self, model: Stored<UiModel>, state: UiState, focus: Focus) -> AnyElement {
-        crate::screens::inspector::rail(model, state, focus).into_element()
+        riff_gui_screens::inspector::rail(model, state, focus).into_element()
     }
 
     fn inspector_activate(&self, model: Stored<UiModel>, state: UiState, at: usize) {
-        crate::screens::inspector::activate_at(model, state, at);
+        riff_gui_screens::inspector::activate_at(model, state, at);
     }
 
     fn toggle_properties(&self, model: Stored<UiModel>, state: UiState) {
-        crate::screens::inspector::toggle_properties(model, state);
+        riff_gui_screens::inspector::toggle_properties(model, state);
     }
 
     fn tag_editor_cancel(&self, model: Stored<UiModel>) {
-        crate::screens::inspector::tag_editor::cancel(model);
+        riff_gui_screens::inspector::tag_editor::cancel(model);
     }
 
     fn dismiss_surface(&self, model: Stored<UiModel>, state: UiState) -> bool {
@@ -178,15 +178,15 @@ impl Surfaces for AppSurfaces {
     }
 
     fn search_input(&self, model: Stored<UiModel>, text: &str) {
-        crate::screens::library::search::query_input(model, text);
+        riff_gui_screens::library::search::query_input(model, text);
     }
 
     fn search_escape(&self, model: Stored<UiModel>, search: ElementRef) {
-        crate::screens::library::search::escape(model, search);
+        riff_gui_screens::library::search::escape(model, search);
     }
 
     fn search_retarget(&self, model: Stored<UiModel>, state: UiState) -> bool {
-        crate::screens::library::search::retarget(model, state)
+        riff_gui_screens::library::search::retarget(model, state)
     }
 
     fn open_settings(&self, model: Stored<UiModel>, state: UiState) {
@@ -204,7 +204,7 @@ impl Surfaces for AppSurfaces {
             LeftTab::Duplicates => {
                 crate::screens::duplicate_tracks::pane(model, state, focus).into_element()
             }
-            _ => crate::screens::library::flagged::pane(model, state, focus).into_element(),
+            _ => riff_gui_screens::library::flagged::pane(model, state, focus).into_element(),
         }
     }
 

@@ -14,13 +14,13 @@
 use nsh_core::element::desktop::popup_menu;
 use nsh_core::prelude::*;
 
-use crate::screens::library::list::{self, Listing};
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::intent;
 use riff_gui_bridge::menus::track;
 use riff_gui_bridge::state::{FolderTarget, UiState};
 use riff_gui_model::intent::{QueueRowIntent, RowVerb, TrackMenuIntent};
 use riff_gui_model::{LeftTab, StageKind};
+use riff_gui_screens::library::list::{self, Listing};
 use riff_gui_shell::{Slot, actions::track_verb};
 
 /// Activate the traversal-focused stage row.
@@ -90,7 +90,7 @@ pub(crate) fn row(
             // toggle the expansion and select the folder.
             Some(FolderTarget::Folder { path, .. }) => {
                 if verb == RowVerb::Activate {
-                    crate::screens::library::folders::toggle_folder(model, path.clone());
+                    riff_gui_screens::library::folders::toggle_folder(model, path.clone());
                 }
             }
             Some(FolderTarget::Track { track, .. }) => {
@@ -112,18 +112,18 @@ pub(crate) fn row(
         if verb != RowVerb::Activate || !state.stage_loaded(kind) {
             return;
         }
-        let Some(entity) = crate::screens::library::browse::stage_rows(state.columns, kind)
+        let Some(entity) = riff_gui_screens::library::browse::stage_rows(state.columns, kind)
             .get(row)
             .cloned()
         else {
             return;
         };
         let Some((level, selection)) =
-            crate::screens::library::browse::selection_at(kind, &entity.key)
+            riff_gui_screens::library::browse::selection_at(kind, &entity.key)
         else {
             return;
         };
-        crate::screens::library::browse::select_entity(model, level, selection);
+        riff_gui_screens::library::browse::select_entity(model, level, selection);
         // The drill's nav write is a stage switch: name the column it opened
         // in the one-shot request so the cursor follows it instead of
         // clearing. The next normalize pass clamps it if the column is empty.

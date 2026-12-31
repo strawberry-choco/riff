@@ -66,7 +66,7 @@ pub fn query_input(model: Stored<UiModel>, text: &str) {
 ///
 /// Returns whether the Library listing owns the stage when the call
 /// returns.
-pub(crate) fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
+pub fn retarget(model: Stored<UiModel>, state: UiState) -> bool {
     if state.left_tab.get_untracked() == LeftTab::Library
         && !state.smart_editing.get_untracked()
         && state.nav.get_untracked().view_mode == ViewMode::Library

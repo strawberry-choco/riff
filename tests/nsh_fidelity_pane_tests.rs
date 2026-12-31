@@ -503,19 +503,19 @@ fn FidelityPaneProbeApp() -> impl IntoElement {
         }))
         .child(probe_button("probe-inspect-alpha", {
             let id = alpha_id.clone();
-            move || riff_gui::screens::fidelity::inspect_track(model, state, id.clone())
+            move || riff_gui_screens::fidelity::inspect_track(model, state, id.clone())
         }))
         .child(probe_button("probe-analyze-alpha", {
             let id = alpha_id.clone();
-            move || riff_gui::screens::fidelity::analyze_track(model, state, id.clone())
+            move || riff_gui_screens::fidelity::analyze_track(model, state, id.clone())
         }))
         .child(probe_button("probe-inspect-beta", {
             let id = beta_id.clone();
-            move || riff_gui::screens::fidelity::inspect_track(model, state, id.clone())
+            move || riff_gui_screens::fidelity::inspect_track(model, state, id.clone())
         }))
         .child(probe_button("probe-analyze-beta", {
             let id = beta_id.clone();
-            move || riff_gui::screens::fidelity::analyze_track(model, state, id.clone())
+            move || riff_gui_screens::fidelity::analyze_track(model, state, id.clone())
         }))
         .child(seed_button(
             state,

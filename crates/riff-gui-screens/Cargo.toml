@@ -1,0 +1,81 @@
+# riff-gui-screens — the View surfaces, batch 1 (the reading surfaces): the
+# Library family (the flat listing, the browse drill-downs, the Folders tree,
+# the search flow and Flagged Tracks), the Properties readout with its Inline
+# Tag Editor, and the Fidelity pane with its shared presentation module.
+#
+# Its `riff-*` edges are the backend, the view vocabulary, the theme crate,
+# the presentation primitives, the bridge and the shell crate. It names no
+# app-crate path, no platform path and no nsh engine or platform crate.
+# `tests/fence_tests.rs` fails the build if the manifest or the sources drift.
+#
+# No `[profile.*]` table here. The workspace owns LTO, codegen-units and
+# strip; cargo ignores a member's profile table and warns about it.
+
+[package]
+name = "riff-gui-screens"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "The riff frontend's View surfaces, batch 1: the Library family, the Properties readout and the Fidelity pane."
+publish = false
+
+[lib]
+name = "riff_gui_screens"
+path = "src/lib.rs"
+
+[dependencies]
+# The backend edge: the domain types the surfaces read (the library sections,
+# the keyed sentences, the settings vocabulary).
+riff-backend = { path = "../riff-backend" }
+
+# The view vocabulary: the view types the signals carry and the translation
+# helpers.
+riff-gui-model = { path = "../riff-gui-model" }
+
+# The design system: the palette, the tokens, the type roles, the motion
+# helpers and the icons every surface reads.
+riff-gui-theme = { path = "../riff-gui-theme" }
+
+# The presentation primitives: the text button, the empty state, the cover
+# tile, the track row, the sort header and the time readout.
+riff-gui-components = { path = "../riff-gui-components" }
+
+# The bridge family: the signal bundle, the runtime model, the row-facts
+# builder, the menus family and the effect registry seam.
+riff-gui-bridge = { path = "../riff-gui-bridge" }
+
+# The app shell: the traversal (`Focus`, `Slot`, `reveal_focused_row`), the
+# pane-shell chrome and the tool-tab choreography the surfaces render inside.
+riff-gui-shell = { path = "../riff-gui-shell" }
+
+# The framework: nsh signals, the element tree and the reactive locale.
+nsh-core.workspace = true
+
+# The platform input vocabulary the Inline Tag Editor's field reads.
+nsh-base.workspace = true
+
+# Mirrors the workspace lints (Cargo forbids mixing `workspace = true` with
+# crate overrides) plus the frontend panic lints: a View surface must not
+# panic on a recoverable error. Test code is exempted at the crate root and
+# test files.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "allow", priority = -1 }
+needless_pass_by_value = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[lints.rustdoc]
+private_intra_doc_links = "allow"

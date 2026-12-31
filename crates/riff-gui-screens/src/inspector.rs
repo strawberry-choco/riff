@@ -3,7 +3,7 @@
 //! its folded state; the pane starts folded, sits in flow beside the stage
 //! on every screen, and is opened by its rail tabs or Ctrl+I. Selection
 //! updates an open pane in place and never opens or closes it. The Fidelity
-//! tab dispatches to [`crate::screens::fidelity`]'s pane.
+//! tab dispatches to [`crate::fidelity`]'s pane.
 //!
 //! The readout follows the selection the way the egui crate's
 //! `resolve_inspector` did, which is the contract `ui/selection.rs` and
@@ -44,7 +44,7 @@ use riff_backend::domain::messages::{CommonKey, Key, ShellKey};
 use riff_backend::domain::{Track, TrackId};
 use std::time::SystemTime;
 
-use crate::screens::fidelity_shared::{
+use crate::fidelity_shared::{
     self, FidelityRow, FidelityRowId, FidelityRowIds, FindingState, FlagsView, channel_word,
     flags_for, format_sample_rate, rows_for,
 };
@@ -240,7 +240,7 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
         }
         match state.right_tab.get() {
             RightTab::Properties => column(model, state).into_element(),
-            RightTab::Fidelity => crate::screens::fidelity::pane(model, state).into_element(),
+            RightTab::Fidelity => crate::fidelity::pane(model, state).into_element(),
         }
     })
 }
@@ -250,7 +250,7 @@ pub fn panel(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// label, mirrored from the left rail: the title reads top-to-bottom with
 /// its glyph above it. The active tab wears the raised band whether the pane
 /// is open or folded, and the inactive tab stays quiet.
-pub(crate) fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
+pub fn rail(model: Stored<UiModel>, state: UiState, focus: Focus) -> impl IntoElement {
     let palette = state.palette;
     let mut rail = view()
         .w(px(tokens::TOOL_RAIL_W))
@@ -371,7 +371,7 @@ pub(crate) fn activate_right_tab(model: Stored<UiModel>, state: UiState, tab: Ri
 
 /// Enter/Space on a traversal-focused right-rail tab: the same rules as the
 /// press.
-pub(crate) fn activate_at(model: Stored<UiModel>, state: UiState, at: usize) {
+pub fn activate_at(model: Stored<UiModel>, state: UiState, at: usize) {
     if let Some(tab) = RightTab::ALL.get(at).copied() {
         activate_right_tab(model, state, tab);
     }
@@ -391,7 +391,7 @@ pub(crate) fn toggle(model: Stored<UiModel>, state: UiState) {
 
 /// Ctrl+I names Properties: with Properties active it toggles the right
 /// pane; with Fidelity active it activates Properties and opens the pane.
-pub(crate) fn toggle_properties(model: Stored<UiModel>, state: UiState) {
+pub fn toggle_properties(model: Stored<UiModel>, state: UiState) {
     if state.right_tab.get_untracked() == RightTab::Properties {
         toggle(model, state);
         return;
@@ -423,7 +423,7 @@ pub(crate) fn open(model: Stored<UiModel>, state: UiState) {
 /// (including Folders), Playlists, Smart Lists and the Duplicate Tracks
 /// stage. Settings, Now Playing and the Smart Playlist editor always show
 /// their placeholder.
-pub(crate) fn supports_right_pane(state: UiState) -> bool {
+pub fn supports_right_pane(state: UiState) -> bool {
     riff_gui_bridge::fidelity::supports_right_pane_state(
         state.smart_editing.get(),
         state.nav.get().view_mode,
@@ -523,7 +523,7 @@ fn header(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 /// The fixed-height right-pane header shared by Properties and Fidelity: the
 /// muted kind label at the left and the pane's close control at the right.
 /// The height matches so switching tabs never shifts the body.
-pub(crate) fn right_pane_header(
+pub fn right_pane_header(
     model: Stored<UiModel>,
     state: UiState,
     test_id: &'static str,
@@ -573,7 +573,7 @@ fn right_pane_close(
 /// headers. The selection stays where it is; an open tag draft cancels with
 /// the panel, because hiding the form would leave a draft no surface can
 /// reach.
-pub(crate) fn close(model: Stored<UiModel>, state: UiState) {
+pub fn close(model: Stored<UiModel>, state: UiState) {
     tag_editor::cancel(model);
     if state.properties_open.get_untracked() {
         state.properties_open.set(false);
@@ -586,7 +586,7 @@ pub(crate) fn close(model: Stored<UiModel>, state: UiState) {
 /// it shows a readout (Properties) or a report (Fidelity). The tag editor
 /// cancels at the inline edit layer first; a placeholder-only pane is not
 /// dismissed by Escape — its tab or Ctrl+I folds it.
-pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
+pub fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     if state.tag_edit.get_untracked().is_some() {
         return false;
     }
@@ -595,7 +595,7 @@ pub(crate) fn dismiss_escape(model: Stored<UiModel>, state: UiState) -> bool {
     }
     let shows_content = match state.right_tab.get_untracked() {
         RightTab::Properties => supports_right_pane(state) && resolve(model, state).is_some(),
-        RightTab::Fidelity => crate::screens::fidelity::shows_report(model, state),
+        RightTab::Fidelity => crate::fidelity::shows_report(model, state),
     };
     if !shows_content {
         return false;
@@ -910,7 +910,7 @@ fn fidelity_section(
             .gap(px(tokens::SPACE_MD))
             .rounded(px(tokens::RADIUS_SM))
             .on_press(move || {
-                crate::screens::fidelity::inspect_track(model, state, track_id.clone());
+                crate::fidelity::inspect_track(model, state, track_id.clone());
             })
             .test_id("inspector-fidelity")
             .label(tr(ShellKey::InspectorFidelity))

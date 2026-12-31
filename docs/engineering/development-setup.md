@@ -57,7 +57,7 @@ git config core.hooksPath .githooks
 
 The hook is a thin shim over `tools/validate-commit-msg.py` and needs `python3` on your `PATH`; without it the hook prints a notice and steps aside — CI (the `commit-lint` job in `ci.yml`) is the real gate.
 
-The same hooks directory also carries a `pre-commit` hook: it runs the architecture gates and the diff-scoped quality gates — `cargo fmt` over the changed `.rs` files, then `cargo clippy` and `cargo test` over the crates the changed files belong to and their dependents. The clippy/test step uses [`cargo-delta`](https://github.com/tekian/cargo-delta) (`cargo install cargo-delta --locked`); without it the hook skips those two steps with a note and still runs fmt. CI remains the unconditional gate.
+The same hooks directory also carries a `pre-commit` hook: it runs the architecture gates and the diff-scoped quality gates — `cargo fmt` over the changed `.rs` files, then `cargo clippy` and `cargo test` over the crates the changed files belong to and their dependents. The clippy/test step uses [`cargo-delta`](https://github.com/tekian/cargo-delta) (`cargo install cargo-delta --locked`). The tool is required, not optional: the hook aborts the commit when it is missing rather than silently skipping the two gates it carries. CI remains the unconditional gate.
 
 ## Commands
 

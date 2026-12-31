@@ -15,8 +15,8 @@
 #   fmt   — the changed `.rs` files only (rustfmt accepts paths directly)
 #   clippy — the crates the changed files belong to (cargo-delta `--modified`)
 #   test  — those crates plus their dependents (`--affected`)
-# cargo-delta is optional: without it the fmt step still runs (it needs no
-# cargo-delta), and clippy/test are skipped with a note. CI remains the gate.
+# cargo-delta is required, not optional: a gate that silently skips is a gate
+# you cannot trust, so a missing tool aborts the commit. CI remains the gate.
 
 root=$(git rev-parse --show-toplevel)
 status=0
@@ -43,6 +43,14 @@ else
 fi
 
 # --- diff-scoped quality gates -------------------------------------------
+# cargo-delta scopes clippy/test to the changed crates and their dependents.
+# It is a hard requirement: without it the commit fails instead of silently
+# skipping the two gates it carries.
+if ! command -v cargo-delta >/dev/null 2>&1; then
+    echo "pre-commit: cargo-delta is required for the clippy/test gates but not installed (install: cargo install cargo-delta --locked)" >&2
+    exit 1
+fi
+
 # The change set is everything staged for this commit plus the unstaged
 # working-tree edits (the same set cargo-delta snapshots). `HEAD` as the
 # base ref makes cargo-delta's merge-base HEAD, i.e. the working tree, and
@@ -64,21 +72,19 @@ if [ -n "$rs_files" ]; then
     fi
 fi
 
-if command -v cargo-delta >/dev/null 2>&1; then
-    modified=$(cd "$root" && cargo delta impact --base-ref HEAD -f cargo-args --modified)
-    affected=$(cd "$root" && cargo delta impact --base-ref HEAD -f cargo-args --affected)
-    if [ -n "$modified" ]; then
-        if ! (cd "$root" && cargo clippy $modified --all-targets -- -D warnings); then
-            status=1
-        fi
+modified=$(cd "$root" && cargo delta impact --base-ref HEAD -f cargo-args --modified) ||
+    { echo "pre-commit: cargo-delta failed to compute the modified crate set" >&2; exit 1; }
+affected=$(cd "$root" && cargo delta impact --base-ref HEAD -f cargo-args --affected) ||
+    { echo "pre-commit: cargo-delta failed to compute the affected crate set" >&2; exit 1; }
+if [ -n "$modified" ]; then
+    if ! (cd "$root" && cargo clippy $modified --all-targets -- -D warnings); then
+        status=1
     fi
-    if [ -n "$affected" ]; then
-        if ! (cd "$root" && cargo test $affected); then
-            status=1
-        fi
+fi
+if [ -n "$affected" ]; then
+    if ! (cd "$root" && cargo test $affected); then
+        status=1
     fi
-else
-    echo "pre-commit: cargo-delta not installed; skipping clippy/test on changed crates (install: cargo install cargo-delta; ci.yml runs clippy/test unconditionally)"
 fi
 
 exit "$status"

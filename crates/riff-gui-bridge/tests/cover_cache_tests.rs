@@ -1,11 +1,10 @@
 //! The Cover Cache decision half's protocol, asserted at its own interface.
 //!
-//! Ported from `crates/riff-gui/tests/cover_cache_tests.rs` beside the port
-//! it guards (`src/bridge/covers.rs`): the nsh decision half is a copy of the
-//! egui one, so the assertions are too — same facts, same caps, and no
-//! egui type anywhere. Nothing here builds an engine, a window or a signal:
-//! a Cover is wanted at a box, is in flight, or has arrived, and those are
-//! facts about a cache key rather than about an image source.
+//! Beside the port it guards (`src/covers.rs`): the nsh decision half is a
+//! copy of the egui one, so the assertions are too — same facts, same caps,
+//! and no egui type anywhere. Nothing here builds an engine, a window or a
+//! signal: a Cover is wanted at a box, is in flight, or has arrived, and those
+//! are facts about a cache key rather than about an image source.
 
 #![allow(
     clippy::unwrap_used,
@@ -17,7 +16,7 @@
 use riff_backend::app::cover_service::{ClearCacheOutcome, Covers};
 use riff_backend::app::traits::{DecodedCover, RequestedSize};
 use riff_backend::domain::TrackId;
-use riff_gui::bridge::covers::{COVER_IN_FLIGHT_CAP, CoverCache};
+use riff_gui_bridge::covers::{COVER_IN_FLIGHT_CAP, CoverCache};
 use riff_gui_model::{COVER_HERO, COVER_THUMB, cover_cache_key};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

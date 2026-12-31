@@ -31,7 +31,6 @@ use riff_gui_theme::type_roles::TypeRole;
 
 use super::sheet_seam::{self, Mount};
 use riff_gui_bridge::shortcuts::{self, Group, Shortcut};
-use riff_gui_theme::ring::tab_ring;
 
 /// Open the sheet. The one writer of the open flag and the focus clock: the
 /// key map, the About action and the Escape layer all call this or

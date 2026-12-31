@@ -178,38 +178,49 @@ fn the_manifest_keeps_the_nsh_frontend_out_of_egui() {
 /// The console front end's two external dependencies (`clap`, `serde_json`)
 /// belong to `riff-cli`'s manifest alone.
 ///
-/// The console front end moved out of this crate into the `riff-cli` library
-/// crate, so the app crate's manifest names neither `clap` nor `serde_json`
-/// and no source file under `src/` reaches for them. The fence keeps the
-/// console's dependencies from leaking back into the GUI crates.
+/// The console front end is a library crate of its own, so no GUI crate's
+/// manifest declares `clap` or `serde_json` and no GUI source reaches for
+/// them. The sweep covers the app crate and every frontend sibling, so the
+/// console's dependencies cannot leak back into the GUI crates.
 #[test]
 fn the_cli_dependencies_are_the_cli_crates_own() {
     const CLI_ONLY_DEPS: [&str; 2] = ["clap", "serde_json"];
+    const GUI_CRATES: [&str; 7] = [
+        "riff-gui",
+        "riff-gui-model",
+        "riff-gui-bridge",
+        "riff-gui-shell",
+        "riff-gui-screens",
+        "riff-gui-components",
+        "riff-gui-theme",
+    ];
 
-    let manifest = include_str!("../Cargo.toml");
-    for dep in CLI_ONLY_DEPS {
-        assert!(
-            !manifest.lines().any(|line| {
+    let crates_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut offenders = Vec::new();
+    for crate_name in GUI_CRATES {
+        let dir = crates_dir.join(crate_name);
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml"))
+            .expect("the GUI crate manifest is readable");
+        for dep in CLI_ONLY_DEPS {
+            if manifest.lines().any(|line| {
                 let line = line.trim();
                 !line.starts_with('#') && line.split(['.', '=', ' ', '\t']).next() == Some(dep)
-            }),
-            "the app crate must not declare {dep}: the console front end's \
-             dependencies belong to `riff-cli`'s manifest"
-        );
-    }
-
-    let mut offenders = Vec::new();
-    for path in source_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
-        let source = std::fs::read_to_string(&path).expect("the source file is readable");
-        for dep in CLI_ONLY_DEPS {
-            if source.contains(&format!("use {dep}")) || source.contains(&format!("{dep}::")) {
-                offenders.push(format!("{} names {dep}", path.display()));
+            }) {
+                offenders.push(format!("{crate_name}/Cargo.toml declares {dep}"));
+            }
+        }
+        for path in source_files(&dir.join("src")) {
+            let source = std::fs::read_to_string(&path).expect("the source file is readable");
+            for dep in CLI_ONLY_DEPS {
+                if source.contains(&format!("use {dep}")) || source.contains(&format!("{dep}::")) {
+                    offenders.push(format!("{} names {dep}", path.display()));
+                }
             }
         }
     }
     assert!(
         offenders.is_empty(),
-        "the CLI's external dependencies belong to `riff-cli`, not the app crate:\n{}",
+        "the CLI's external dependencies belong to `riff-cli`, not a GUI crate:\n{}",
         offenders.join("\n")
     );
 }

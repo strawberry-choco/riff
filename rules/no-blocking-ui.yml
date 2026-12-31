@@ -21,6 +21,7 @@ files:
   - "crates/riff-gui/src/**"
   - "crates/riff-gui-theme/src/**"
   - "crates/riff-gui-components/src/**"
+  - "crates/riff-cli/src/**"
 ignores:
   - "crates/riff-gui/src/main.rs"
   - "crates/riff-gui/src/platform/**"
@@ -29,7 +30,7 @@ ignores:
   # initialisation, it opens no window and drives no engine, so it cannot
   # block the render thread. The rule keeps protecting every screen, the
   # bridge and the shell.
-  - "crates/riff-gui/src/cli/**"
+  - "crates/riff-cli/src/**"
 rule:
   any:
     # blocking receive

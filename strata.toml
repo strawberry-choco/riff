@@ -83,6 +83,18 @@ crates = ["riff-i18n"]
 may_depend_on = []
 external_allow = ["icu_locale_core", "icu_plurals", "nsh-core", "serde_json"]
 
+# The one-shot console front end: the clap grammar, the command tree and the
+# report rendering the `riff` binary dispatches to. A library crate with no
+# binary of its own. Its only workspace edges are the backend and the
+# compiled translation dictionaries — it names no nsh UI-stack crate, no nsh
+# platform crate and no other riff crate. `tests/fence_tests.rs` in the crate
+# asserts the same edges at `cargo test`.
+[[layer]]
+name = "cli"
+crates = ["riff-cli"]
+may_depend_on = ["backend", "i18n"]
+external_allow = ["clap", "serde_json"]
+
 [[layer]]
 name = "frontend-theme"
 crates = ["riff-gui-theme"]
@@ -101,14 +113,9 @@ external_allow = ["nsh-core"]
 [[layer]]
 name = "frontend"
 crates = ["riff-gui"]
-may_depend_on = ["backend", "i18n", "frontend-theme", "frontend-components"]
+may_depend_on = ["backend", "i18n", "frontend-theme", "frontend-components", "cli"]
 external_allow = [
-    # `clap` and `serde_json` serve the one-shot console front end
-    # (`crates/riff-gui/src/cli/`) only: `clap` parses the noun-verb command
-    # tree, `serde_json` renders a command's JSON report. Nothing else in
-    # the frontend names them.
     "chrono",
-    "clap",
     "color-eyre",
     "dotenvy",
     "nsh-base",
@@ -117,7 +124,6 @@ external_allow = [
     "nsh-platform-linux",
     "nsh-platform-macos",
     "nsh-platform-windows",
-    "serde_json",
     "tracing",
     "tracing-subscriber",
 ]
@@ -204,6 +210,35 @@ unsafe = "forbid"
 
 [[crate]]
 name = "riff-gui"
+deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
+
+[[crate]]
+name = "riff-cli"
+allow = ["riff-backend", "riff-i18n"]
+# The console front end's public surface: the command grammar, the report
+# rendering, the keyed-sentence renderer and the shared command vocabulary.
+public_modules = [
+    "command",
+    "cover",
+    "duplicate",
+    "fidelity",
+    "fingerprint",
+    "library",
+    "messages",
+    "names",
+    "output",
+    "path",
+    "playlist",
+    "poll",
+    "replaygain",
+    "scan",
+    "session",
+    "settings",
+    "smart",
+    "tag",
+    "track",
+]
 deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 

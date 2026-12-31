@@ -128,15 +128,17 @@ fn nsh_json_agrees_with_the_bootstrap() {
 
 #[test]
 fn the_manifest_keeps_the_nsh_frontend_out_of_egui() {
-    // The four `riff-*` edges this frontend may ever name: `riff-backend` for
+    // The five `riff-*` edges this frontend may ever name: `riff-backend` for
     // the bridge, `riff-i18n` for the compiled translation dictionaries,
-    // `riff-gui-theme` for the ported design system, and
-    // `riff-gui-components` for the presentation primitives.
-    const ALLOWED_RIFF_DEPS: [&str; 4] = [
+    // `riff-gui-theme` for the ported design system, `riff-gui-components`
+    // for the presentation primitives, and `riff-cli` for the one-shot console
+    // front end the `riff` binary dispatches to.
+    const ALLOWED_RIFF_DEPS: [&str; 5] = [
         "riff-backend",
         "riff-i18n",
         "riff-gui-theme",
         "riff-gui-components",
+        "riff-cli",
     ];
 
     let mut offenders = Vec::new();
@@ -163,42 +165,37 @@ fn the_manifest_keeps_the_nsh_frontend_out_of_egui() {
     assert!(
         offenders.is_empty(),
         "the nsh frontend names no egui crate, no riff-* crate but riff-backend, \
-         riff-i18n, riff-gui-theme and riff-gui-components, \
+         riff-i18n, riff-gui-theme, riff-gui-components and riff-cli, \
          and no profile table:\n{}",
         offenders.join("\n")
     );
 }
 
-/// The console front end's two external dependencies belong to the CLI
-/// module and to nothing else.
+/// The console front end's two external dependencies (`clap`, `serde_json`)
+/// belong to `riff-cli`'s manifest alone.
 ///
-/// `clap` parses the noun-verb command tree and `serde_json` renders a
-/// command's JSON report. Both are the CLI's, so no screen, the bridge or
-/// the shell may name them: the rest of the frontend keeps its own
-/// vocabulary.
+/// The console front end moved out of this crate into the `riff-cli` library
+/// crate, so the app crate's manifest names neither `clap` nor `serde_json`
+/// and no source file under `src/` reaches for them. The fence keeps the
+/// console's dependencies from leaking back into the GUI crates.
 #[test]
-fn the_cli_dependencies_are_the_cli_modules_own() {
+fn the_cli_dependencies_are_the_cli_crates_own() {
     const CLI_ONLY_DEPS: [&str; 2] = ["clap", "serde_json"];
 
     let manifest = include_str!("../Cargo.toml");
     for dep in CLI_ONLY_DEPS {
         assert!(
-            manifest.lines().any(|line| {
+            !manifest.lines().any(|line| {
                 let line = line.trim();
                 !line.starts_with('#') && line.split(['.', '=', ' ', '\t']).next() == Some(dep)
             }),
-            "the manifest declares {dep}"
+            "the app crate must not declare {dep}: the console front end's \
+             dependencies belong to `riff-cli`'s manifest"
         );
     }
 
     let mut offenders = Vec::new();
     for path in source_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
-        if path
-            .components()
-            .any(|component| component.as_os_str() == "cli")
-        {
-            continue;
-        }
         let source = std::fs::read_to_string(&path).expect("the source file is readable");
         for dep in CLI_ONLY_DEPS {
             if source.contains(&format!("use {dep}")) || source.contains(&format!("{dep}::")) {
@@ -208,7 +205,7 @@ fn the_cli_dependencies_are_the_cli_modules_own() {
     }
     assert!(
         offenders.is_empty(),
-        "the CLI's external dependencies are the CLI module's alone:\n{}",
+        "the CLI's external dependencies belong to `riff-cli`, not the app crate:\n{}",
         offenders.join("\n")
     );
 }

@@ -23,6 +23,7 @@ files:
   - "crates/riff-gui-components/src/**"
   - "crates/riff-load-balancer/src/**"
   - "crates/riff-gui-model/src/**"
+  - "crates/riff-gui-bridge/src/**"
   - "crates/riff-cli/src/**"
   - "crates/riff-library/src/**"
   - "crates/riff-playback/src/**"

@@ -1,20 +1,25 @@
 # The frontend names no egui crate and no riff-* crate but riff-backend,
-# riff-i18n, the theme crate, the components crate and the view vocabulary
-# (ADR 0022; the scaffold manifest fence checks the manifest, this rule checks
-# the source). The nsh framework is the only UI stack. The theme crate is the
-# frontend's own leaf (`riff-gui-theme`), so the app may name it; the
-# components crate (`riff-gui-components`) names only the theme crate; the
-# view vocabulary (`riff-gui-model`) names the backend, the dictionaries and
-# the theme crate. The theme crate's own files are additionally guarded by
-# `theme-names-no-riff-crates`, which bans every riff-* root (including the
-# theme crate's own and the app's) from the theme crate's source.
+# riff-i18n, the theme crate, the components crate, the view vocabulary
+# and the bridge (ADR 0022; the scaffold manifest fence checks the manifest,
+# this rule checks the source). The nsh framework is the only UI stack. The
+# theme crate is the frontend's own leaf (`riff-gui-theme`), so the app may
+# name it; the components crate (`riff-gui-components`) names only the theme
+# crate; the view vocabulary (`riff-gui-model`) names the backend, the
+# dictionaries and the theme crate; the bridge crate (`riff-gui-bridge`) names
+# the backend, the dictionaries, the view vocabulary, the theme crate and the
+# components crate, and is policed for its own forbidden edges by
+# `bridge-names-no-screens-or-platform`. The theme crate's own files are
+# additionally guarded by `theme-names-no-riff-crates`, which bans every
+# riff-* root (including the theme crate's own and the app's) from the theme
+# crate's source.
 id: frontend-names-no-egui-and-only-riff-backend
 language: Rust
 severity: error
-message: the frontend names no egui crate, and no riff-* crate except riff-backend, riff-i18n, riff-gui-theme, riff-gui-components and riff-gui-model
+message: the frontend names no egui crate, and no riff-* crate except riff-backend, riff-i18n, riff-gui-theme, riff-gui-components, riff-gui-model and riff-gui-bridge
 files:
   - "crates/riff-gui/src/**"
   - "crates/riff-gui-theme/src/**"
+  - "crates/riff-gui-bridge/src/**"
   # The components crate is deliberately absent: its own rule is
   # `components-names-only-theme-and-contract`, which allows it to name
   # `riff-persistence` (the shared contract crate) beside the theme.
@@ -47,20 +52,22 @@ rule:
     # name them.
     - all:
         - kind: use_declaration
-        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui|riff_gui_theme|riff_gui_components|riff_gui_model|riff_tests)\b'
+        - regex: '^(pub(\(crate\))?\s+)?use (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui|riff_gui_theme|riff_gui_components|riff_gui_model|riff_gui_bridge|riff_tests)\b'
         - not:
             any:
               - regex: '^(pub(\(crate\))?\s+)?use riff_gui_theme\b'
               - regex: '^(pub(\(crate\))?\s+)?use riff_gui_components\b'
               - regex: '^(pub(\(crate\))?\s+)?use riff_gui_model\b'
+              - regex: '^(pub(\(crate\))?\s+)?use riff_gui_bridge\b'
     - all:
         - kind: extern_crate_declaration
-        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui|riff_gui_theme|riff_gui_components|riff_gui_model|riff_tests)\b'
+        - regex: '^extern crate (riff_persistence|riff_library|riff_playback|riff_infra|riff_gui|riff_gui|riff_gui_theme|riff_gui_components|riff_gui_model|riff_gui_bridge|riff_tests)\b'
         - not:
             any:
               - regex: '^extern crate riff_gui_theme\b'
               - regex: '^extern crate riff_gui_components\b'
               - regex: '^extern crate riff_gui_model\b'
+              - regex: '^extern crate riff_gui_bridge\b'
     # qualified use without an import (crate-local shadow, macro output)
     - pattern: egui::$X
     - pattern: eframe::$X

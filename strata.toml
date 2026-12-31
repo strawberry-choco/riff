@@ -122,10 +122,24 @@ crates = ["riff-gui-model"]
 may_depend_on = ["backend", "i18n", "frontend-theme"]
 external_allow = ["chrono", "nsh-core"]
 
+# The bridge: the one signal writer over the Application Store. The signal
+# bundle, the runtime model, the pump, the Cover Cache decision half, the
+# toast queue, the row-facts builder, the Fidelity bookkeeping and the menus
+# family with its shortcut vocabulary and effect-registry seam. Its workspace
+# edges are the backend, the dictionaries, the view vocabulary, the theme
+# crate and the presentation primitives (the row and sort-header builders it
+# turns props for); it names no shell, screens or platform path, and its own
+# `tests/fence_tests.rs` asserts the same edges at `cargo test`.
+[[layer]]
+name = "frontend-bridge"
+crates = ["riff-gui-bridge"]
+may_depend_on = ["backend", "i18n", "frontend-model", "frontend-theme", "frontend-components"]
+external_allow = ["nsh-core", "tracing"]
+
 [[layer]]
 name = "frontend"
 crates = ["riff-gui"]
-may_depend_on = ["backend", "frontend-model", "frontend-theme", "frontend-components", "cli"]
+may_depend_on = ["backend", "frontend-model", "frontend-theme", "frontend-components", "frontend-bridge", "cli"]
 external_allow = [
     "color-eyre",
     "dotenvy",
@@ -142,7 +156,7 @@ external_allow = [
 [[layer]]
 name = "tests"
 crates = ["riff-tests"]
-may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme", "frontend-components", "frontend-model", "load-balancer"]
+may_depend_on = ["persistence", "library", "playback", "infra", "backend", "frontend", "frontend-theme", "frontend-components", "frontend-model", "frontend-bridge", "load-balancer"]
 external_allow = [
     "crossbeam-channel",
     "nsh-base",
@@ -221,6 +235,31 @@ unsafe = "forbid"
 
 [[crate]]
 name = "riff-gui"
+deny = ["ast-grep", "cargo-strata"]
+unsafe = "forbid"
+
+[[crate]]
+name = "riff-gui-bridge"
+allow = ["riff-backend", "riff-i18n", "riff-gui-model", "riff-gui-theme", "riff-gui-components"]
+# The bridge's public surface: the crate root (the `UiModel`, the pump install
+# and the covers' cover lookup) plus every module family the app, the shell and
+# the View surfaces reach. Exact, not their submodules.
+public_modules = [
+    "covers",
+    "fidelity",
+    "intent",
+    "menus",
+    "menus::collection",
+    "menus::track",
+    "notifications",
+    "pump",
+    "rows",
+    "runtime",
+    "shortcuts",
+    "sort",
+    "state",
+    "toasts",
+]
 deny = ["ast-grep", "cargo-strata"]
 unsafe = "forbid"
 
@@ -324,8 +363,8 @@ depends_on = ["app", "domain"]
 # `Palette::dark()`/`light()`/`of(..)`/`high_contrast(..)` fails the gate
 # with its file and line; dependents call the theme crate's module-level
 # constructors (`palette::dark()`, `palette::light()`, `palette::of(..)`,
-# `palette::high_contrast(..)`) instead. The rule covers the app crate
-# and, once ticket 04 extracts it, the components crate; the
+# `palette::high_contrast(..)`) instead. The rule covers the app crate, the
+# components crate, the view vocabulary crate and the bridge crate; the
 # workspace-root `riff-tests` crate is test scaffolding and is not policed.
 [[authority]]
 name = "Palette"
@@ -333,4 +372,4 @@ type = "Palette"
 literal = true
 assoc = ["dark", "light", "high_contrast", "of"]
 allow = ["crates/riff-gui-theme/src/**"]
-crates = ["riff-gui", "riff-gui-components", "riff-gui-model"]
+crates = ["riff-gui", "riff-gui-components", "riff-gui-model", "riff-gui-bridge"]

@@ -15,8 +15,10 @@ valid:
     use crate::date_picker::parse_civil;
     fn f() {}
 invalid:
-  # a path into the app crate's bridge, shell, screens or menus
+  # a path into the app crate's bridge, shell, screens or menus — and the
+  # bridge crate itself, now that the bridge is its own crate
   - "fn f() { let _ = riff_gui::bridge::rows::track_row_of; }"
+  - "fn f() { let _ = riff_gui_bridge::rows::track_row_of; }"
   - "fn f() { let _ = riff_gui::shell::focus::Focus; }"
   - "fn f() { let _ = riff_gui::screens::library::page; }"
   - "fn f() { let _ = riff_gui::menus::smart_list_limit; }"

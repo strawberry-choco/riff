@@ -6,6 +6,12 @@ snapshots:
       style: primary
       start: 17
       end: 42
+  fn f() { let _ = riff_gui_bridge::state::UiState; }:
+    labels:
+    - source: riff_gui_bridge::state
+      style: primary
+      start: 17
+      end: 39
   fn f() { let _ = riff_gui_theme::palette; }:
     labels:
     - source: riff_gui_theme::palette
@@ -30,6 +36,12 @@ snapshots:
       style: primary
       start: 0
       end: 18
+  use riff_gui_bridge::state::UiState;:
+    labels:
+    - source: use riff_gui_bridge::state::UiState;
+      style: primary
+      start: 0
+      end: 36
   use riff_gui_theme::palette;:
     labels:
     - source: use riff_gui_theme::palette;

@@ -24,6 +24,12 @@ snapshots:
       style: primary
       start: 17
       end: 43
+  fn f() { let _ = riff_gui_bridge::rows::track_row_of; }:
+    labels:
+    - source: riff_gui_bridge::rows
+      style: primary
+      start: 17
+      end: 38
   'fn f(model: UiModel) {}':
     labels:
     - source: UiModel

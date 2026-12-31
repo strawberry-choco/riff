@@ -3,7 +3,7 @@
 //!
 //! The dictionaries and locale plumbing live in `riff-i18n`, which only this
 //! crate may import. Screens call [`tr`] (or [`tr_args`]) with a typed
-//! [`Key`](riff_backend::domain::messages::Key) from
+//! [`Key`] from
 //! `riff_backend::domain::messages`; no raw string literal can reach the
 //! translation lookup.
 

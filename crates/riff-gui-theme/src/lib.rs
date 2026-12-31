@@ -11,12 +11,12 @@
 //!   is confined to this crate by `strata.toml`'s `[[authority]]` rule;
 //!   other crates call [`palette::dark`], [`palette::light`],
 //!   [`palette::high_contrast`] and [`palette::of`].
-//! - [`tokens`] — the type scale, radii, spacing, motion durations, chrome
+//! - [`mod@tokens`] — the type scale, radii, spacing, motion durations, chrome
 //!   dimensions and the menu/window shadows.
 //! - [`type_roles`] — the DESIGN.md hierarchy as setters: Display,
 //!   Headline, Body, Label and Readout, the one place size, weight and
 //!   family meet.
-//! - [`motion`] — the motion tokens applied: the hover and default color
+//! - [`mod@motion`] — the motion tokens applied: the hover and default color
 //!   transition helpers, collapsing to zero under Reduce Motion.
 //! - [`fonts`] — the vendored IBM Plex Sans weights, the four regional CJK
 //!   extensions, and the locale stack selector.

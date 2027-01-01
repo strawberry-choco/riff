@@ -14,6 +14,11 @@
 //! explicit-open seam ([`inspect_track`] and [`analyze_track`]) selects the
 //! Track, activates the Fidelity tab, unfolds the pane and triggers analysis
 //! only when required.
+//!
+//! Pressing the pane's spectrogram chart opens [`spectrogram_popup`], an
+//! enlarged copy of the same chart in the shared shell sheet seam's modal
+//! card; Escape, its Close control, the platform's modal dismissal or a
+//! vanished held scene closes it without folding the pane.
 
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
@@ -35,6 +40,7 @@ use crate::screens::fidelity_shared::{self, FidelityRow, FidelityRowIds, Finding
 use riff_gui_components::{button, empty_state, time};
 use riff_gui_theme::Palette;
 use riff_gui_theme::icons::{Icon, icon};
+use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::palette::{SPECTROGRAM_LEGEND_STOPS, spectrogram_ink};
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
@@ -197,6 +203,8 @@ fn body(model: Stored<UiModel>, state: UiState) -> AnyElement {
                 let flags_view =
                     fidelity_shared::flags_for(row_model.status, &row_model.flags, Some(facts));
                 let visuals = visuals_body(
+                    model,
+                    state,
                     palette,
                     &track_id,
                     &inspect,
@@ -421,7 +429,13 @@ fn removed_display_name(id: &TrackId) -> String {
 
 /// The visual parts: inspector loading, failure, or the spectrogram and
 /// loudness distribution from the held inspection. Facts stay above.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one pass-through of the pane's model, state and held inspection to the chart"
+)]
 fn visuals_body(
+    model: Stored<UiModel>,
+    state: UiState,
     palette: Signal<Palette>,
     track_id: &TrackId,
     inspect: &FidelityInspectView,
@@ -448,6 +462,7 @@ fn visuals_body(
                     image,
                     max_frequency_hz,
                     duration,
+                    SpectrogramLayout::pane(model, state),
                 ))
                 .child(loudness_distribution(palette, histogram))
                 .into_element(),
@@ -494,9 +509,118 @@ fn inspector_error(palette: Signal<Palette>, message: Message) -> impl IntoEleme
         )
 }
 
-/// The still spectrogram: the monochrome image scaled to the pane's inner
+/// The test ids one spectrogram chart carries: the pane's compact chart and
+/// the enlarged popup's chart draw the same builder, each with its own ids
+/// so the two never collide in the headless tree.
+struct SpectrogramIds {
+    section: &'static str,
+    chart: &'static str,
+    frequency_axis: &'static str,
+    freq_max: &'static str,
+    freq_mid: &'static str,
+    freq_min: &'static str,
+    frame: &'static str,
+    image: &'static str,
+    time_axis: &'static str,
+    time_min: &'static str,
+    time_mid: &'static str,
+    time_max: &'static str,
+    legend: &'static str,
+    legend_min: &'static str,
+    legend_ramp: &'static str,
+    legend_swatch: &'static str,
+    legend_max: &'static str,
+}
+
+/// The pane's chart ids, carried since the first Fidelity pane.
+static PANE_SPECTROGRAM_IDS: SpectrogramIds = SpectrogramIds {
+    section: "fidelity-spectrogram",
+    chart: "fidelity-spectrogram-chart",
+    frequency_axis: "fidelity-spectrogram-frequency-axis",
+    freq_max: "fidelity-freq-max",
+    freq_mid: "fidelity-freq-mid",
+    freq_min: "fidelity-freq-min",
+    frame: "fidelity-spectrogram-frame",
+    image: "fidelity-spectrogram-image",
+    time_axis: "fidelity-spectrogram-time-axis",
+    time_min: "fidelity-time-min",
+    time_mid: "fidelity-time-mid",
+    time_max: "fidelity-time-max",
+    legend: "fidelity-spectrogram-legend",
+    legend_min: "fidelity-legend-min",
+    legend_ramp: "fidelity-legend-ramp",
+    legend_swatch: "fidelity-legend-swatch",
+    legend_max: "fidelity-legend-max",
+};
+
+/// The enlarged popup's chart ids.
+static POPUP_SPECTROGRAM_IDS: SpectrogramIds = SpectrogramIds {
+    section: "fidelity-spectrogram-popup",
+    chart: "fidelity-spectrogram-popup-chart",
+    frequency_axis: "fidelity-spectrogram-popup-frequency-axis",
+    freq_max: "fidelity-popup-freq-max",
+    freq_mid: "fidelity-popup-freq-mid",
+    freq_min: "fidelity-popup-freq-min",
+    frame: "fidelity-spectrogram-popup-frame",
+    image: "fidelity-spectrogram-popup-image",
+    time_axis: "fidelity-spectrogram-popup-time-axis",
+    time_min: "fidelity-popup-time-min",
+    time_mid: "fidelity-popup-time-mid",
+    time_max: "fidelity-popup-time-max",
+    legend: "fidelity-spectrogram-popup-legend",
+    legend_min: "fidelity-popup-legend-min",
+    legend_ramp: "fidelity-popup-legend-ramp",
+    legend_swatch: "fidelity-popup-legend-swatch",
+    legend_max: "fidelity-popup-legend-max",
+};
+
+/// Which surface draws a spectrogram chart: the pane's compact chart or the
+/// enlarged popup's chart. Axes, labels and the ink legend are one builder;
+/// the height, the ids, the section's own label and the press affordance
+/// differ.
+#[derive(Clone, Copy)]
+struct SpectrogramLayout {
+    ids: &'static SpectrogramIds,
+    /// Height of the image box and its frequency-axis column.
+    height: f32,
+    /// Whether the section prints its own `SPECTROGRAM` label above the
+    /// chart (the pane does; the popup's header already names it).
+    titled: bool,
+    /// The model and state pressing the chart hands to [`open_spectrogram`];
+    /// `None` for the popup's own chart, which is not another opener.
+    opener: Option<(Stored<UiModel>, UiState)>,
+}
+
+impl SpectrogramLayout {
+    /// The pane's compact chart: labelled, [`tokens::FIDELITY_SPECTROGRAM_H`]
+    /// tall, and pressing it opens the enlarged popup.
+    fn pane(model: Stored<UiModel>, state: UiState) -> Self {
+        Self {
+            ids: &PANE_SPECTROGRAM_IDS,
+            height: tokens::FIDELITY_SPECTROGRAM_H,
+            titled: true,
+            opener: Some((model, state)),
+        }
+    }
+
+    /// The popup's enlarged chart: taller, named by the popup's header, and
+    /// not another opener.
+    fn popup() -> Self {
+        Self {
+            ids: &POPUP_SPECTROGRAM_IDS,
+            height: tokens::FIDELITY_SPECTROGRAM_POPUP_IMAGE_H,
+            titled: false,
+            opener: None,
+        }
+    }
+}
+
+/// The still spectrogram: the monochrome image scaled to the surface's inner
 /// width, a kHz frequency axis on the left (0 to Nyquist), a time axis along
-/// the bottom (0 to duration) and the level legend. No cursor or marker.
+/// the bottom (0 to duration) and the level legend. No cursor, zoom or
+/// marker. One builder draws the pane's compact chart and the enlarged
+/// popup's chart; only the pane's chart takes presses, and pressing it opens
+/// the popup.
 #[allow(
     clippy::too_many_lines,
     reason = "one spectrogram chart: image, kHz axis, time axis and level legend in one layout"
@@ -506,7 +630,14 @@ fn spectrogram_section(
     image_src: ImageSrc,
     max_frequency_hz: u32,
     duration: Option<f32>,
+    layout: SpectrogramLayout,
 ) -> impl IntoElement {
+    let SpectrogramLayout {
+        ids,
+        height,
+        titled,
+        opener,
+    } = layout;
     let max_label = fidelity_shared::format_sample_rate(max_frequency_hz);
     let mid_label = fidelity_shared::format_sample_rate(max_frequency_hz / 2);
     let duration_label = duration.map_or_else(|| tr(ShellKey::InspectorNotMeasured), time::total);
@@ -518,77 +649,87 @@ fn spectrogram_section(
             ("duration", duration_label.clone()),
         ],
     );
-    view()
+    let chart = view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_SM))
+        .w_full()
+        .test_id(ids.chart)
+        .child(
+            view()
+                .w(px(tokens::FIDELITY_AXIS_W))
+                .h(px(height))
+                .flex_col()
+                .justify_between()
+                .items_end()
+                .test_id(ids.frequency_axis)
+                .child(axis_label(palette, max_label, ids.freq_max))
+                .child(axis_label(palette, mid_label, ids.freq_mid))
+                .child(axis_label(
+                    palette,
+                    tr_args(ShellKey::InspectorKhz, &[("value", "0".to_owned())]),
+                    ids.freq_min,
+                )),
+        )
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(height))
+                .rounded(px(tokens::RADIUS_XS))
+                .overflow_hidden()
+                .test_id(ids.frame)
+                .child(
+                    image(image_src)
+                        .w_full()
+                        .h_full()
+                        .role(AccessibilityRole::Image)
+                        .label(accessible)
+                        .test_id(ids.image),
+                ),
+        );
+    let chart = match opener {
+        Some((model, state)) => riff_gui_theme::ring::tab_ring(
+            chart
+                .on_press(move || open_spectrogram(model, state))
+                .label(tr(FidelityKey::VisualSpectrogramOpen))
+                .hover_wash()
+                .hover(move |s| s.bg(move || palette.get().row_hover))
+                .rounded(px(tokens::RADIUS_XS)),
+            palette,
+        ),
+        None => chart,
+    };
+    let mut section = view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
         .w_full()
-        .test_id("fidelity-spectrogram")
-        .child(
+        .test_id(ids.section);
+    if titled {
+        section = section.child(
             text(tr(FidelityKey::VisualSpectrogram))
                 .role_label()
                 .text_color(move || palette.get().ink_3),
-        )
+        );
+    }
+    section
+        .child(chart)
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::SPACE_SM))
                 .w_full()
-                .test_id("fidelity-spectrogram-chart")
-                .child(
-                    view()
-                        .w(px(tokens::FIDELITY_AXIS_W))
-                        .h(px(tokens::FIDELITY_SPECTROGRAM_H))
-                        .flex_col()
-                        .justify_between()
-                        .items_end()
-                        .test_id("fidelity-spectrogram-frequency-axis")
-                        .child(axis_label(palette, max_label, "fidelity-freq-max"))
-                        .child(axis_label(palette, mid_label, "fidelity-freq-mid"))
-                        .child(axis_label(
-                            palette,
-                            tr_args(ShellKey::InspectorKhz, &[("value", "0".to_owned())]),
-                            "fidelity-freq-min",
-                        )),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .h(px(tokens::FIDELITY_SPECTROGRAM_H))
-                        .rounded(px(tokens::RADIUS_XS))
-                        .overflow_hidden()
-                        .test_id("fidelity-spectrogram-frame")
-                        .child(
-                            image(image_src)
-                                .w_full()
-                                .h_full()
-                                .role(AccessibilityRole::Image)
-                                .label(accessible)
-                                .test_id("fidelity-spectrogram-image"),
-                        ),
-                ),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::SPACE_SM))
-                .w_full()
-                .test_id("fidelity-spectrogram-time-axis")
+                .test_id(ids.time_axis)
                 .child(view().w(px(tokens::FIDELITY_AXIS_W)))
                 .child(
                     view()
                         .flex_1()
                         .flex_row()
                         .justify_between()
-                        .child(axis_readout(
-                            palette,
-                            "0:00".to_owned(),
-                            "fidelity-time-min",
-                        ))
-                        .child(axis_readout(palette, mid_time, "fidelity-time-mid"))
-                        .child(axis_readout(palette, duration_label, "fidelity-time-max")),
+                        .child(axis_readout(palette, "0:00".to_owned(), ids.time_min))
+                        .child(axis_readout(palette, mid_time, ids.time_mid))
+                        .child(axis_readout(palette, duration_label, ids.time_max)),
                 ),
         )
         .child(
@@ -597,7 +738,7 @@ fn spectrogram_section(
                 .items_center()
                 .gap(px(tokens::SPACE_SM))
                 .w_full()
-                .test_id("fidelity-spectrogram-legend")
+                .test_id(ids.legend)
                 .child(
                     text(tr(FidelityKey::VisualLevel))
                         .role_label()
@@ -607,7 +748,7 @@ fn spectrogram_section(
                     text("-90 dBFS")
                         .role_label()
                         .text_color(move || palette.get().ink_3)
-                        .test_id("fidelity-legend-min"),
+                        .test_id(ids.legend_min),
                 )
                 .child(
                     view()
@@ -617,20 +758,20 @@ fn spectrogram_section(
                         .flex_row()
                         .rounded(px(tokens::RADIUS_XS))
                         .overflow_hidden()
-                        .test_id("fidelity-legend-ramp")
+                        .test_id(ids.legend_ramp)
                         .children(SPECTROGRAM_LEGEND_STOPS.into_iter().map(move |value| {
                             view()
                                 .flex_1()
                                 .h_full()
                                 .bg(move || spectrogram_ink(&palette.get(), value))
-                                .test_id("fidelity-legend-swatch")
+                                .test_id(ids.legend_swatch)
                         })),
                 )
                 .child(
                     text("0 dBFS")
                         .role_label()
                         .text_color(move || palette.get().ink_3)
-                        .test_id("fidelity-legend-max"),
+                        .test_id(ids.legend_max),
                 ),
         )
 }
@@ -647,6 +788,121 @@ fn axis_readout(palette: Signal<Palette>, line: String, id: &'static str) -> imp
         .role_readout()
         .text_color(move || palette.get().ink_3)
         .test_id(id)
+}
+
+/// Whether the enlarged spectrogram popup covers the app. Written only by
+/// [`open_spectrogram`] and [`dismiss_spectrogram`]: the pane chart's press,
+/// the Escape layer and the dialog's own cancel all go through those two.
+pub(crate) fn is_spectrogram_open(state: UiState) -> bool {
+    state.spectrogram_popup.get_untracked()
+}
+
+/// Open the enlarged spectrogram popup for the selected Track's held
+/// inspection. The one-sheet rule refuses while either shell sheet covers
+/// the app, and nothing opens when no rendered scene exists for the
+/// selection (there is no chart to enlarge).
+pub(crate) fn open_spectrogram(model: Stored<UiModel>, state: UiState) {
+    if state.spectrogram_popup.get_untracked()
+        || crate::shell::sheet::is_open(state)
+        || crate::shell::license_sheet::is_open(state)
+    {
+        return;
+    }
+    let has_scene = state
+        .selection
+        .get_untracked()
+        .is_some_and(|id| model.with(|m| m.fidelity_visuals.scene_view_for(&id).is_some()));
+    if !has_scene {
+        return;
+    }
+    crate::shell::sheet_seam::open(state.spectrogram_popup, state.spectrogram_popup_focus);
+}
+
+/// Close the popup; true when it was open, so the Escape dispatcher knows
+/// whether this layer consumed the key.
+pub(crate) fn dismiss_spectrogram(state: UiState) -> bool {
+    crate::shell::sheet_seam::dismiss(state.spectrogram_popup)
+}
+
+/// The enlarged spectrogram popup, mounted once by the shell beside the two
+/// shell sheets. It shares their seam — the `dialog()` modal, the focus
+/// clock on Close, Escape's `on_cancel` and the reduced-motion switch — and
+/// carries a card sized for the 1024 x 256 grid. The body draws the same
+/// chart builder the pane draws, at the popup's height and with the popup's
+/// ids, so axes and the ink legend cannot drift between the two.
+pub(crate) fn spectrogram_popup(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    // A held scene that disappears under an open popup — the pane folds,
+    // the right tab leaves Fidelity, the selection moves, a new inspection
+    // replaces the held one — closes the popup rather than stranding an
+    // empty modal over the app.
+    effect(move || {
+        if !state.spectrogram_popup.get() {
+            return;
+        }
+        let _ = state.fidelity_visual_rev.get();
+        let _ = state.library_revision.get();
+        let held = state
+            .selection
+            .get()
+            .is_some_and(|id| model.with(|m| m.fidelity_visuals.scene_view_for(&id).is_some()));
+        if !held {
+            dismiss_spectrogram(state);
+        }
+    });
+    crate::shell::sheet_seam::mount(
+        state.spectrogram_popup,
+        state.spectrogram_popup_focus,
+        state.palette,
+        crate::shell::sheet_seam::Mount {
+            id: "spectrogram-popup",
+            card_id: "spectrogram-popup-card",
+            body_id: "spectrogram-popup-body",
+            close_id: "spectrogram-popup-close",
+            label: || tr(FidelityKey::VisualSpectrogram),
+            close_label: || tr(FidelityKey::VisualSpectrogramClose),
+            close_text: || tr(FidelityKey::VisualSpectrogramCloseButton),
+            note: None,
+            width: tokens::FIDELITY_SPECTROGRAM_POPUP_W,
+            height: tokens::FIDELITY_SPECTROGRAM_POPUP_H,
+        },
+        move |palette| spectrogram_popup_body(model, state, palette),
+    )
+}
+
+/// The popup's body: the enlarged chart for the selected Track's held
+/// inspection, or nothing while the effect above closes a vanished scene.
+fn spectrogram_popup_body(
+    model: Stored<UiModel>,
+    state: UiState,
+    palette: Signal<Palette>,
+) -> Vec<AnyElement> {
+    let _ = state.fidelity_visual_rev.get();
+    let _ = state.fidelity_revision.get();
+    let Some(id) = state.selection.get() else {
+        return Vec::new();
+    };
+    let (scene, duration) = model.with(|m| {
+        let scene = m.fidelity_visuals.scene_view_for(&id);
+        let duration =
+            m.rt.session_views
+                .selected_track(&id)
+                .and_then(|track| track.duration)
+                .map(|duration| duration.as_secs_f32());
+        (scene, duration)
+    });
+    let Some(scene) = scene else {
+        return Vec::new();
+    };
+    vec![
+        spectrogram_section(
+            palette,
+            scene.image,
+            scene.max_frequency_hz,
+            duration,
+            SpectrogramLayout::popup(),
+        )
+        .into_element(),
+    ]
 }
 
 /// The 120-bar short-term loudness distribution: ordinary views over

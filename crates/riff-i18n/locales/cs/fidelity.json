@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "Naměřená data zůstávají čitelná, dokud se načítají vizuální části.",
   "fidelity.visual.spectrogram": "SPEKTROGRAM",
   "fidelity.visual.unavailable": "Vizuální části nedostupné",
-  "fidelity.visual.spectrogram_aria": "Spektrogram od 0 kHz do %{max} za %{duration}"
+  "fidelity.visual.spectrogram_aria": "Spektrogram od 0 kHz do %{max} za %{duration}",
+  "fidelity.visual.spectrogram_open": "Zvětšit spektrogram",
+  "fidelity.visual.spectrogram_close": "Zavřít spektrogram",
+  "fidelity.visual.spectrogram_close_button": "Zavřít"
 }

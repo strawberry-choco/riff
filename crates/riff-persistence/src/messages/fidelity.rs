@@ -115,6 +115,13 @@ key_enum! {
         /// The spectrogram image's accessible label; `max` and `duration`
         /// are formatted technical values.
         VisualSpectrogramAria => "fidelity.visual.spectrogram_aria",
+        /// The pane chart's accessible label: pressing it opens the
+        /// enlarged spectrogram popup.
+        VisualSpectrogramOpen => "fidelity.visual.spectrogram_open",
+        /// The enlarged spectrogram popup's accessible close label.
+        VisualSpectrogramClose => "fidelity.visual.spectrogram_close",
+        /// The enlarged spectrogram popup's visible Close button.
+        VisualSpectrogramCloseButton => "fidelity.visual.spectrogram_close_button",
         /// The level legend's word.
         VisualLevel => "fidelity.visual.level",
         /// The loudness distribution's visible label.

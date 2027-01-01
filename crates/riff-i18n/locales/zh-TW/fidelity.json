@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "視覺部分載入時，量測數據仍可閱讀。",
   "fidelity.visual.spectrogram": "頻譜圖",
   "fidelity.visual.unavailable": "無法提供視覺部分",
-  "fidelity.visual.spectrogram_aria": "頻譜圖顯示 0 kHz 到 %{max}，長度 %{duration}"
+  "fidelity.visual.spectrogram_aria": "頻譜圖顯示 0 kHz 到 %{max}，長度 %{duration}",
+  "fidelity.visual.spectrogram_open": "放大頻譜圖",
+  "fidelity.visual.spectrogram_close": "關閉頻譜圖",
+  "fidelity.visual.spectrogram_close_button": "關閉"
 }

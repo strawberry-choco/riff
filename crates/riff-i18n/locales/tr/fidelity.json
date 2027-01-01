@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "Görsel bölümler yüklenirken ölçülen olgular okunabilir kalır.",
   "fidelity.visual.spectrogram": "SPEKTROGRAM",
   "fidelity.visual.unavailable": "Görsel bölümler kullanılamıyor",
-  "fidelity.visual.spectrogram_aria": "0 kHz'den %{max} değerine, %{duration} süre boyunca spektrogram"
+  "fidelity.visual.spectrogram_aria": "0 kHz'den %{max} değerine, %{duration} süre boyunca spektrogram",
+  "fidelity.visual.spectrogram_open": "Spektrogramı büyüt",
+  "fidelity.visual.spectrogram_close": "Spektrogramı kapat",
+  "fidelity.visual.spectrogram_close_button": "Kapat"
 }

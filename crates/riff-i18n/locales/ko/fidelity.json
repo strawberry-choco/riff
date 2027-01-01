@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "시각 요소를 불러오는 동안에도 측정값은 그대로 볼 수 있습니다.",
   "fidelity.visual.spectrogram": "스펙트로그램",
   "fidelity.visual.unavailable": "시각 요소를 사용할 수 없음",
-  "fidelity.visual.spectrogram_aria": "0 kHz에서 %{max}까지, %{duration} 구간의 스펙트로그램"
+  "fidelity.visual.spectrogram_aria": "0 kHz에서 %{max}까지, %{duration} 구간의 스펙트로그램",
+  "fidelity.visual.spectrogram_open": "스펙트로그램 확대",
+  "fidelity.visual.spectrogram_close": "스펙트로그램 닫기",
+  "fidelity.visual.spectrogram_close_button": "닫기"
 }

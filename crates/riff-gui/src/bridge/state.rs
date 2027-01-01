@@ -278,6 +278,16 @@ pub struct UiState {
     /// focus to its Close control, consumed in its first layout the same
     /// way the keyboard reference's is.
     pub(crate) license_sheet_focus: Signal<u64>,
+    /// Whether the enlarged spectrogram popup covers the app. Written only
+    /// by `screens::fidelity::{open_spectrogram, dismiss_spectrogram}`: the
+    /// pane chart's press, the Escape layer and the dialog's own cancel all
+    /// go through those two, and each refuses while a shell sheet covers
+    /// the app (the one-sheet rule).
+    pub(crate) spectrogram_popup: Signal<bool>,
+    /// The spectrogram popup's one-shot request to move the platform's
+    /// keyboard focus to its Close control, consumed in its first layout
+    /// the same way the two shell sheets' clocks are.
+    pub(crate) spectrogram_popup_focus: Signal<u64>,
     /// The selected track, the Library session's `selected_track` as the
     /// row-press handlers last wrote it — the same mirror the nav signal
     /// is for the view fields (a selection write mutates no store, the
@@ -606,6 +616,8 @@ impl UiState {
             shortcut_sheet_focus: signal(0),
             license_sheet: signal(false),
             license_sheet_focus: signal(0),
+            spectrogram_popup: signal(false),
+            spectrogram_popup_focus: signal(0),
             selection: signal(None),
             list_total: signal(0),
             list_revision: signal(0),

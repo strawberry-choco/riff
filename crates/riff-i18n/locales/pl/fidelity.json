@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "Zmierzone wyniki pozostają czytelne, dopóki część graficzna się wczytuje.",
   "fidelity.visual.spectrogram": "SPEKTROGRAM",
   "fidelity.visual.unavailable": "Część graficzna niedostępna",
-  "fidelity.visual.spectrogram_aria": "Spektrogram od 0 kHz do %{max} przez %{duration}"
+  "fidelity.visual.spectrogram_aria": "Spektrogram od 0 kHz do %{max} przez %{duration}",
+  "fidelity.visual.spectrogram_open": "Powiększ spektrogram",
+  "fidelity.visual.spectrogram_close": "Zamknij spektrogram",
+  "fidelity.visual.spectrogram_close_button": "Zamknij"
 }

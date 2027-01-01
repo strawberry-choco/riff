@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "可視部分が読み込む間も、計測値はそのまま読めます。",
   "fidelity.visual.spectrogram": "スペクトログラム",
   "fidelity.visual.unavailable": "可視部分を利用できません",
-  "fidelity.visual.spectrogram_aria": "0 kHz から %{max} まで、%{duration} のスペクトログラム"
+  "fidelity.visual.spectrogram_aria": "0 kHz から %{max} まで、%{duration} のスペクトログラム",
+  "fidelity.visual.spectrogram_open": "スペクトログラムを拡大",
+  "fidelity.visual.spectrogram_close": "スペクトログラムを閉じる",
+  "fidelity.visual.spectrogram_close_button": "閉じる"
 }

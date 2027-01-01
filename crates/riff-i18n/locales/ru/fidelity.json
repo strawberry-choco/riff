@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "Измеренные факты остаются читаемыми, пока загружаются визуальные части.",
   "fidelity.visual.spectrogram": "СПЕКТРОГРАММА",
   "fidelity.visual.unavailable": "Визуальные части недоступны",
-  "fidelity.visual.spectrogram_aria": "Спектрограмма от 0 кГц до %{max} за %{duration}"
+  "fidelity.visual.spectrogram_aria": "Спектрограмма от 0 кГц до %{max} за %{duration}",
+  "fidelity.visual.spectrogram_open": "Увеличить спектрограмму",
+  "fidelity.visual.spectrogram_close": "Закрыть спектрограмму",
+  "fidelity.visual.spectrogram_close_button": "Закрыть"
 }

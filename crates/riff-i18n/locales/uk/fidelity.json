@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "Виміряні факти залишаються доступними, поки завантажуються візуальні частини.",
   "fidelity.visual.spectrogram": "СПЕКТРОГРАМА",
   "fidelity.visual.unavailable": "Візуальні частини недоступні",
-  "fidelity.visual.spectrogram_aria": "Спектрограма від 0 кГц до %{max} за %{duration}"
+  "fidelity.visual.spectrogram_aria": "Спектрограма від 0 кГц до %{max} за %{duration}",
+  "fidelity.visual.spectrogram_open": "Збільшити спектрограму",
+  "fidelity.visual.spectrogram_close": "Закрити спектрограму",
+  "fidelity.visual.spectrogram_close_button": "Закрити"
 }

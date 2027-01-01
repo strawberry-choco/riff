@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::unbounded;
+use nsh_core::Command;
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
@@ -2122,4 +2123,136 @@ fn a_stale_track_result_is_ignored_while_the_pane_is_folded_or_on_properties() {
         0,
         "a result that arrived while folded is dropped"
     );
+}
+
+#[test]
+fn pressing_the_spectrogram_opens_the_enlarged_popup_with_the_same_chart() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+
+    assert_eq!(
+        app.screen().count("id:spectrogram-popup").unwrap_or(0),
+        0,
+        "the popup stays closed until the chart is pressed"
+    );
+    let pane_image = bounds_of(
+        &app,
+        app.screen().id("id:fidelity-spectrogram-image").unwrap(),
+    );
+
+    app.press("id:fidelity-spectrogram-chart").unwrap();
+    app.wait_for("id:spectrogram-popup").unwrap();
+    app.wait_for("id:fidelity-spectrogram-popup-image").unwrap();
+
+    // The popup names itself and carries a Close control that takes the
+    // keyboard focus, like the two shell sheets.
+    app.wait_for("id:spectrogram-popup >> text:SPECTROGRAM")
+        .unwrap();
+    let close = app.screen().id("id:spectrogram-popup-close").unwrap();
+    app.wait_until(
+        "the spectrogram popup's Close control takes the keyboard focus",
+        Duration::from_secs(3),
+        move |screen| {
+            screen
+                .commands()
+                .iter()
+                .any(|(id, command)| *id == close && *command == Command::Focus)
+        },
+    )
+    .expect("focus starts inside the popup, on Close");
+
+    // The same chart builder draws the enlarged copy: its axes, legend and
+    // eight-stop ink ramp match the pane's, under the popup's own ids.
+    wait_text(&mut app, "id:fidelity-popup-freq-max", "24 kHz");
+    wait_text(&mut app, "id:fidelity-popup-freq-mid", "12 kHz");
+    wait_text(&mut app, "id:fidelity-popup-freq-min", "0 kHz");
+    wait_text(&mut app, "id:fidelity-popup-time-min", "0:00");
+    wait_text(&mut app, "id:fidelity-popup-time-max", "3:00");
+    wait_text(&mut app, "id:fidelity-popup-legend-min", "-90 dBFS");
+    wait_text(&mut app, "id:fidelity-popup-legend-max", "0 dBFS");
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-popup-legend-swatch")
+            .unwrap(),
+        8,
+        "the enlarged legend draws the ramp's eight stops"
+    );
+
+    // The popup's card takes its own token size, the image box is taller
+    // than the pane's 128 px chart, and the enlarged image is wider than the
+    // pane's copy while the pane still holds its own chart underneath.
+    let card = bounds_of(&app, app.screen().id("id:spectrogram-popup-card").unwrap());
+    let popup_image = bounds_of(
+        &app,
+        app.screen()
+            .id("id:fidelity-spectrogram-popup-image")
+            .unwrap(),
+    );
+    assert!(
+        (card.2 - card.0 - tokens::FIDELITY_SPECTROGRAM_POPUP_W).abs() < 0.5,
+        "the popup card takes the popup width token: {card:?}"
+    );
+    assert!(
+        (popup_image.3 - popup_image.1 - tokens::FIDELITY_SPECTROGRAM_POPUP_IMAGE_H).abs() < 1.5,
+        "the popup image keeps its enlarged fixed height: {popup_image:?}"
+    );
+    assert!(
+        popup_image.2 - popup_image.0 > pane_image.2 - pane_image.0,
+        "the enlarged image is wider than the pane's chart"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-spectrogram-image").unwrap(),
+        1,
+        "the pane's own chart stays mounted under the popup"
+    );
+}
+
+#[test]
+fn the_spectrogram_popup_closes_on_escape_and_close_and_stands_down_global_keys() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+
+    app.press("id:fidelity-spectrogram-chart").unwrap();
+    app.wait_for("id:spectrogram-popup").unwrap();
+
+    // While the popup covers the app, F1/`?` open nothing over it: only one
+    // sheet is ever visible.
+    app.press_key("f1").unwrap();
+    app.settle();
+    assert!(
+        app.screen().id("id:shortcut-sheet").is_err(),
+        "F1 is refused while the spectrogram popup is open"
+    );
+    app.press_key("shift+/").unwrap();
+    app.settle();
+    assert!(
+        app.screen().id("id:shortcut-sheet").is_err(),
+        "`?` is refused while the spectrogram popup is open"
+    );
+
+    // Escape closes only the popup: the Fidelity pane and its chart stay.
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:spectrogram-popup", Duration::from_secs(2))
+        .expect("Escape closes the spectrogram popup");
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+    assert!(
+        app.screen().matches("id:fidelity-pane").unwrap_or(false),
+        "Escape closes the popup before the pane behind it"
+    );
+
+    // Close dismisses it the same way, without folding the pane.
+    app.press("id:fidelity-spectrogram-chart").unwrap();
+    app.wait_for("id:spectrogram-popup").unwrap();
+    app.press("id:spectrogram-popup-close").unwrap();
+    app.wait_for_gone("id:spectrogram-popup", Duration::from_secs(2))
+        .expect("the Close control closes the spectrogram popup");
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
 }

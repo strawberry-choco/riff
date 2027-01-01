@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "De uppmätta fakta förblir läsbara medan de visuella delarna laddas.",
   "fidelity.visual.spectrogram": "SPEKTROGRAM",
   "fidelity.visual.unavailable": "Visuella delar är inte tillgängliga",
-  "fidelity.visual.spectrogram_aria": "Spektrogram från 0 kHz till %{max} över %{duration}"
+  "fidelity.visual.spectrogram_aria": "Spektrogram från 0 kHz till %{max} över %{duration}",
+  "fidelity.visual.spectrogram_open": "Förstora spektrogram",
+  "fidelity.visual.spectrogram_close": "Stäng spektrogram",
+  "fidelity.visual.spectrogram_close_button": "Stäng"
 }

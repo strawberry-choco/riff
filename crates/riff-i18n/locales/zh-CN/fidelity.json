@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "视觉部分加载时，已测数据仍可阅读。",
   "fidelity.visual.spectrogram": "频谱图",
   "fidelity.visual.unavailable": "视觉部分不可用",
-  "fidelity.visual.spectrogram_aria": "从 0 kHz 到 %{max}、跨度 %{duration} 的频谱图"
+  "fidelity.visual.spectrogram_aria": "从 0 kHz 到 %{max}、跨度 %{duration} 的频谱图",
+  "fidelity.visual.spectrogram_open": "放大频谱图",
+  "fidelity.visual.spectrogram_close": "关闭频谱图",
+  "fidelity.visual.spectrogram_close_button": "关闭"
 }

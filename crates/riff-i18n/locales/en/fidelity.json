@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "The measured facts stay readable while the visual parts load.",
   "fidelity.visual.spectrogram": "SPECTROGRAM",
   "fidelity.visual.unavailable": "Visual parts unavailable",
-  "fidelity.visual.spectrogram_aria": "Spectrogram from 0 kHz to %{max} over %{duration}"
+  "fidelity.visual.spectrogram_aria": "Spectrogram from 0 kHz to %{max} over %{duration}",
+  "fidelity.visual.spectrogram_open": "Enlarge spectrogram",
+  "fidelity.visual.spectrogram_close": "Close spectrogram",
+  "fidelity.visual.spectrogram_close_button": "Close"
 }

@@ -1,8 +1,9 @@
 //! The license sheet: a focus-contained sheet over the whole window, opened
 //! by the About page's license name and dismissed by Escape, its Close
-//! control or the platform's own modal dismissal. Its sibling is the
-//! [`super::sheet`] keyboard reference, and only one shell sheet is ever
-//! open: each opener refuses while the peer's flag holds (see [`open`]).
+//! control or the platform's own modal dismissal. Its siblings are the
+//! [`super::sheet`] keyboard reference and the enlarged spectrogram popup
+//! (`screens::fidelity`), and only one sheet is ever open: each opener
+//! refuses while a peer's flag holds (see [`open`]).
 //!
 //! The body renders the license as links, not as inlined text copies: the
 //! Apache-2.0 canonical URL, then the chromaprint-next section with the
@@ -23,6 +24,7 @@ use crate::i18n::tr;
 use riff_gui_theme::Palette;
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::ring::tab_ring;
+use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
 
 use super::sheet_seam::{self, Mount};
@@ -43,10 +45,13 @@ const CHROMAPRINT_NOTICE: &str = include_str!("../../assets/licenses/chromaprint
 
 /// Open the sheet. The one writer of the open flag and the focus clock:
 /// the About action and the Escape layer all call this or [`dismiss`].
-/// Refused while the keyboard reference covers the app (the one-sheet rule:
-/// refuse, never close the peer).
+/// Refused while the keyboard reference or the spectrogram popup covers the
+/// app (the one-sheet rule: refuse, never close the peer).
 pub(crate) fn open(state: UiState) {
-    if state.license_sheet.get_untracked() || super::sheet::is_open(state) {
+    if state.license_sheet.get_untracked()
+        || super::sheet::is_open(state)
+        || crate::screens::fidelity::is_spectrogram_open(state)
+    {
         return;
     }
     sheet_seam::open(state.license_sheet, state.license_sheet_focus);
@@ -81,6 +86,8 @@ pub(crate) fn sheet(state: UiState) -> impl IntoElement {
             close_label: || tr(SettingsKey::AboutLicensesClose),
             close_text: || tr(SettingsKey::AboutLicensesCloseButton),
             note: None,
+            width: tokens::SHORTCUT_SHEET_W,
+            height: tokens::SHORTCUT_SHEET_MAX_H,
         },
         body,
     )

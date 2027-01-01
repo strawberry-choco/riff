@@ -1,8 +1,10 @@
 //! The one shell sheet seam: the session state and the `dialog()` mount the
-//! keyboard reference and the license sheet share. Each sheet owns one flag
-//! and one focus clock, and both are written only by that sheet's helpers;
-//! the sheet that covers the app refuses every other opener (see
-//! [`super::sheet::open`] and [`super::license_sheet::open`]).
+//! keyboard reference, the license sheet and the enlarged spectrogram popup
+//! share. Each surface owns one flag and one focus clock, and both are
+//! written only by that surface's helpers; a sheet that covers the app
+//! refuses every other opener (see the one-sheet rule in
+//! [`super::sheet::open`] and [`super::license_sheet::open`], and
+//! `screens::fidelity::open_spectrogram`).
 
 use nsh_core::prelude::*;
 use riff_gui_theme::Palette;
@@ -11,8 +13,9 @@ use riff_gui_theme::ring::tab_ring;
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
 
-/// One sheet's mount: its identity and its rendered head and body.
-pub(super) struct Mount {
+/// One sheet's mount: its identity, its card size and its rendered head and
+/// body.
+pub(crate) struct Mount {
     /// The modal's headless test id.
     pub id: &'static str,
     /// The card's headless test id.
@@ -30,18 +33,22 @@ pub(super) struct Mount {
     /// An optional quiet note under the title (the keyboard reference's
     /// platform caveat).
     pub note: Option<fn() -> String>,
+    /// The card's width in points.
+    pub width: f32,
+    /// The card's height cap in points.
+    pub height: f32,
 }
 
 /// Open one sheet: set its flag and bump its one-shot focus clock. The caller
-/// decides whether opening is allowed (a held flag or the peer sheet is a
+/// decides whether opening is allowed (a held flag or a peer surface is a
 /// refusal, never a write).
-pub(super) fn open(flag: Signal<bool>, focus: Signal<u64>) {
+pub(crate) fn open(flag: Signal<bool>, focus: Signal<u64>) {
     flag.set(true);
     focus.update(|request| *request = request.wrapping_add(1));
 }
 
 /// Close one sheet; true when it was open.
-pub(super) fn dismiss(flag: Signal<bool>) -> bool {
+pub(crate) fn dismiss(flag: Signal<bool>) -> bool {
     if !flag.get_untracked() {
         return false;
     }
@@ -53,7 +60,7 @@ pub(super) fn dismiss(flag: Signal<bool>) -> bool {
 /// holds, and leaving the modal out is the dismissal every desktop
 /// understands. The opener's focus clock is consumed by Close's first
 /// layout; the platform's modal remembers the opener and gives it back.
-pub(super) fn mount(
+pub(crate) fn mount(
     flag: Signal<bool>,
     focus: Signal<u64>,
     palette: Signal<Palette>,
@@ -84,8 +91,8 @@ pub(super) fn mount(
                         .bg(move || palette.get().background)
                         .child(
                             view()
-                                .w(px(tokens::SHORTCUT_SHEET_W))
-                                .h(px(tokens::SHORTCUT_SHEET_MAX_H))
+                                .w(px(mount.width))
+                                .h(px(mount.height))
                                 .flex_col()
                                 .test_id(mount.card_id)
                                 .rounded(px(tokens::RADIUS_MD))

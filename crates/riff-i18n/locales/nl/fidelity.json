@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "De gemeten feiten blijven leesbaar terwijl de visuele onderdelen laden.",
   "fidelity.visual.spectrogram": "SPECTROGRAM",
   "fidelity.visual.unavailable": "Visuele onderdelen niet beschikbaar",
-  "fidelity.visual.spectrogram_aria": "Spectrogram van 0 kHz tot %{max} over %{duration}"
+  "fidelity.visual.spectrogram_aria": "Spectrogram van 0 kHz tot %{max} over %{duration}",
+  "fidelity.visual.spectrogram_open": "Spectrogram vergroten",
+  "fidelity.visual.spectrogram_close": "Spectrogram sluiten",
+  "fidelity.visual.spectrogram_close_button": "Sluiten"
 }

@@ -221,6 +221,16 @@ pub const FIDELITY_HISTOGRAM_H: f32 = 64.0;
 pub const FIDELITY_HISTOGRAM_GAP: f32 = 1.0;
 /// The Fidelity finding marker's dot diameter: 4 px.
 pub const FIDELITY_RAIL_DOT_D: f32 = 4.0;
+/// The enlarged spectrogram popup's card: wide enough for the 1024 x 256
+/// grid near 1:1 beside its frequency axis, inside the 1200 px default
+/// window with the modal's own padding around the card.
+pub const FIDELITY_SPECTROGRAM_POPUP_W: f32 = 1080.0;
+/// The enlarged spectrogram popup's card height: the header, the image box
+/// and the axis and legend rows fit without scrolling.
+pub const FIDELITY_SPECTROGRAM_POPUP_H: f32 = 500.0;
+/// Height of the enlarged spectrogram's image box: taller than the pane's
+/// 128 px chart so the same grid reads at a glance.
+pub const FIDELITY_SPECTROGRAM_POPUP_IMAGE_H: f32 = 300.0;
 
 /// Height of a track-listing row, and the row estimate the virtual list
 /// lays unmeasured rows out with (the plan's N6 line).

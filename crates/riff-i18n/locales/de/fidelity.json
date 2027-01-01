@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "Die gemessenen Fakten bleiben lesbar, während die visuellen Teile geladen werden.",
   "fidelity.visual.spectrogram": "SPEKTROGRAMM",
   "fidelity.visual.unavailable": "Visuelle Teile nicht verfügbar",
-  "fidelity.visual.spectrogram_aria": "Spektrogramm von 0 kHz bis %{max} über %{duration}"
+  "fidelity.visual.spectrogram_aria": "Spektrogramm von 0 kHz bis %{max} über %{duration}",
+  "fidelity.visual.spectrogram_open": "Spektrogramm vergrößern",
+  "fidelity.visual.spectrogram_close": "Spektrogramm schließen",
+  "fidelity.visual.spectrogram_close_button": "Schließen"
 }

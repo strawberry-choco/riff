@@ -97,5 +97,8 @@
   "fidelity.visual.loading_note": "I dati misurati restano leggibili mentre le parti visive si caricano.",
   "fidelity.visual.spectrogram": "SPETTROGRAMMA",
   "fidelity.visual.unavailable": "Parti visive non disponibili",
-  "fidelity.visual.spectrogram_aria": "Spettrogramma da 0 kHz a %{max} su %{duration}"
+  "fidelity.visual.spectrogram_aria": "Spettrogramma da 0 kHz a %{max} su %{duration}",
+  "fidelity.visual.spectrogram_open": "Ingrandisci spettrogramma",
+  "fidelity.visual.spectrogram_close": "Chiudi spettrogramma",
+  "fidelity.visual.spectrogram_close_button": "Chiudi"
 }

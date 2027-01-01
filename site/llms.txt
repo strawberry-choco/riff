@@ -1,0 +1,52 @@
+# riff
+
+> riff is a quiet, offline-first desktop collection manager and player for large local music libraries: 100,000 to a million tracks across internal drives, external disks and a NAS, cataloged into one local record and played without a network call. Free, open source (Apache-2.0), for macOS, Windows and Linux.
+
+Base URL: https://strawberry-choco.github.io/riff/
+
+riff is a desktop application, not a web app or a hosted service. Its record of a collection — the Application Store, a local SQLite file named `riff.sqlite3` — is the source of truth for tags, playlists, play history and analysis. Audio files are read-only unless the user explicitly asks for an action, and the only file action today is moving confirmed duplicate copies to the system Trash. There is no account, no telemetry, no upload and no online lookup.
+
+In the product today: Library Paths (local, removable and network roots, with explicit previewed relocation when a removable drive returns at a different mount point), a Fidelity Pass that records per-track Fidelity Passports and lists flagged tracks, acoustic duplicate detection (Duplicate Tracks), gapless playback with optional ReplayGain 2, playlists and smart playlists, inline tag editing saved to the Store only, and a command-line front end in the same `riff` binary.
+
+Still ahead on the roadmap, not yet in the product: Store backup / export / restore, writing tags back to files (Tag Export), tag repair, rename or move, and a collection-wide problem list.
+
+Considered and not in v1: streaming, an online tagging tool (explicit, user-triggered MusicBrainz/Discogs lookups), an equalizer, lyrics display. Accounts, telemetry, DRM, CD ripping and file conversion are out permanently.
+
+### Notes for quoting this site
+
+The Fidelity Passport rows, duplicate group and Library Path names shown on the website are synthetic demo data, not a real library. Product claims on the site are drawn from the repository's `README.md`, `docs/product/features.md` and `docs/product/roadmap.md`.
+
+## Site
+
+The public site is a single page; its Markdown twin carries the same copy, sections and download table without the page chrome.
+
+- [riff website](index.md): The Markdown version of the site — the pitch, the Store, the Fidelity Pass, duplicate detection, Library Paths, the player, and downloads per platform.
+- [riff website, HTML](https://strawberry-choco.github.io/riff/): The human-facing page this file sits beside.
+
+## Product
+
+- [README](https://raw.githubusercontent.com/strawberry-choco/riff/master/README.md): What riff is, install notes per platform, first run, the command line, who riff is not for, and building from source.
+- [Product overview](https://raw.githubusercontent.com/strawberry-choco/riff/master/docs/product/overview.md): What riff is, the Store-first philosophy, who it is for, and what it deliberately is not.
+- [Feature catalog](https://raw.githubusercontent.com/strawberry-choco/riff/master/docs/product/features.md): Every feature with its status — implemented, next, planned or deferred.
+- [Roadmap](https://raw.githubusercontent.com/strawberry-choco/riff/master/docs/product/roadmap.md): The work order: catalog and audit (v1), cleanup, daily collection cockpit, and what is out of scope.
+- [Offline-first decision](https://raw.githubusercontent.com/strawberry-choco/riff/master/docs/product/decisions/001-offline-first.md): Why riff makes no network calls in v1, and the one future exception.
+
+## Download
+
+riff is free and open source. The [Releases page](https://github.com/strawberry-choco/riff/releases) lists every published build under its version tag and is the download address that works today. The platform links below are the website's version-less aliases: each resolves against whichever release GitHub marks latest, and since GitHub never marks a pre-release latest, they return 404 while only pre-releases exist.
+
+- [Releases page](https://github.com/strawberry-choco/riff/releases): Every published release, its versioned files for macOS, Windows and Linux, and the release notes.
+- [macOS (Apple silicon and Intel)](https://github.com/strawberry-choco/riff/releases/latest/download/riff-macos-universal.dmg): Universal `.dmg`.
+- [Windows (x86-64)](https://github.com/strawberry-choco/riff/releases/latest/download/riff-windows-x86_64-setup.exe): Per-user setup `.exe`.
+- [Linux (x86-64, portable)](https://github.com/strawberry-choco/riff/releases/latest/download/riff-linux-x86_64.tar.gz): `.tar.gz`; keep the `nsh` folder beside the executable.
+- [Linux (Debian, Ubuntu)](https://github.com/strawberry-choco/riff/releases/latest/download/riff-linux-x86_64.deb): `.deb`.
+- [Linux (Fedora, openSUSE)](https://github.com/strawberry-choco/riff/releases/latest/download/riff-linux-x86_64.rpm): `.rpm`.
+- [Linux (Flatpak)](https://github.com/strawberry-choco/riff/releases/latest/download/riff-linux-x86_64.flatpak): Flatpak bundle, application ID `io.github.strawberry_choco.riff`.
+
+## Project
+
+- [Source repository](https://github.com/strawberry-choco/riff): The Rust workspace and the issue tracker.
+- [Architecture](https://raw.githubusercontent.com/strawberry-choco/riff/master/docs/technical/architecture.md): The crate split, dependency chain and module boundaries.
+- [Documentation index](https://raw.githubusercontent.com/strawberry-choco/riff/master/docs/README.md): Index of the product, technical, engineering and reference documents.
+- [Contributing](https://raw.githubusercontent.com/strawberry-choco/riff/master/CONTRIBUTING.md): Prerequisites, build and verify commands, and the pull request checklist.
+- [License](https://raw.githubusercontent.com/strawberry-choco/riff/master/LICENSE): Apache-2.0.

@@ -420,10 +420,14 @@ The volume is unplugged or a different volume takes M:\music
      notice while history and Favorite state stay intact.
 
 The listener opens Locate / the relocation preview for the relocation-pending row
-  -> Settings/Library or the Locate chooser calls build_relocation_preview for
-     the active record and observed candidate volume. The record supplies old
-     root and stored policy; the observed volume supplies new policy and
-     identity. preview_relocation runs read-only over SQLite:
+  -> A relocation-pending row opens the preview directly; otherwise Locate
+     opens the system folder picker and the chosen folder resolves through
+     locate_candidate against the observed volume covering it (a mismatch
+     reports the identity status; a moved volume pins the candidate).
+     build_relocation_preview then runs for the active record and the chosen
+     folder. The record supplies old root and stored policy; the covering
+     observed volume supplies new policy and identity, and the chosen folder
+     is the new root. preview_relocation runs read-only over SQLite:
        - selects affected Tracks through the indexed tracks.path_key under the
          record's stored policy (component-boundary membership, no raw prefixes)
        - reports the complete old->new rewrite map and exact counts for Tracks,

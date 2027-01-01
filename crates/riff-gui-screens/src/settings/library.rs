@@ -18,14 +18,13 @@ use riff_backend::app::library_paths::{
 };
 use riff_backend::app::relocation_service::RelocationPreviewRequest;
 use riff_backend::app::store::LibraryPathKind;
-use riff_backend::app::traits::VolumeKind;
 use riff_backend::domain::messages::{DetailMessage, SettingsKey, ShellKey};
 
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::{RelocationPending, UiState};
 use riff_gui_model::i18n::{error_text, tr, tr_args};
 use riff_gui_model::intent::PlatformIntent;
-use riff_gui_model::{LibraryPathView, LocateCandidateView, RelocationDraftView};
+use riff_gui_model::{LibraryPathView, RelocationDraftView};
 use riff_gui_theme::Palette;
 use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
@@ -113,7 +112,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
             folder_rows,
         ))
         .child(dynamic(move || relocation_pending_line(state)))
-        .child(dynamic(move || locate_band(model, state)))
+        .child(dynamic(move || relocation_preview_band(model, state)))
         .child(load_card(model, state))
         .child(section(
             state,
@@ -1107,114 +1106,24 @@ fn set_marker(model: Stored<UiModel>, state: UiState, path: PathBuf, enabled: bo
     }
 }
 
-/// The Locate candidate chooser band: the observed volumes the volume
-/// observer reports, opened from a row's Locate action and kept open until a
-/// candidate is chosen or Cancel is pressed. Choosing never rewrites stored
-/// paths: a candidate that pins `RelocationPending` turns the band into the
-/// relocation preview, and a row already pending opens that preview directly.
-fn locate_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
-    if let Some(draft_view) = state.library_relocation.get() {
-        // Read the signals that move while a scan, analysis pass, or playback
-        // operation starts or ends so the band recomputes its block reason.
-        let _activity = (
-            state.library_paths.get(),
-            state.playback.get(),
-            state.pass_progress.get(),
-            state.fingerprint_running.get(),
-            state.fidelity_progress.get(),
-        );
-        let blocked = relocation_block_reason(model, &draft_view.draft);
-        return relocation_band(model, state, &draft_view, blocked);
-    }
-    let Some(id) = state.library_locate_row.get() else {
+/// The open relocation preview band: the Store's read-only draft for a
+/// pinned Locate choice, opened when the preview settles and kept until the
+/// listener confirms or cancels it. Rendered right after the Folders card.
+fn relocation_preview_band(model: Stored<UiModel>, state: UiState) -> AnyElement {
+    let Some(draft_view) = state.library_relocation.get() else {
         return view().into_element();
     };
-    let rows = state.library_paths.get();
-    let Some(entry) = rows.iter().find(|row| row.id == id).cloned() else {
-        return view().into_element();
-    };
-    let palette = state.palette;
-    let candidates = state.library_locate_candidates.get();
-    let options: Vec<AnyElement> = if candidates.is_empty() {
-        vec![
-            text(tr(SettingsKey::LibraryNoMountedVolumes))
-                .role_label()
-                .text_color(move || palette.get().ink_3)
-                .test_id("library-locate-empty")
-                .into_element(),
-        ]
-    } else {
-        candidates
-            .iter()
-            .map(|candidate| {
-                let candidate_path = candidate.path.clone();
-                let id = entry.id.clone();
-                let label = entry.label.clone();
-                let line = candidate.line.clone();
-                view()
-                    .on_press(move || {
-                        choose_locate_candidate(
-                            model,
-                            state,
-                            id.clone(),
-                            label.clone(),
-                            candidate_path.clone(),
-                        );
-                    })
-                    .test_id("library-locate-candidate")
-                    .label(line.clone())
-                    .px(px(tokens::SPACE_MD))
-                    .py(px(tokens::SPACE_XS))
-                    .rounded(px(tokens::RADIUS_XS))
-                    .border(px(tokens::BORDER_HAIRLINE))
-                    .border_color(move || palette.get().border)
-                    .hover_wash()
-                    .hover(|s| s.bg(move || palette.get().row_hover))
-                    .child(text(line).role_body().text_color(move || palette.get().ink))
-                    .into_element()
-            })
-            .collect()
-    };
-    view()
-        .flex_col()
-        .gap(px(tokens::SPACE_SM))
-        .p(px(tokens::SPACE_LG))
-        .rounded(px(tokens::RADIUS_MD))
-        .border(px(tokens::BORDER_HAIRLINE))
-        .border_color(move || palette.get().border)
-        .bg(move || palette.get().surface)
-        .test_id("library-locate-band")
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::SPACE_MD))
-                .child(
-                    text(tr_args(
-                        SettingsKey::LibraryLocateHeading,
-                        &[("label", entry.label.clone())],
-                    ))
-                    .flex_1()
-                    .role_body()
-                    .text_color(move || palette.get().ink),
-                )
-                .child(action_row(
-                    state,
-                    "library-locate-cancel",
-                    ShellKey::SidebarCancel,
-                    move || {
-                        state.library_locate_row.set(None);
-                        state.library_locate_candidates.set(Arc::from([]));
-                    },
-                )),
-        )
-        .child(
-            text(tr(SettingsKey::LibraryLocateHelp))
-                .role_label()
-                .text_color(move || palette.get().ink_3),
-        )
-        .children(options)
-        .into_element()
+    // Read the signals that move while a scan, analysis pass, or playback
+    // operation starts or ends so the band recomputes its block reason.
+    let _activity = (
+        state.library_paths.get(),
+        state.playback.get(),
+        state.pass_progress.get(),
+        state.fingerprint_running.get(),
+        state.fidelity_progress.get(),
+    );
+    let blocked = relocation_block_reason(model, &draft_view.draft);
+    relocation_band(model, state, &draft_view, blocked)
 }
 
 /// The concurrent-work gate for the open relocation preview, asked of the
@@ -1506,8 +1415,6 @@ fn open_relocation_preview(model: Stored<UiModel>, state: UiState, id: &str, can
         .set(Some(RelocationPending::Preview {
             library_path_id: id.to_owned(),
         }));
-    state.library_locate_row.set(None);
-    state.library_locate_candidates.set(Arc::from([]));
 }
 
 /// Submit the open relocation preview's confirmation to the background
@@ -1551,22 +1458,9 @@ fn cancel_relocation_action(model: Stored<UiModel>, state: UiState) {
     });
     state.library_relocation.set(None);
     state.library_relocation_pending.set(None);
-    state.library_locate_row.set(None);
-    state.library_locate_candidates.set(Arc::from([]));
     state
         .settings_status
         .set(Some(tr(SettingsKey::LibraryRelocationCanceled)));
-}
-
-/// The fallback display name for a volume that reports no label.
-fn volume_label(kind: VolumeKind) -> SettingsKey {
-    match kind {
-        VolumeKind::Local => SettingsKey::LibraryVolumeLocal,
-        VolumeKind::Removable => SettingsKey::LibraryVolumeRemovable,
-        VolumeKind::Network => SettingsKey::LibraryVolumeNetwork,
-        VolumeKind::Optical => SettingsKey::LibraryVolumeOptical,
-        VolumeKind::Unknown => SettingsKey::LibraryVolumeUnknown,
-    }
 }
 
 /// The Cancel scans row: visible only while at least one registered root is
@@ -1717,16 +1611,12 @@ fn remove_path_row(model: Stored<UiModel>, state: UiState, entry: LibraryPathVie
     clear_row_transients(state, &entry.id);
 }
 
-/// Close the page-local Diagnostics block, Locate chooser, and relocation
-/// preview when they belonged to the row that just left the active list.
+/// Close the page-local Diagnostics block and relocation preview when they
+/// belonged to the row that just left the active list.
 fn clear_row_transients(state: UiState, id: &str) {
     if state.library_diagnostics.get_untracked().as_deref() == Some(id) {
         state.library_diagnostics.set(None);
         state.library_diagnostics_technical.set(false);
-    }
-    if state.library_locate_row.get_untracked().as_deref() == Some(id) {
-        state.library_locate_row.set(None);
-        state.library_locate_candidates.set(Arc::from([]));
     }
     if state
         .library_relocation
@@ -1757,6 +1647,13 @@ fn toggle_diagnostics(state: UiState, entry: &LibraryPathView) {
     state.library_diagnostics_technical.set(false);
 }
 
+/// Locate for this Library Path: a row whose volume identity already sits at
+/// another mount opens its relocation preview directly; every other locatable
+/// row (unavailable, conflicting, forgotten) opens the system folder picker.
+/// The platform adapter owns the dialog and hands the chosen folder to
+/// [`choose_locate_candidate`]; the surface asks for it through the bridge's
+/// platform-effect registry. A Locate press drops any open relocation preview
+/// first.
 fn open_locate(model: Stored<UiModel>, state: UiState, entry: &LibraryPathView) {
     state.library_relocation.set(None);
     if matches!(
@@ -1769,46 +1666,22 @@ fn open_locate(model: Stored<UiModel>, state: UiState, entry: &LibraryPathView) 
         open_relocation_preview(model, state, &entry.id, candidate_path.clone());
         return;
     }
-    let candidates: Arc<[LocateCandidateView]> = model.with(|m| {
-        let observed = {
-            let library = m.rt.library.lock_or_recover();
-            library.library_paths.snapshot().volumes.clone()
-        };
-        observed
-            .into_iter()
-            .map(|volume| {
-                let source = tr(LibraryPathView::identity_source_label(
-                    volume.identity.source,
-                ));
-                let value = volume.identity.value;
-                let label = volume
-                    .label
-                    .filter(|label| !label.trim().is_empty())
-                    .unwrap_or_else(|| tr(volume_label(volume.kind)));
-                let line = tr_args(
-                    SettingsKey::LibraryLocateCandidateLine,
-                    &[
-                        ("label", label.clone()),
-                        ("path", volume.mount_path.display().to_string()),
-                        ("value", value.clone()),
-                        ("source", source.clone()),
-                    ],
-                );
-                LocateCandidateView {
-                    path: volume.mount_path,
-                    label,
-                    identity: format!("{source} \u{b7} {value}"),
-                    line,
-                }
-            })
-            .collect::<Vec<_>>()
-            .into()
-    });
-    state.library_locate_candidates.set(candidates);
-    state.library_locate_row.set(Some(entry.id.clone()));
+    riff_gui_bridge::intent::apply_platform(
+        model,
+        state,
+        &PlatformIntent::PickLocateFolder {
+            id: entry.id.clone(),
+            label: entry.label.clone(),
+        },
+    );
 }
 
-fn choose_locate_candidate(
+/// Resolve the folder the listener picked for Library Path `id` (labelled
+/// `label`) through the Locate rule. Called by the platform folder picker:
+/// the record is re-enabled or re-applied at the chosen folder, or the
+/// choice pins a relocation candidate and opens the preview band; a
+/// non-matching folder reports the identity-mismatch status.
+pub fn choose_locate_candidate(
     model: Stored<UiModel>,
     state: UiState,
     id: String,
@@ -1831,8 +1704,6 @@ fn choose_locate_candidate(
             &[("label", label), ("path", root.display().to_string())],
         ),
         LocateOutcome::RelocationPending { candidate } => {
-            state.library_locate_row.set(None);
-            state.library_locate_candidates.set(Arc::from([]));
             open_relocation_preview(model, state, &id, candidate);
             return;
         }
@@ -1842,8 +1713,6 @@ fn choose_locate_candidate(
         ),
     };
     state.settings_status.set(Some(message));
-    state.library_locate_row.set(None);
-    state.library_locate_candidates.set(Arc::from([]));
 }
 
 fn set_watch(model: Stored<UiModel>, path: std::path::PathBuf, watching: bool) {

@@ -217,7 +217,7 @@ The Library Path retirement action: it deletes the record and its catalog rows f
 _Avoid_: forget, unregister, clear
 
 **Locate**:
-The explicit Settings action on an unavailable, conflicting, forgotten or relocation-pending Library Path that lets the listener choose an observed volume or root. Choosing a volume at a different mount pins the candidate as relocation-pending and opens the preview rather than rewriting paths; choosing the root re-enables a forgotten record or re-applies availability at the same mount.
+The explicit Settings action on an unavailable, conflicting, forgotten or relocation-pending Library Path. It opens the system folder picker, except for a row already pending on another mount, which opens the relocation preview directly. The chosen folder resolves through the observed volume covering it: a folder on the matching volume at the stored location re-applies availability, a folder on the matching volume elsewhere pins the candidate as relocation-pending and opens the preview rather than rewriting paths, and a folder for a forgotten record re-enables it there.
 _Avoid_: auto-relocate, find path, fix path
 
 **Diagnostics**:

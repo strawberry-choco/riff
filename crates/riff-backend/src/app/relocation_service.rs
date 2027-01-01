@@ -41,13 +41,13 @@ use crate::app::worker_channel::{WorkerChannel, WorkerEndpoint, Workflow, worker
 const WORKER_POLL_SLICE: Duration = Duration::from_millis(20);
 
 /// A preview request as the UI submits it: the record id and the candidate
-/// mount root. The worker builds the request from live session state under
-/// the Library Session lock so no stale job data crosses the channel.
+/// folder. The worker builds the request from live session state under the
+/// Library Session lock so no stale job data crosses the channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelocationPreviewRequest {
     /// The Library Path record id.
     pub library_path_id: String,
-    /// The candidate mount root the user selected.
+    /// The candidate folder the user selected.
     pub candidate: PathBuf,
 }
 
@@ -94,7 +94,7 @@ pub enum RelocationOutcome {
 /// The relocation service front end the UI holds: submit requests, poll
 /// settled outcomes. Non-blocking on both sides.
 pub trait Relocations: Send + Sync {
-    /// Submit a preview request for a Library Path at a candidate mount.
+    /// Submit a preview request for a Library Path at a candidate folder.
     fn request_preview(&self, request: RelocationPreviewRequest);
 
     /// Submit a confirmation for a previewed draft.

@@ -25,9 +25,9 @@ use std::sync::Arc;
 use riff_gui_model::rules::{RuleProblem, SmartDraft};
 use riff_gui_model::{
     AppearanceMode, CustomListRow, DuplicateSort, DuplicateView, FlaggedView, LeftTab,
-    LibraryMemory, LibraryPathView, LocateCandidateView, NavView, PlaybackView, PlaylistDetail,
-    RelocationDraftView, RightTab, SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail,
-    SmartListSelection, StageKind, StageRows, TagDraft, TagEditTarget,
+    LibraryMemory, LibraryPathView, NavView, PlaybackView, PlaylistDetail, RelocationDraftView,
+    RightTab, SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail, SmartListSelection,
+    StageKind, StageRows, TagDraft, TagEditTarget,
 };
 use riff_gui_theme::Palette;
 
@@ -520,10 +520,6 @@ pub struct UiState {
     pub library_add_draft: Signal<String>,
     pub settings_status: Signal<Option<String>>,
     pub clear_confirm: Signal<bool>,
-    /// The Library Path row whose Locate candidate chooser is open, and the
-    /// observed volumes it offered when it opened.
-    pub library_locate_row: Signal<Option<String>>,
-    pub library_locate_candidates: Signal<Arc<[LocateCandidateView]>>,
     /// The open relocation preview, kept until the listener confirms or
     /// cancels it.
     pub library_relocation: Signal<Option<RelocationDraftView>>,
@@ -733,8 +729,6 @@ impl UiState {
             library_add_draft: signal(String::new()),
             settings_status: signal(None),
             clear_confirm: signal(false),
-            library_locate_row: signal(None),
-            library_locate_candidates: signal(Arc::from([])),
             library_relocation: signal(None),
             library_relocation_pending: signal(None),
             library_network_identity_draft: signal(String::new()),

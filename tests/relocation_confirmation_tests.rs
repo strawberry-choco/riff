@@ -2404,6 +2404,27 @@ fn open_preview(app: &mut Headless) {
     app.wait_for("id:library-relocation-preview").unwrap();
 }
 
+/// Wait for the latest system folder dialog request and assert it is the
+/// single-folder picker titled for Library Path `label`.
+fn wait_for_locate_dialog(app: &mut Headless, label: &str) {
+    let title = format!("Locate {label}");
+    let wanted = title.clone();
+    app.wait_until(
+        &format!("a folder dialog titled {title:?}"),
+        Duration::from_secs(5),
+        move |screen| {
+            matches!(
+                screen.file_requests().last(),
+                Some(nsh_core::file_dialog::FileRequest::OpenDialog(dialog))
+                    if dialog.kind == nsh_core::file_dialog::OpenDialogKind::Folders
+                        && !dialog.multiple
+                        && dialog.title.as_deref() == Some(wanted.as_str())
+            )
+        },
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
 #[test]
 fn settings_relocation_preview_shows_counts_collisions_and_cancel_is_inert() {
     let mut app = start_probe();
@@ -2486,17 +2507,12 @@ fn settings_relocation_preview_shows_counts_collisions_and_cancel_is_inert() {
         "the collision preview changed nothing: {line}"
     );
 
-    // Choosing a Locate candidate that pins RelocationPending turns the band
-    // into the relocation preview for that candidate.
+    // A folder chosen in the system folder picker for an unavailable row that
+    // pins RelocationPending opens the relocation preview for that folder.
+    app.on_open_dialog(vec![PathBuf::from(PROBE_LOCAL_NEW)])
+        .unwrap();
     app.press("id:library-locate >> nth=1").unwrap();
-    app.wait_for("id:library-locate-band").unwrap();
-    wait_screen_text(&mut app, "Locate Local Archive");
-    assert_eq!(
-        app.screen().count("id:library-locate-candidate").unwrap(),
-        2,
-        "both observed volumes are offered"
-    );
-    app.press("id:library-locate-candidate >> nth=1").unwrap();
+    wait_for_locate_dialog(&mut app, "Local Archive");
     app.wait_for("id:library-relocation-preview").unwrap();
     wait_screen_text(&mut app, "Old root: /mnt/local-archive");
     wait_screen_text(&mut app, "New root: /mnt/local-archive-new");

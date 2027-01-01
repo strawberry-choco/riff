@@ -344,6 +344,7 @@ public_modules = [
     "playlists",
     "queue",
     "settings",
+    "settings::library",
     "shared",
     "smart_playlists",
     "smart_playlists::editor",

@@ -3502,8 +3502,8 @@ fn path_relocate_refuses_a_conflicting_candidate() {
     assert_eq!(scan.code(), 0, "stderr: {}", scan.stderr);
     let id = path_id(&store, &music);
 
-    // A second Library Path the candidate root contains overlaps the
-    // relocation, so the draft is not confirmable.
+    // Another Library Path already registers the candidate folder itself, so
+    // the relocation root overlaps that registration and is not confirmable.
     let overlap = dir.path().join("missing-outer");
     let added = run_cli(&store, &[], &["path", "add", arg(&overlap)]);
     assert_eq!(added.code(), 0, "stderr: {}", added.stderr);
@@ -3511,7 +3511,7 @@ fn path_relocate_refuses_a_conflicting_candidate() {
     let preview = run_cli(
         &store,
         &[],
-        &["--json", "path", "relocate", &id, arg(&music)],
+        &["--json", "path", "relocate", &id, arg(&overlap)],
     );
     assert_eq!(preview.code(), 0, "stderr: {}", preview.stderr);
     let preview = preview.json();
@@ -3528,7 +3528,14 @@ fn path_relocate_refuses_a_conflicting_candidate() {
     let refused = run_cli(
         &store,
         &[],
-        &["--json", "path", "relocate", &id, arg(&music), "--confirm"],
+        &[
+            "--json",
+            "path",
+            "relocate",
+            &id,
+            arg(&overlap),
+            "--confirm",
+        ],
     );
     assert_eq!(refused.code(), 1);
     assert!(

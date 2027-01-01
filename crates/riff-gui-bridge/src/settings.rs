@@ -32,10 +32,6 @@ pub fn page_icon(page: SettingsPage) -> Icon {
 pub fn entered(state: UiState) {
     state.clear_confirm.set(false);
     state.settings_status.set(None);
-    state.library_locate_row.set(None);
-    state
-        .library_locate_candidates
-        .set(std::sync::Arc::from([]));
     state.library_relocation.set(None);
     state.library_diagnostics.set(None);
 }

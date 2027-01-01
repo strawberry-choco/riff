@@ -17,11 +17,11 @@ use super::{ChromeSlot, Slot};
 
 /// Escape, in order: a live left-rail drag; the framework menu (OS-owned,
 /// nothing to call here); a shell sheet (the keyboard reference, then the
-/// license sheet, then the enlarged spectrogram popup); an armed
-/// destructive confirmation; an inline edit band; Up Next; the search field
-/// and its query; Now Playing, Settings or the smart-list editor; then the
-/// traversal cursor. The last layer always consumes the key, so Escape never
-/// falls through to a platform default.
+/// license sheet, then the enlarged spectrogram popup, then the enlarged
+/// cover popup); an armed destructive confirmation; an inline edit band;
+/// Up Next; the search field and its query; Now Playing, Settings or the
+/// smart-list editor; then the traversal cursor. The last layer always
+/// consumes the key, so Escape never falls through to a platform default.
 pub(crate) fn handle(
     model: Stored<UiModel>,
     state: UiState,
@@ -37,8 +37,8 @@ pub(crate) fn handle(
     //    before the app sees the key. Headless closes it through the
     //    framework's own `close_menu`, so there is nothing to call here.
     // 2. The shell sheets: the keyboard reference, then the license sheet,
-    //    then the enlarged spectrogram popup. Only one ever shows, and each
-    //    flag decides; first match wins.
+    //    then the enlarged spectrogram popup, then the enlarged cover popup.
+    //    Only one ever shows, and each flag decides; first match wins.
     if dismiss_sheet(state) {
         return;
     }
@@ -71,14 +71,16 @@ pub(crate) fn handle(
 }
 
 /// Layer 2, the shell sheets: the keyboard reference first, then the
-/// license sheet, then the enlarged spectrogram popup (the one-sheet rule
-/// means at most one is open, so first match wins). Close it before any band
-/// or screen under it is touched; `close_on_escape` reports the same
-/// dismissal through `on_cancel`, and both paths are idempotent.
+/// license sheet, then the enlarged spectrogram popup, then the enlarged
+/// cover popup (the one-sheet rule means at most one is open, so first match
+/// wins). Close it before any band or screen under it is touched;
+/// `close_on_escape` reports the same dismissal through `on_cancel`, and
+/// both paths are idempotent.
 fn dismiss_sheet(state: UiState) -> bool {
     crate::shell::sheet::dismiss(state)
         || crate::shell::license_sheet::dismiss(state)
         || crate::screens::fidelity::dismiss_spectrogram(state)
+        || crate::screens::inspector::dismiss_cover_popup(state)
 }
 
 /// Layer 3, an armed destructive confirmation: the playlist delete band,

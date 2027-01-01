@@ -214,6 +214,15 @@ key_enum! {
         InspectorRightTools => "shell.inspector.right_tools",
         /// The Properties pane's close control label.
         InspectorCloseProperties => "shell.inspector.close_properties",
+        /// The Properties cover's accessible label: pressing it opens the
+        /// enlarged cover popup.
+        InspectorCoverOpen => "shell.inspector.cover_open",
+        /// The enlarged cover popup's title.
+        CoverPopupTitle => "shell.cover.title",
+        /// The enlarged cover popup's accessible close label.
+        CoverPopupClose => "shell.cover.close",
+        /// The enlarged cover popup's visible Close button.
+        CoverPopupCloseButton => "shell.cover.close_button",
         /// The Fidelity pane's close control label.
         InspectorCloseFidelity => "shell.inspector.close_fidelity",
         /// The Properties pane's selection placeholder.

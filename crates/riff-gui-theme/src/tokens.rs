@@ -193,6 +193,15 @@ pub const INSPECTOR_WIDTH: f32 = 300.0;
 /// The Properties cover's edge: 160 px, so the title and facts stay above
 /// the fold instead of starting under a 275 px picture.
 pub const INSPECTOR_COVER: f32 = 160.0;
+/// The enlarged cover popup's card: the 512 px cover inside the modal body's
+/// 16 px inset.
+pub const COVER_POPUP_W: f32 = 560.0;
+/// The enlarged cover popup's card height: the header, the body inset and
+/// the 512 px square image fit without scrolling.
+pub const COVER_POPUP_H: f32 = 620.0;
+/// The enlarged cover image's width: the hero cover box, laid out at its
+/// natural aspect ratio inside the card.
+pub const COVER_POPUP_IMAGE: f32 = 512.0;
 /// The Properties header's close target: 24 px square — the header's own
 /// control box, around an [`ICON_INLINE`] glyph.
 pub const INSPECTOR_CLOSE: f32 = 24.0;

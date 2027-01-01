@@ -21,6 +21,7 @@ fn displayed_path(path: &std::path::Path) -> String {
 use crate::{MockRuntime, mock_runtime};
 use crossbeam_channel::{Sender, unbounded};
 use nsh_base::button;
+use nsh_core::Command;
 use nsh_core::ViewKind;
 use nsh_core::prelude::*;
 use nsh_engine::{EngineConfig, Root};
@@ -2713,4 +2714,163 @@ fn tool_tab_visual_baseline_holds_across_sizes_palettes_and_motion() {
         }
     }
     riff_gui_theme::motion::set_reduce_motion(false);
+}
+
+/// Open Properties on the probe's first track and wait until its card cover
+/// has arrived, so the art block arms its press target.
+fn open_properties_cover(app: &mut Headless) {
+    app.wait_for("id:track-row").unwrap();
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.press("id:track-row >> nth=0").unwrap();
+    app.wait_until(
+        "the Properties cover image arrives",
+        Duration::from_secs(5),
+        |screen| {
+            let nodes = screen.layout_nodes();
+            let Some(cover) = nodes
+                .iter()
+                .find(|node| node.test_id.as_deref() == Some("inspector-cover"))
+            else {
+                return false;
+            };
+            nodes
+                .iter()
+                .any(|node| node.kind == ViewKind::Image && inside(&nodes, node, cover))
+        },
+    )
+    .unwrap();
+    app.wait_for("id:inspector-cover-open").unwrap();
+}
+
+/// The popup's enlarged cover image has arrived inside its own block.
+fn popup_cover_arrived(screen: &nsh_testing::Screen) -> bool {
+    let nodes = screen.layout_nodes();
+    let Some(block) = nodes
+        .iter()
+        .find(|node| node.test_id.as_deref() == Some("cover-popup-image"))
+    else {
+        return false;
+    };
+    nodes
+        .iter()
+        .any(|node| node.kind == ViewKind::Image && inside(&nodes, node, block))
+}
+
+#[test]
+fn pressing_the_properties_cover_opens_the_enlarged_popup_with_the_image() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    open_properties_cover(&mut app);
+
+    assert_eq!(
+        app.screen().count("id:cover-popup").unwrap_or(0),
+        0,
+        "the popup stays closed until the cover is pressed"
+    );
+    let panel_image = {
+        let nodes = app.screen().layout_nodes();
+        let cover = by_test_id(&nodes, "inspector-cover");
+        nodes
+            .iter()
+            .find(|node| node.kind == ViewKind::Image && inside(&nodes, node, cover))
+            .map(box_of)
+            .expect("the Properties cover image is laid out")
+    };
+
+    app.press("id:inspector-cover-open").unwrap();
+    app.wait_for("id:cover-popup").unwrap();
+    app.wait_for("id:cover-popup >> text:Cover")
+        .expect("the cover popup names itself");
+    app.wait_until(
+        "the cover popup's enlarged image arrives",
+        Duration::from_secs(5),
+        popup_cover_arrived,
+    )
+    .expect("the popup requests the hero cover box and paints it");
+
+    // Close takes the keyboard focus, like the other shell sheets.
+    let close = app.screen().id("id:cover-popup-close").unwrap();
+    app.wait_until(
+        "the cover popup's Close control takes the keyboard focus",
+        Duration::from_secs(3),
+        move |screen| {
+            screen
+                .commands()
+                .iter()
+                .any(|(id, command)| *id == close && *command == Command::Focus)
+        },
+    )
+    .expect("focus starts inside the popup, on Close");
+
+    let nodes = app.screen().layout_nodes();
+    let card = box_of(by_test_id(&nodes, "cover-popup-card"));
+    let popup_block = by_test_id(&nodes, "cover-popup-image");
+    let popup_image = nodes
+        .iter()
+        .find(|node| node.kind == ViewKind::Image && inside(&nodes, node, popup_block))
+        .map(box_of)
+        .expect("the popup cover image is laid out");
+    assert!(
+        (card.2 - card.0 - tokens::COVER_POPUP_W).abs() < 0.5,
+        "the popup card takes the popup width token: {card:?}"
+    );
+    assert!(
+        (card.3 - card.1 - tokens::COVER_POPUP_H).abs() < 0.5,
+        "the popup card takes the popup height token: {card:?}"
+    );
+    assert!(
+        (popup_image.2 - popup_image.0 - tokens::COVER_POPUP_IMAGE).abs() < 1.5,
+        "the enlarged image fills the popup's image box: {popup_image:?}"
+    );
+    assert!(
+        popup_image.2 - popup_image.0 > panel_image.2 - panel_image.0,
+        "the popup image is larger than the Properties cover"
+    );
+    assert_eq!(
+        app.screen().count("id:inspector-cover").unwrap(),
+        1,
+        "the Properties cover stays mounted under the popup"
+    );
+}
+
+#[test]
+fn the_cover_popup_closes_on_escape_and_close_and_stands_down_global_keys() {
+    let mut app = Headless::start(layout_desktop()).unwrap();
+    open_properties_cover(&mut app);
+
+    app.press("id:inspector-cover-open").unwrap();
+    app.wait_for("id:cover-popup").unwrap();
+
+    // While the popup covers the app, F1 opens nothing over it: only one
+    // sheet is ever visible.
+    app.press_key("f1").unwrap();
+    app.settle();
+    assert!(
+        app.screen().id("id:shortcut-sheet").is_err(),
+        "F1 is refused while the cover popup is open"
+    );
+    app.press_key("shift+/").unwrap();
+    app.settle();
+    assert!(
+        app.screen().id("id:shortcut-sheet").is_err(),
+        "`?` is refused while the cover popup is open"
+    );
+
+    // Escape closes only the popup: Properties and its cover stay.
+    app.press_key("escape").unwrap();
+    app.wait_for_gone("id:cover-popup", Duration::from_secs(2))
+        .expect("Escape closes the cover popup");
+    app.wait_for("id:inspector-cover-open").unwrap();
+    assert!(
+        app.screen().matches("id:inspector").unwrap_or(false),
+        "Escape closes the popup before Properties"
+    );
+
+    // Close dismisses it the same way, without folding Properties.
+    app.press("id:inspector-cover-open").unwrap();
+    app.wait_for("id:cover-popup").unwrap();
+    app.press("id:cover-popup-close").unwrap();
+    app.wait_for_gone("id:cover-popup", Duration::from_secs(2))
+        .expect("the Close control closes the cover popup");
+    app.wait_for("id:inspector-cover-open").unwrap();
 }

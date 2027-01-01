@@ -1,10 +1,11 @@
 //! The one shell sheet seam: the session state and the `dialog()` mount the
-//! keyboard reference, the license sheet and the enlarged spectrogram popup
-//! share. Each surface owns one flag and one focus clock, and both are
-//! written only by that surface's helpers; a sheet that covers the app
-//! refuses every other opener (see the one-sheet rule in
+//! keyboard reference, the license sheet, the enlarged spectrogram popup and
+//! the enlarged cover popup share. Each surface owns one flag and one focus
+//! clock, and both are written only by that surface's helpers; a sheet that
+//! covers the app refuses every other opener (see the one-sheet rule in
 //! [`super::sheet::open`] and [`super::license_sheet::open`], and
-//! `screens::fidelity::open_spectrogram`).
+//! `screens::fidelity::open_spectrogram` and
+//! `screens::inspector::open_cover_popup`).
 
 use nsh_core::prelude::*;
 use riff_gui_theme::Palette;

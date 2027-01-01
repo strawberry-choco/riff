@@ -1,9 +1,10 @@
 //! The license sheet: a focus-contained sheet over the whole window, opened
 //! by the About page's license name and dismissed by Escape, its Close
 //! control or the platform's own modal dismissal. Its siblings are the
-//! [`super::sheet`] keyboard reference and the enlarged spectrogram popup
-//! (`screens::fidelity`), and only one sheet is ever open: each opener
-//! refuses while a peer's flag holds (see [`open`]).
+//! [`super::sheet`] keyboard reference, the enlarged spectrogram popup
+//! (`screens::fidelity`) and the enlarged cover popup (`screens::inspector`),
+//! and only one sheet is ever open: each opener refuses while a peer's flag
+//! holds (see [`open`]).
 //!
 //! The body renders the license as links, not as inlined text copies: the
 //! Apache-2.0 canonical URL, then the chromaprint-next section with the
@@ -45,12 +46,13 @@ const CHROMAPRINT_NOTICE: &str = include_str!("../../assets/licenses/chromaprint
 
 /// Open the sheet. The one writer of the open flag and the focus clock:
 /// the About action and the Escape layer all call this or [`dismiss`].
-/// Refused while the keyboard reference or the spectrogram popup covers the
-/// app (the one-sheet rule: refuse, never close the peer).
+/// Refused while the keyboard reference, the spectrogram popup or the cover
+/// popup covers the app (the one-sheet rule: refuse, never close the peer).
 pub(crate) fn open(state: UiState) {
     if state.license_sheet.get_untracked()
         || super::sheet::is_open(state)
         || crate::screens::fidelity::is_spectrogram_open(state)
+        || crate::screens::inspector::is_cover_open(state)
     {
         return;
     }

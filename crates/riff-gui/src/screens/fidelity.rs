@@ -798,13 +798,14 @@ pub(crate) fn is_spectrogram_open(state: UiState) -> bool {
 }
 
 /// Open the enlarged spectrogram popup for the selected Track's held
-/// inspection. The one-sheet rule refuses while either shell sheet covers
+/// inspection. The one-sheet rule refuses while another shell sheet covers
 /// the app, and nothing opens when no rendered scene exists for the
 /// selection (there is no chart to enlarge).
 pub(crate) fn open_spectrogram(model: Stored<UiModel>, state: UiState) {
     if state.spectrogram_popup.get_untracked()
         || crate::shell::sheet::is_open(state)
         || crate::shell::license_sheet::is_open(state)
+        || crate::screens::inspector::is_cover_open(state)
     {
         return;
     }

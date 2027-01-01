@@ -288,6 +288,16 @@ pub struct UiState {
     /// keyboard focus to its Close control, consumed in its first layout
     /// the same way the two shell sheets' clocks are.
     pub(crate) spectrogram_popup_focus: Signal<u64>,
+    /// Whether the enlarged cover popup covers the app. Written only by
+    /// `screens::inspector::{open_cover_popup, dismiss_cover_popup}`: the
+    /// Properties cover's press, the Escape layer and the dialog's own
+    /// cancel all go through those two, and each refuses while another
+    /// sheet covers the app (the one-sheet rule).
+    pub(crate) cover_popup: Signal<bool>,
+    /// The cover popup's one-shot request to move the platform's keyboard
+    /// focus to its Close control, consumed in its first layout the same
+    /// way the other sheets' clocks are.
+    pub(crate) cover_popup_focus: Signal<u64>,
     /// The selected track, the Library session's `selected_track` as the
     /// row-press handlers last wrote it — the same mirror the nav signal
     /// is for the view fields (a selection write mutates no store, the
@@ -618,6 +628,8 @@ impl UiState {
             license_sheet_focus: signal(0),
             spectrogram_popup: signal(false),
             spectrogram_popup_focus: signal(0),
+            cover_popup: signal(false),
+            cover_popup_focus: signal(0),
             selection: signal(None),
             list_total: signal(0),
             list_revision: signal(0),

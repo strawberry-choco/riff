@@ -1,9 +1,10 @@
 //! The keyboard reference: a focus-contained sheet over the whole window,
 //! opened by F1 or `?` and dismissed by Escape, its Close control or the
 //! platform's own modal dismissal. Its siblings are the
-//! [`super::license_sheet`] and the enlarged spectrogram popup
-//! (`screens::fidelity`), and only one sheet is ever open: each opener
-//! refuses while a peer's flag holds (see [`open`]).
+//! [`super::license_sheet`], the enlarged spectrogram popup
+//! (`screens::fidelity`) and the enlarged cover popup (`screens::inspector`),
+//! and only one sheet is ever open: each opener refuses while a peer's flag
+//! holds (see [`open`]).
 //!
 //! It is a `dialog()` — a Modal — rather than a bare overlay because the
 //! modal is what confines Tab to the sheet on every desktop; a plain overlay
@@ -33,12 +34,14 @@ use super::shortcuts::{self, Group, Shortcut};
 
 /// Open the sheet. The one writer of the open flag and the focus clock: the
 /// key map, the About action and the Escape layer all call this or
-/// [`dismiss`]. Refused while the license sheet or the spectrogram popup
-/// covers the app (the one-sheet rule: refuse, never close the peer).
+/// [`dismiss`]. Refused while the license sheet, the spectrogram popup or the
+/// cover popup covers the app (the one-sheet rule: refuse, never close the
+/// peer).
 pub(crate) fn open(state: UiState) {
     if state.shortcut_sheet.get_untracked()
         || super::license_sheet::is_open(state)
         || crate::screens::fidelity::is_spectrogram_open(state)
+        || crate::screens::inspector::is_cover_open(state)
     {
         return;
     }

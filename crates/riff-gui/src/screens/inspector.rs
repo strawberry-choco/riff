@@ -30,6 +30,11 @@
 //! so the cache's sets stay out of the render path. The tag section's pencil
 //! is the Inline Tag Editor's door; the selection kind decides the scope it
 //! opens, the pressed track or the selected album.
+//!
+//! Pressing the readout's cover opens [`cover_popup`], an enlarged copy of
+//! the same art in the shared shell sheet seam's modal card; Escape, its
+//! Close control, the platform's modal dismissal or a vanished cover closes
+//! it without folding the pane.
 
 use nsh_core::prelude::*;
 use riff_backend::app::fidelity_pass::FidelityCommand;
@@ -715,20 +720,43 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
         edit,
     } = readout;
     let show_tags = !tags.is_empty() || edit.is_some();
+    // Reading the covers revision keeps the press affordance in step with
+    // the tile's pixels: an artless tile shows its well and opens nothing,
+    // and an arrival that fills the tile arms the popup.
+    let _ = state.covers.get();
+    let has_cover = art.as_ref().is_some_and(|id| {
+        let key = crate::bridge::covers::cover_cache_key(&id.0, crate::bridge::covers::COVER_CARD);
+        model.with(|m| m.cover_views.get(&key).is_some())
+    });
+    let art_block = view()
+        .w(px(tokens::INSPECTOR_COVER))
+        .test_id("inspector-cover")
+        .child(riff_gui_components::cover::tile_natural(
+            state.palette,
+            move || art.clone().map_or_else(String::new, |id| id.0),
+            crate::bridge::covers::COVER_CARD,
+            crate::bridge::covers::cover_lookup(model, state.covers),
+        ));
+    let cover: AnyElement = if has_cover {
+        tab_ring(
+            view()
+                .on_press(move || open_cover_popup(model, state))
+                .test_id("inspector-cover-open")
+                .label(tr(ShellKey::InspectorCoverOpen))
+                .rounded(px(tokens::RADIUS_XS))
+                .hover_wash()
+                .hover(move |s| s.bg(move || palette.get().row_hover))
+                .child(art_block),
+            palette,
+        )
+        .into_element()
+    } else {
+        art_block.into_element()
+    };
     let mut body = view()
         .flex_col()
         .gap(px(tokens::SPACE_LG))
-        .child(
-            view()
-                .w(px(tokens::INSPECTOR_COVER))
-                .test_id("inspector-cover")
-                .child(riff_gui_components::cover::tile_natural(
-                    state.palette,
-                    move || art.clone().map_or_else(String::new, |id| id.0),
-                    crate::bridge::covers::COVER_CARD,
-                    crate::bridge::covers::cover_lookup(model, state.covers),
-                )),
-        )
+        .child(cover)
         .child(
             text(move || title.clone())
                 .role_headline()
@@ -1390,6 +1418,136 @@ fn request_cover_on_selection(model: Stored<UiModel>, state: UiState) {
             );
         });
     });
+}
+
+/// Whether the enlarged cover popup covers the app. Written only by
+/// [`open_cover_popup`] and [`dismiss_cover_popup`]: the Properties cover's
+/// press, the Escape layer and the dialog's own cancel all go through those
+/// two.
+pub(crate) fn is_cover_open(state: UiState) -> bool {
+    state.cover_popup.get_untracked()
+}
+
+/// Open the enlarged cover popup for the Properties readout's current cover.
+/// The one-sheet rule refuses while another sheet covers the app, and nothing
+/// opens when the pane is not showing Properties with a resolved cover.
+pub(crate) fn open_cover_popup(model: Stored<UiModel>, state: UiState) {
+    if state.cover_popup.get_untracked()
+        || crate::shell::sheet::is_open(state)
+        || crate::shell::license_sheet::is_open(state)
+        || crate::screens::fidelity::is_spectrogram_open(state)
+    {
+        return;
+    }
+    let showing = state.properties_open.get_untracked()
+        && state.right_tab.get_untracked() == RightTab::Properties
+        && supports_right_pane_untracked(state);
+    if !showing
+        || resolve(model, state)
+            .and_then(|readout| readout.art)
+            .is_none()
+    {
+        return;
+    }
+    crate::shell::sheet_seam::open(state.cover_popup, state.cover_popup_focus);
+}
+
+/// Close the popup; true when it was open, so the Escape dispatcher knows
+/// whether this layer consumed the key.
+pub(crate) fn dismiss_cover_popup(state: UiState) -> bool {
+    crate::shell::sheet_seam::dismiss(state.cover_popup)
+}
+
+/// The enlarged cover popup, mounted once by the shell beside the other
+/// sheets. It shares their seam — the `dialog()` modal, the focus clock on
+/// Close, Escape's `on_cancel` and the reduced-motion switch — and shows the
+/// Properties readout's cover at the hero box.
+pub(crate) fn cover_popup(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+    // The popup follows the Properties readout: folding the pane, leaving
+    // Properties or a vanished cover closes it rather than stranding an
+    // empty modal over the app. While it shows, the hero box is requested so
+    // the enlarged pixels replace the 160 px card copy.
+    effect(move || {
+        if !state.cover_popup.get() {
+            return;
+        }
+        let showing = state.properties_open.get()
+            && state.right_tab.get() == RightTab::Properties
+            && supports_right_pane(state);
+        let art = if showing {
+            resolve(model, state).and_then(|readout| readout.art)
+        } else {
+            None
+        };
+        let Some(id) = art else {
+            dismiss_cover_popup(state);
+            return;
+        };
+        let _ = state.covers.get();
+        // A track id IS its file path (the store's identity), so the ask
+        // carries the id's own path.
+        model.with(|m| {
+            m.covers.want_track(
+                m.rt.covers.as_ref(),
+                id.clone(),
+                std::path::PathBuf::from(id.0.as_str()),
+                crate::bridge::covers::COVER_HERO,
+            );
+        });
+    });
+    crate::shell::sheet_seam::mount(
+        state.cover_popup,
+        state.cover_popup_focus,
+        state.palette,
+        crate::shell::sheet_seam::Mount {
+            id: "cover-popup",
+            card_id: "cover-popup-card",
+            body_id: "cover-popup-body",
+            close_id: "cover-popup-close",
+            label: || tr(ShellKey::CoverPopupTitle),
+            close_label: || tr(ShellKey::CoverPopupClose),
+            close_text: || tr(ShellKey::CoverPopupCloseButton),
+            note: None,
+            width: tokens::COVER_POPUP_W,
+            height: tokens::COVER_POPUP_H,
+        },
+        move |palette| cover_popup_body(model, state, palette),
+    )
+}
+
+/// The popup's body: the Properties readout's cover at the hero box, scaled
+/// to its natural aspect ratio, or nothing while the effect above closes a
+/// vanished cover.
+fn cover_popup_body(
+    model: Stored<UiModel>,
+    state: UiState,
+    palette: Signal<riff_gui_theme::Palette>,
+) -> Vec<AnyElement> {
+    let _ = state.covers.get();
+    let Some(art) = resolve(model, state).and_then(|readout| readout.art) else {
+        return Vec::new();
+    };
+    let identity = art.0;
+    vec![
+        view()
+            .w_full()
+            .items_center()
+            .justify_center()
+            .child(
+                view()
+                    .w(px(tokens::COVER_POPUP_IMAGE))
+                    .rounded(px(tokens::RADIUS_MD))
+                    .overflow_hidden()
+                    .test_id("cover-popup-image")
+                    .child(riff_gui_components::cover::tile_natural(
+                        palette,
+                        move || identity.clone(),
+                        crate::bridge::covers::COVER_HERO,
+                        crate::bridge::covers::cover_lookup(model, state.covers),
+                    )),
+            )
+            .into_element(),
+    ]
 }
 
 #[cfg(test)]

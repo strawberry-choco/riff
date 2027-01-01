@@ -28,6 +28,11 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use crate::model::{FIXTURE_SCHEMA_VERSION, MetadataVariant};
 
 const FIXTURE_GENERATOR_VERSION: u32 = 1;
+/// The generator version every new fixture kind starts at. Existing fixture
+/// kinds keep whatever version they were seeded with; a new kind bumps this
+/// when its generator output changes.
+#[allow(dead_code)]
+pub const NEW_FIXTURE_GENERATOR_VERSION: u32 = 1;
 pub const TRACKS_PER_ALBUM: usize = 20;
 pub const ALBUMS_PER_ARTIST: usize = 10;
 pub const TRACKS_PER_ARTIST: usize = TRACKS_PER_ALBUM * ALBUMS_PER_ARTIST;
@@ -75,6 +80,134 @@ impl Marker {
             variant: variant.map(str::to_string),
             generator_version: FIXTURE_GENERATOR_VERSION,
         }
+    }
+
+    /// Describe a difference between this marker and `other`, one entry per
+    /// field that changed. Empty when the markers are equal. Used to report a
+    /// stale fixture by name instead of a generic equality failure.
+    #[must_use]
+    #[allow(dead_code)]
+    pub fn differences(&self, other: &Self) -> Vec<MarkerField> {
+        let mut changed = Vec::new();
+        if self.schema_version != other.schema_version {
+            changed.push(MarkerField::SchemaVersion);
+        }
+        if self.kind != other.kind {
+            changed.push(MarkerField::Kind);
+        }
+        if self.count != other.count {
+            changed.push(MarkerField::Count);
+        }
+        if self.variant != other.variant {
+            changed.push(MarkerField::Variant);
+        }
+        if self.generator_version != other.generator_version {
+            changed.push(MarkerField::GeneratorVersion);
+        }
+        changed
+    }
+}
+
+/// One field of a [`Marker`] that changed between the cached fixture and the
+/// requested one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum MarkerField {
+    SchemaVersion,
+    Kind,
+    Count,
+    Variant,
+    GeneratorVersion,
+}
+
+impl MarkerField {
+    /// The `marker.json` key this field serializes under.
+    #[must_use]
+    #[allow(dead_code)]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::SchemaVersion => "schema_version",
+            Self::Kind => "kind",
+            Self::Count => "count",
+            Self::Variant => "variant",
+            Self::GeneratorVersion => "generator_version",
+        }
+    }
+}
+
+/// Builds the marker for a new fixture kind: `schema_version` from the harness,
+/// `generator_version` starting at [`NEW_FIXTURE_GENERATOR_VERSION`], plus the
+/// kind, count, and optional variant the caller names. Existing kinds use
+/// [`Marker::new`] directly and keep their own kind strings and versions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
+pub struct FixtureMarker {
+    kind: String,
+    count: usize,
+    variant: Option<String>,
+    generator_version: u32,
+}
+
+impl FixtureMarker {
+    #[must_use]
+    #[allow(dead_code)]
+    pub fn new(kind: &str, count: usize) -> Self {
+        Self {
+            kind: kind.to_string(),
+            count,
+            variant: None,
+            generator_version: NEW_FIXTURE_GENERATOR_VERSION,
+        }
+    }
+
+    #[must_use]
+    #[allow(dead_code)]
+    pub fn variant(mut self, variant: &str) -> Self {
+        self.variant = Some(variant.to_string());
+        self
+    }
+
+    #[must_use]
+    #[allow(dead_code)]
+    pub fn generator_version(mut self, generator_version: u32) -> Self {
+        self.generator_version = generator_version;
+        self
+    }
+
+    /// The [`Marker`] this builder describes.
+    #[must_use]
+    #[allow(dead_code)]
+    pub fn marker(&self) -> Marker {
+        Marker {
+            schema_version: FIXTURE_SCHEMA_VERSION,
+            kind: self.kind.clone(),
+            count: self.count,
+            variant: self.variant.clone(),
+            generator_version: self.generator_version,
+        }
+    }
+
+    /// The fixture directory name: `<kind>-<count>` with `-<variant>` when a
+    /// variant is set. New kinds get distinct names so they never collide with
+    /// an existing fixture.
+    #[must_use]
+    #[allow(dead_code)]
+    pub fn name(&self) -> String {
+        match &self.variant {
+            Some(variant) => format!("{}-{}-{variant}", self.kind, self.count),
+            None => format!("{}-{}", self.kind, self.count),
+        }
+    }
+
+    /// Reuse the cached fixture for this marker, or build it into a temp
+    /// directory and move it into place. Returns the fixture directory.
+    #[allow(dead_code)]
+    pub fn ensure_in(
+        &self,
+        workspace: &Workspace,
+        build: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<PathBuf, String> {
+        workspace.ensure_fixture_cached(&self.name(), &self.marker(), build)
     }
 }
 
@@ -174,12 +307,21 @@ impl Workspace {
     ) -> Result<PathBuf, String> {
         let destination = self.fixtures.join(name);
         let marker_path = destination.join("marker.json");
-        if read_marker(&marker_path).as_ref() == Some(marker) {
+        let cached = read_marker(&marker_path);
+        if cached.as_ref() == Some(marker) {
             return Ok(destination);
         }
         if destination.exists() {
+            let detail = cached.as_ref().map_or_else(
+                || "no readable marker".to_string(),
+                |cached| {
+                    let changed = cached.differences(marker);
+                    let keys: Vec<&str> = changed.iter().map(|field| field.key()).collect();
+                    format!("changed {}", keys.join(", "))
+                },
+            );
             eprintln!(
-                "# fixture {} has no matching marker; rebuilding",
+                "# fixture {} has a mismatched marker ({detail}); rebuilding",
                 destination.display()
             );
             std::fs::remove_dir_all(&destination).map_err(|error| {
@@ -242,6 +384,12 @@ pub struct QueryFixture {
 fn read_marker(path: &Path) -> Option<Marker> {
     let bytes = std::fs::read(path).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+/// Read the marker stored in a fixture directory, if it exists and parses.
+#[allow(dead_code)]
+pub fn read_fixture_marker(dir: &Path) -> Option<Marker> {
+    read_marker(&dir.join("marker.json"))
 }
 
 /// Bytes on disk for a store database plus its WAL file. Missing files count
@@ -550,5 +698,92 @@ mod tests {
         let mut stale = marker.clone();
         stale.generator_version += 1;
         assert_ne!(marker, stale);
+    }
+
+    #[test]
+    fn fixture_marker_builder_round_trips_and_detects_each_changed_field() {
+        let marker = FixtureMarker::new("fidelity-views", 10_000)
+            .variant("ready-mix")
+            .marker();
+        let json = serde_json::to_vec(&marker).expect("serialize marker");
+        let parsed: Marker = serde_json::from_slice(&json).expect("parse marker");
+        assert_eq!(parsed, marker);
+        assert_eq!(marker.schema_version, FIXTURE_SCHEMA_VERSION);
+        assert_eq!(marker.generator_version, NEW_FIXTURE_GENERATOR_VERSION);
+        assert_eq!(marker.kind, "fidelity-views");
+        assert_eq!(marker.count, 10_000);
+        assert_eq!(marker.variant.as_deref(), Some("ready-mix"));
+
+        let mut changed = marker.clone();
+        changed.schema_version += 1;
+        assert_eq!(
+            marker.differences(&changed),
+            vec![MarkerField::SchemaVersion]
+        );
+
+        let mut changed = marker.clone();
+        changed.kind = "fidelity-views-v2".to_string();
+        assert_eq!(marker.differences(&changed), vec![MarkerField::Kind]);
+
+        let mut changed = marker.clone();
+        changed.count += 1;
+        assert_eq!(marker.differences(&changed), vec![MarkerField::Count]);
+
+        let mut changed = marker.clone();
+        changed.variant = None;
+        assert_eq!(marker.differences(&changed), vec![MarkerField::Variant]);
+
+        let mut changed = marker.clone();
+        changed.generator_version += 1;
+        assert_eq!(
+            marker.differences(&changed),
+            vec![MarkerField::GeneratorVersion]
+        );
+
+        assert!(marker.differences(&marker).is_empty());
+    }
+
+    #[test]
+    fn fixture_marker_builder_names_new_kinds_and_defaults_generator_version() {
+        let marker = FixtureMarker::new("scan-parallel-2x25k", 50_000);
+        assert_eq!(marker.name(), "scan-parallel-2x25k-50000");
+        assert_eq!(marker.marker().generator_version, 1);
+        assert!(marker.marker().variant.is_none());
+
+        let with_variant = FixtureMarker::new("fidelity-views-10k", 10_000).variant("scoped");
+        assert_eq!(with_variant.name(), "fidelity-views-10k-10000-scoped");
+        assert_eq!(with_variant.marker().variant.as_deref(), Some("scoped"));
+    }
+
+    #[test]
+    fn ensure_in_writes_the_marker_and_reuses_a_matching_fixture() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let workspace = Workspace::discover(Some(tmp.path().to_path_buf()), None)
+            .expect("workspace under temp dir");
+        let builder = FixtureMarker::new("new-kind", 3);
+        let dir = builder
+            .ensure_in(&workspace, |tmp| {
+                std::fs::write(tmp.join("data.bin"), b"x").map_err(|e| e.to_string())
+            })
+            .expect("first build");
+        assert_eq!(read_fixture_marker(&dir), Some(builder.marker()));
+
+        // A second ensure with the same marker reuses the directory and does
+        // not run the builder again.
+        let reused = builder
+            .ensure_in(&workspace, |_| Err("builder must not run".to_string()))
+            .expect("reuse");
+        assert_eq!(reused, dir);
+
+        // Changing any field forces a rebuild.
+        let rebuilt = FixtureMarker::new("new-kind", 4)
+            .ensure_in(&workspace, |tmp| {
+                std::fs::write(tmp.join("data.bin"), b"y").map_err(|e| e.to_string())
+            })
+            .expect("rebuild");
+        assert_eq!(
+            read_fixture_marker(&rebuilt).map(|marker| marker.count),
+            Some(4)
+        );
     }
 }

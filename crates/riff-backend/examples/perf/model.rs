@@ -18,6 +18,8 @@ const SMOKE_FINGERPRINT_TRACKS: [usize; 1] = [2_000];
 const CORE_FINGERPRINT_TRACKS: [usize; 2] = [10_000, 50_000];
 const SMOKE_DUPLICATES_TRACKS: [usize; 1] = [2_000];
 const CORE_DUPLICATES_TRACKS: [usize; 2] = [10_000, 50_000];
+const SMOKE_FIDELITY_TRACKS: [usize; 1] = [2_000];
+const CORE_FIDELITY_TRACKS: [usize; 2] = [10_000, 50_000];
 
 /// One named dataset size profile. Profiles fix the workload sizes and the
 /// number of timed samples; cases keep their identity across profiles
@@ -62,6 +64,17 @@ impl Profile {
         }
     }
 
+    /// The new scan cases' dataset sizes: `scan.parallel_roots` is
+    /// `roots=2,files=50000` and `scan.metadata_refresh` is `files=50000` at
+    /// core/full (smoke `files=1000`). Kept apart from [`Self::scan_files`]
+    /// so the six original scan cases keep their `files=100000` dataset.
+    pub fn new_scan_files(self) -> usize {
+        match self {
+            Self::Smoke => 1_000,
+            Self::Core | Self::Full => 50_000,
+        }
+    }
+
     pub fn query_tracks(self) -> &'static [usize] {
         match self {
             Self::Smoke => &SMOKE_QUERY_TRACKS,
@@ -87,11 +100,42 @@ impl Profile {
         }
     }
 
+    /// The `fingerprint.pass` dataset sizes: 100 Tracks at smoke, 500 at
+    /// core/full.
+    pub fn fingerprint_pass_tracks(self) -> usize {
+        match self {
+            Self::Smoke => 100,
+            Self::Core | Self::Full => 500,
+        }
+    }
+
     /// The duplicates matching and projection dataset sizes.
     pub fn duplicates_tracks(self) -> &'static [usize] {
         match self {
             Self::Smoke => &SMOKE_DUPLICATES_TRACKS,
             Self::Core | Self::Full => &CORE_DUPLICATES_TRACKS,
+        }
+    }
+
+    /// The Fidelity Pass, views, and storage dataset sizes.
+    pub fn fidelity_tracks(self) -> &'static [usize] {
+        match self {
+            Self::Smoke => &SMOKE_FIDELITY_TRACKS,
+            Self::Core | Self::Full => &CORE_FIDELITY_TRACKS,
+        }
+    }
+
+    pub fn fidelity_pass_tracks(self) -> usize {
+        match self {
+            Self::Smoke => 100,
+            Self::Core | Self::Full => 500,
+        }
+    }
+
+    pub fn fidelity_analyze_rounds(self) -> usize {
+        match self {
+            Self::Smoke => 2,
+            Self::Core | Self::Full => 8,
         }
     }
 
@@ -116,6 +160,7 @@ pub enum Suite {
     Metadata,
     Fingerprint,
     Duplicates,
+    Fidelity,
 }
 
 impl Suite {
@@ -126,6 +171,7 @@ impl Suite {
             "metadata" => Some(Self::Metadata),
             "fingerprint" => Some(Self::Fingerprint),
             "duplicates" => Some(Self::Duplicates),
+            "fidelity" => Some(Self::Fidelity),
             _ => None,
         }
     }
@@ -137,6 +183,7 @@ impl Suite {
             Self::Metadata => "metadata",
             Self::Fingerprint => "fingerprint",
             Self::Duplicates => "duplicates",
+            Self::Fidelity => "fidelity",
         }
     }
 }
@@ -149,6 +196,8 @@ pub enum ScanKind {
     Lookup,
     MetadataReads,
     Commit,
+    ParallelRoots,
+    MetadataRefresh,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -248,6 +297,8 @@ pub enum MetadataKind {
 #[derive(Debug, Clone, Copy)]
 pub enum FingerprintKind {
     Extract,
+    ExtractLong,
+    Pass { tracks: usize },
     Storage { tracks: usize },
 }
 
@@ -256,6 +307,19 @@ pub enum DuplicatesKind {
     Match { tracks: usize },
     Views { tracks: usize },
     Clear { tracks: usize },
+    ViewsScoped { tracks: usize },
+    ViewsDense { tracks: usize, groups: usize },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum FidelityKind {
+    Analyze { rounds: usize },
+    AnalyzeLong,
+    Pass { tracks: usize },
+    ViewsFirstRead { tracks: usize },
+    ViewsFlagged { tracks: usize },
+    Inspect,
+    Storage { tracks: usize },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -268,6 +332,7 @@ pub enum CaseKind {
     },
     Fingerprint(FingerprintKind),
     Duplicates(DuplicatesKind),
+    Fidelity(FidelityKind),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -278,7 +343,7 @@ pub struct CaseSpec {
     pub kind: CaseKind,
 }
 
-const SCAN_SPECS: [CaseSpec; 6] = [
+const SCAN_SPECS: [CaseSpec; 8] = [
     CaseSpec {
         id: "scan.walk_only",
         group: "scan",
@@ -314,6 +379,18 @@ const SCAN_SPECS: [CaseSpec; 6] = [
         group: "scan.breakdown",
         suite: Suite::Scan,
         kind: CaseKind::Scan(ScanKind::Commit),
+    },
+    CaseSpec {
+        id: "scan.parallel_roots",
+        group: "scan",
+        suite: Suite::Scan,
+        kind: CaseKind::Scan(ScanKind::ParallelRoots),
+    },
+    CaseSpec {
+        id: "scan.metadata_refresh",
+        group: "scan",
+        suite: Suite::Scan,
+        kind: CaseKind::Scan(ScanKind::MetadataRefresh),
     },
 ];
 
@@ -452,12 +529,24 @@ const QUERY_SPECS: [CaseSpec; 22] = [
     },
 ];
 
-const FINGERPRINT_SPECS: [CaseSpec; 2] = [
+const FINGERPRINT_SPECS: [CaseSpec; 4] = [
     CaseSpec {
         id: "fingerprint.extract",
         group: "fingerprint",
         suite: Suite::Fingerprint,
         kind: CaseKind::Fingerprint(FingerprintKind::Extract),
+    },
+    CaseSpec {
+        id: "fingerprint.extract.long",
+        group: "fingerprint",
+        suite: Suite::Fingerprint,
+        kind: CaseKind::Fingerprint(FingerprintKind::ExtractLong),
+    },
+    CaseSpec {
+        id: "fingerprint.pass",
+        group: "fingerprint",
+        suite: Suite::Fingerprint,
+        kind: CaseKind::Fingerprint(FingerprintKind::Pass { tracks: 0 }),
     },
     CaseSpec {
         id: "fingerprint.storage",
@@ -467,7 +556,7 @@ const FINGERPRINT_SPECS: [CaseSpec; 2] = [
     },
 ];
 
-const DUPLICATES_SPECS: [CaseSpec; 3] = [
+const DUPLICATES_SPECS: [CaseSpec; 5] = [
     CaseSpec {
         id: "duplicates.match",
         group: "duplicates",
@@ -485,6 +574,66 @@ const DUPLICATES_SPECS: [CaseSpec; 3] = [
         group: "duplicates",
         suite: Suite::Duplicates,
         kind: CaseKind::Duplicates(DuplicatesKind::Clear { tracks: 0 }),
+    },
+    CaseSpec {
+        id: "duplicates.views.scoped",
+        group: "duplicates",
+        suite: Suite::Duplicates,
+        kind: CaseKind::Duplicates(DuplicatesKind::ViewsScoped { tracks: 0 }),
+    },
+    CaseSpec {
+        id: "duplicates.views.dense_groups",
+        group: "duplicates",
+        suite: Suite::Duplicates,
+        kind: CaseKind::Duplicates(DuplicatesKind::ViewsDense {
+            tracks: 0,
+            groups: 0,
+        }),
+    },
+];
+
+const FIDELITY_SPECS: [CaseSpec; 7] = [
+    CaseSpec {
+        id: "fidelity.analyze",
+        group: "fidelity",
+        suite: Suite::Fidelity,
+        kind: CaseKind::Fidelity(FidelityKind::Analyze { rounds: 0 }),
+    },
+    CaseSpec {
+        id: "fidelity.analyze.long",
+        group: "fidelity",
+        suite: Suite::Fidelity,
+        kind: CaseKind::Fidelity(FidelityKind::AnalyzeLong),
+    },
+    CaseSpec {
+        id: "fidelity.pass",
+        group: "fidelity",
+        suite: Suite::Fidelity,
+        kind: CaseKind::Fidelity(FidelityKind::Pass { tracks: 0 }),
+    },
+    CaseSpec {
+        id: "fidelity.views.first_read",
+        group: "fidelity",
+        suite: Suite::Fidelity,
+        kind: CaseKind::Fidelity(FidelityKind::ViewsFirstRead { tracks: 0 }),
+    },
+    CaseSpec {
+        id: "fidelity.views.flagged",
+        group: "fidelity",
+        suite: Suite::Fidelity,
+        kind: CaseKind::Fidelity(FidelityKind::ViewsFlagged { tracks: 0 }),
+    },
+    CaseSpec {
+        id: "fidelity.inspect",
+        group: "fidelity",
+        suite: Suite::Fidelity,
+        kind: CaseKind::Fidelity(FidelityKind::Inspect),
+    },
+    CaseSpec {
+        id: "fidelity.storage",
+        group: "fidelity",
+        suite: Suite::Fidelity,
+        kind: CaseKind::Fidelity(FidelityKind::Storage { tracks: 0 }),
     },
 ];
 
@@ -583,12 +732,23 @@ pub fn cases_for(profile: Profile) -> Vec<Case> {
 }
 
 /// The registry for one profile with explicit query dataset sizes.
+#[allow(clippy::too_many_lines)]
 pub fn cases_for_query_tracks(profile: Profile, query_tracks: &[usize]) -> Vec<Case> {
     let scan_dataset = format!("files={}", profile.scan_files());
-    let mut cases: Vec<Case> = SCAN_SPECS
-        .iter()
-        .map(|spec| Case::from_spec(*spec, scan_dataset.clone(), tier_for(*spec, profile)))
-        .collect();
+    let new_scan_files = profile.new_scan_files();
+    let mut cases: Vec<Case> = Vec::new();
+    for spec in SCAN_SPECS {
+        let dataset = match spec.kind {
+            CaseKind::Scan(ScanKind::ParallelRoots) => {
+                format!("roots=2,files={new_scan_files}")
+            }
+            CaseKind::Scan(ScanKind::MetadataRefresh) => {
+                format!("files={new_scan_files}")
+            }
+            _ => scan_dataset.clone(),
+        };
+        cases.push(Case::from_spec(spec, dataset, tier_for(spec, profile)));
+    }
     for &tracks in query_tracks {
         let dataset = format!("tracks={tracks}");
         for spec in QUERY_SPECS {
@@ -620,11 +780,97 @@ pub fn cases_for_query_tracks(profile: Profile, query_tracks: &[usize]) -> Vec<C
                 );
                 cases.push(Case::from_spec(spec, dataset, tier_for(spec, profile)));
             }
+            FingerprintKind::ExtractLong => {
+                cases.push(Case::from_spec(
+                    spec,
+                    format!(
+                        "tracks=1,seconds={},rounds={}",
+                        crate::fingerprint::THREE_MINUTE_SECONDS,
+                        crate::fingerprint::EXTRACT_LONG_ROUNDS
+                    ),
+                    tier_for(spec, profile),
+                ));
+            }
+            FingerprintKind::Pass { .. } => {
+                let tracks = profile.fingerprint_pass_tracks();
+                cases.push(Case::from_spec(
+                    CaseSpec {
+                        kind: CaseKind::Fingerprint(FingerprintKind::Pass { tracks }),
+                        ..spec
+                    },
+                    format!("tracks={tracks}"),
+                    tier_for(spec, profile),
+                ));
+            }
             FingerprintKind::Storage { .. } => {
                 for &tracks in profile.fingerprint_tracks() {
                     cases.push(Case::from_spec(
                         CaseSpec {
                             kind: CaseKind::Fingerprint(FingerprintKind::Storage { tracks }),
+                            ..spec
+                        },
+                        format!("tracks={tracks}"),
+                        tier_for(spec, profile),
+                    ));
+                }
+            }
+        }
+    }
+    for spec in FIDELITY_SPECS {
+        let CaseKind::Fidelity(kind) = spec.kind else {
+            unreachable!("fidelity registry holds only fidelity kinds");
+        };
+        match kind {
+            FidelityKind::Analyze { .. } => {
+                let rounds = profile.fidelity_analyze_rounds();
+                cases.push(Case::from_spec(
+                    CaseSpec {
+                        kind: CaseKind::Fidelity(FidelityKind::Analyze { rounds }),
+                        ..spec
+                    },
+                    format!("tracks=3,formats=flac,alac,rounds={rounds}"),
+                    tier_for(spec, profile),
+                ));
+            }
+            FidelityKind::AnalyzeLong | FidelityKind::Inspect => {
+                let id = if matches!(kind, FidelityKind::AnalyzeLong) {
+                    "fidelity.analyze.long"
+                } else {
+                    "fidelity.inspect"
+                };
+                let _ = id;
+                cases.push(Case::from_spec(
+                    spec,
+                    "tracks=1,seconds=180,rounds=3".to_string(),
+                    tier_for(spec, profile),
+                ));
+            }
+            FidelityKind::Pass { .. } => {
+                let tracks = profile.fidelity_pass_tracks();
+                cases.push(Case::from_spec(
+                    CaseSpec {
+                        kind: CaseKind::Fidelity(FidelityKind::Pass { tracks }),
+                        ..spec
+                    },
+                    format!("tracks={tracks}"),
+                    tier_for(spec, profile),
+                ));
+            }
+            FidelityKind::ViewsFirstRead { .. }
+            | FidelityKind::ViewsFlagged { .. }
+            | FidelityKind::Storage { .. } => {
+                for &tracks in profile.fidelity_tracks() {
+                    let kind = match kind {
+                        FidelityKind::ViewsFirstRead { .. } => {
+                            FidelityKind::ViewsFirstRead { tracks }
+                        }
+                        FidelityKind::ViewsFlagged { .. } => FidelityKind::ViewsFlagged { tracks },
+                        FidelityKind::Storage { .. } => FidelityKind::Storage { tracks },
+                        _ => unreachable!("handled above"),
+                    };
+                    cases.push(Case::from_spec(
+                        CaseSpec {
+                            kind: CaseKind::Fidelity(kind),
                             ..spec
                         },
                         format!("tracks={tracks}"),
@@ -653,12 +899,42 @@ pub fn cases_for_query_tracks(profile: Profile, query_tracks: &[usize]) -> Vec<C
                     tier_for(spec, profile),
                 ));
             }
+            DuplicatesKind::ViewsScoped { .. } => {
+                let tracks = match profile {
+                    Profile::Smoke => 2_000,
+                    Profile::Core | Profile::Full => 50_000,
+                };
+                cases.push(Case::from_spec(
+                    CaseSpec {
+                        kind: CaseKind::Duplicates(DuplicatesKind::ViewsScoped { tracks }),
+                        ..spec
+                    },
+                    format!("tracks={tracks},roots=2,scope=root"),
+                    tier_for(spec, profile),
+                ));
+            }
+            DuplicatesKind::ViewsDense { .. } => {
+                let (tracks, groups) = match profile {
+                    Profile::Smoke => (2_000, 20),
+                    Profile::Core | Profile::Full => (10_000, 100),
+                };
+                cases.push(Case::from_spec(
+                    CaseSpec {
+                        kind: CaseKind::Duplicates(DuplicatesKind::ViewsDense { tracks, groups }),
+                        ..spec
+                    },
+                    format!("tracks={tracks},groups={groups},group_size=20"),
+                    tier_for(spec, profile),
+                ));
+            }
             DuplicatesKind::Match { .. } | DuplicatesKind::Views { .. } => {
                 for &tracks in profile.duplicates_tracks() {
                     let kind = match kind {
                         DuplicatesKind::Match { .. } => DuplicatesKind::Match { tracks },
                         DuplicatesKind::Views { .. } => DuplicatesKind::Views { tracks },
-                        DuplicatesKind::Clear { .. } => unreachable!("handled above"),
+                        DuplicatesKind::Clear { .. }
+                        | DuplicatesKind::ViewsScoped { .. }
+                        | DuplicatesKind::ViewsDense { .. } => unreachable!("handled above"),
                     };
                     cases.push(Case::from_spec(
                         CaseSpec {

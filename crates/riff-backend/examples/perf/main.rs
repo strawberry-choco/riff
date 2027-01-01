@@ -6,11 +6,14 @@
 //! the user's data directory or starts workers it does not measure.
 
 mod compare;
+mod counters;
 mod duplicates;
+mod fidelity;
 mod fingerprint;
 mod fixture;
 mod metadata;
 mod model;
+mod notes;
 mod queries;
 mod resources;
 mod scan;
@@ -43,7 +46,7 @@ Usage: perf run [options]
 
 Options:
   --profile smoke|core|full   workload size and default sample count (default: core)
-  --suite scan|queries|metadata|fingerprint|duplicates|all
+  --suite scan|queries|metadata|fingerprint|duplicates|fidelity|all
                               suite to run; default uses the profile's suites
   --runs N                    override the profile's samples per case
   --query-tracks N[,N...]     override query dataset sizes (profile sets the rest)
@@ -55,9 +58,9 @@ Options:
   -h, --help                  show this help
 
 Profiles:
-  smoke  runs=1  scan=1000 files   query=2000 tracks          metadata=50 files  fingerprint=2000 tracks  duplicates=2000 tracks
-  core   runs=3  scan=100000 files query=100000,500000 tracks metadata=5000 files fingerprint=10000,50000 tracks  duplicates=10000,50000 tracks
-  full   runs=5  scan=100000 files query=100000,500000,1000000 tracks metadata=5000 files fingerprint=10000,50000 tracks  duplicates=10000,50000 tracks
+  smoke  runs=1  scan=1000 files   query=2000 tracks          metadata=50 files  fingerprint=2000 tracks,pass=100 tracks  duplicates=2000 tracks  fidelity=100 tracks
+  core   runs=3  scan=100000 files query=100000,500000 tracks metadata=5000 files fingerprint=10000,50000 tracks,pass=500 tracks  duplicates=10000,50000 tracks  fidelity=500 tracks,10000/50000 views+storage
+  full   runs=5  scan=100000 files query=100000,500000,1000000 tracks metadata=5000 files fingerprint=10000,50000 tracks,pass=500 tracks  duplicates=10000,50000 tracks  fidelity=500 tracks,10000/50000 views+storage
 
 Suite defaults: smoke/core run scan+queries; full runs scan+queries+metadata.
 An explicit suite always runs. The metadata tagged_art_300k fixture writes a
@@ -65,10 +68,19 @@ An explicit suite always runs. The metadata tagged_art_300k fixture writes a
 only when the metadata suite is requested. The fingerprint and duplicates suites are explicit:
 the fingerprint extract fixture builds real FLAC/MP3/AAC Tracks from the
 committed Gate 0 corpus, its storage fixture seeds the production fingerprint
-table, and the duplicates suite seeds stored fingerprints with duplicate groups,
-measures production matching within the Gate 0 budgets, measures the Duplicate
-Tracks projection's first read without reading fingerprint BLOBs, and measures
-per-path analysis-data clear with bounded disk reclaim on a two-root store.
+table, its extract.long case fingerprints one cached 3-minute WAV three times
+per sample (tracks=1,seconds=180,rounds=3), and its pass case runs the
+production FingerprintPass over 500 real short audio Tracks (100 at smoke)
+with seeded duplicate groups; and the duplicates suite seeds stored
+fingerprints with duplicate groups, measures production matching within the
+Gate 0 budgets, measures the Duplicate Tracks projection's first read without
+reading fingerprint BLOBs, and measures per-path analysis-data clear with
+bounded disk reclaim on a two-root store.
+The fidelity suite is also explicit: it measures the production Fidelity
+analyzer over committed corpus fixtures and a generated 180-second WAV, runs
+the library-wide Fidelity Pass over real audio Tracks, measures Fidelity
+Passport and flagged-window first reads, inspects the generated long Track,
+and measures Fidelity Passport store growth through batch upserts.
 
 Exit status is nonzero when any measured case has errors or fails verification.
 ";
@@ -325,6 +337,7 @@ fn execute_run(arguments: &[String]) -> Result<i32, String> {
         Suite::Metadata,
         Suite::Fingerprint,
         Suite::Duplicates,
+        Suite::Fidelity,
     ] {
         if !suites.contains(&suite) {
             continue;
@@ -348,6 +361,9 @@ fn execute_run(arguments: &[String]) -> Result<i32, String> {
             }
             Suite::Duplicates => {
                 duplicates::run_duplicates_suite(options.profile, &subset, runs, &workspace)?
+            }
+            Suite::Fidelity => {
+                fidelity::run_fidelity_suite(options.profile, &subset, runs, &workspace)?
             }
         };
         measurements.extend(measured);
@@ -485,7 +501,7 @@ fn parse_suite(value: &str) -> Result<SuiteChoice, String> {
     }
     Suite::parse(value).map(SuiteChoice::One).ok_or_else(|| {
         format!(
-            "unknown suite {value:?}; expected scan, queries, metadata, fingerprint, duplicates, or all"
+            "unknown suite {value:?}; expected scan, queries, metadata, fingerprint, duplicates, fidelity, or all"
         )
     })
 }
@@ -528,6 +544,7 @@ fn select_cases(
             Suite::Metadata,
             Suite::Fingerprint,
             Suite::Duplicates,
+            Suite::Fidelity,
         ],
         Some(SuiteChoice::One(suite)) => vec![suite],
         None => profile.default_suites().to_vec(),
@@ -550,6 +567,7 @@ fn select_cases(
         Suite::Metadata,
         Suite::Fingerprint,
         Suite::Duplicates,
+        Suite::Fidelity,
     ]
     .into_iter()
     .filter(|suite| cases.iter().any(|case| case.suite == *suite))
@@ -731,12 +749,30 @@ mod tests {
                 Suite::Queries,
                 Suite::Metadata,
                 Suite::Fingerprint,
-                Suite::Duplicates
+                Suite::Duplicates,
+                Suite::Fidelity
             ]
         );
         let (_, defaults) = select_cases(Profile::Core, None, None, Profile::Core.query_tracks())
             .expect("default suites");
         assert_eq!(defaults, vec![Suite::Scan, Suite::Queries]);
+        assert_eq!(
+            parse_suite("fidelity").expect("--suite fidelity"),
+            SuiteChoice::One(Suite::Fidelity)
+        );
+        let (fidelity_cases, fidelity_suites) = select_cases(
+            Profile::Smoke,
+            parse_suite("fidelity").ok(),
+            None,
+            Profile::Smoke.query_tracks(),
+        )
+        .expect("--suite fidelity selection");
+        assert_eq!(fidelity_suites, vec![Suite::Fidelity]);
+        assert!(
+            fidelity_cases
+                .iter()
+                .all(|case| case.suite == Suite::Fidelity)
+        );
     }
 
     #[test]
@@ -754,50 +790,255 @@ mod tests {
             ids,
             vec![
                 "fingerprint.extract",
+                "fingerprint.extract.long",
+                "fingerprint.pass",
                 "fingerprint.storage",
                 "fingerprint.storage"
             ]
         );
         let datasets: Vec<&str> = cases.iter().map(|case| case.dataset.as_str()).collect();
         assert!(datasets[0].starts_with("tracks=3,formats=flac,mp3,aac"));
-        assert_eq!(datasets[1], "tracks=10000");
-        assert_eq!(datasets[2], "tracks=50000");
+        assert_eq!(datasets[1], "tracks=1,seconds=180,rounds=3");
+        assert_eq!(datasets[2], "tracks=500");
+        assert_eq!(datasets[3], "tracks=10000");
+        assert_eq!(datasets[4], "tracks=50000");
         assert!(cases.iter().all(|case| case.tier == "explicit"));
+        assert!(cases.iter().all(|case| case.suite == Suite::Fingerprint));
+
+        // The long extraction case is fixed across profiles; pass follows the
+        // profile (100 at smoke, 500 at core/full), while storage follows the
+        // profile's fingerprint_tracks sizes.
+        for (profile, pass_tracks, storage_count) in [
+            (Profile::Smoke, "tracks=100", 1),
+            (Profile::Core, "tracks=500", 2),
+            (Profile::Full, "tracks=500", 2),
+        ] {
+            let (cases, _) = select_cases(
+                profile,
+                Some(SuiteChoice::One(Suite::Fingerprint)),
+                None,
+                profile.query_tracks(),
+            )
+            .expect("fingerprint selection");
+            let mut expected_ids = vec![
+                "fingerprint.extract",
+                "fingerprint.extract.long",
+                "fingerprint.pass",
+            ];
+            expected_ids.extend(std::iter::repeat_n("fingerprint.storage", storage_count));
+            let ids: Vec<&str> = cases.iter().map(|case| case.id).collect();
+            assert_eq!(ids, expected_ids);
+            assert_eq!(cases[1].dataset, "tracks=1,seconds=180,rounds=3");
+            assert_eq!(cases[2].dataset, pass_tracks);
+            assert_eq!(
+                cases[3..]
+                    .iter()
+                    .map(|case| case.dataset.as_str())
+                    .collect::<Vec<_>>(),
+                profile
+                    .fingerprint_tracks()
+                    .iter()
+                    .map(|tracks| format!("tracks={tracks}"))
+                    .collect::<Vec<_>>()
+            );
+            assert!(cases.iter().all(|case| case.tier == "explicit"));
+            assert!(cases.iter().all(|case| case.suite == Suite::Fingerprint));
+        }
     }
 
     #[test]
     fn duplicates_suite_selection_keeps_stable_ids_and_datasets() {
-        let (cases, suites) = select_cases(
+        for (profile, scope_dataset, dense_dataset) in [
+            (
+                Profile::Smoke,
+                "tracks=2000,roots=2,scope=root",
+                "tracks=2000,groups=20,group_size=20",
+            ),
+            (
+                Profile::Core,
+                "tracks=50000,roots=2,scope=root",
+                "tracks=10000,groups=100,group_size=20",
+            ),
+            (
+                Profile::Full,
+                "tracks=50000,roots=2,scope=root",
+                "tracks=10000,groups=100,group_size=20",
+            ),
+        ] {
+            let (cases, suites) = select_cases(
+                profile,
+                Some(SuiteChoice::One(Suite::Duplicates)),
+                None,
+                profile.query_tracks(),
+            )
+            .expect("duplicates selection");
+            assert_eq!(suites, vec![Suite::Duplicates]);
+            let ids: Vec<&str> = cases.iter().map(|case| case.id).collect();
+            let mut expected_ids = match profile {
+                Profile::Smoke => vec![
+                    "duplicates.match",
+                    "duplicates.views.first_read",
+                    "duplicates.clear",
+                ],
+                Profile::Core | Profile::Full => vec![
+                    "duplicates.match",
+                    "duplicates.match",
+                    "duplicates.views.first_read",
+                    "duplicates.views.first_read",
+                    "duplicates.clear",
+                ],
+            };
+            expected_ids.push("duplicates.views.scoped");
+            expected_ids.push("duplicates.views.dense_groups");
+            assert_eq!(ids, expected_ids);
+            let datasets: Vec<&str> = cases.iter().map(|case| case.dataset.as_str()).collect();
+            let mut expected_datasets = match profile {
+                Profile::Smoke => vec!["tracks=2000", "tracks=2000", "tracks=2000"],
+                Profile::Core | Profile::Full => vec![
+                    "tracks=10000",
+                    "tracks=50000",
+                    "tracks=10000",
+                    "tracks=50000",
+                    "tracks=10000",
+                ],
+            };
+            expected_datasets.push(scope_dataset);
+            expected_datasets.push(dense_dataset);
+            assert_eq!(datasets, expected_datasets);
+            assert!(cases.iter().all(|case| case.tier == "explicit"));
+            assert!(cases.iter().all(|case| case.suite == Suite::Duplicates));
+        }
+    }
+
+    #[test]
+    fn fidelity_suite_selection_keeps_stable_ids_and_datasets() {
+        let (smoke_cases, smoke_suites) = select_cases(
+            Profile::Smoke,
+            Some(SuiteChoice::One(Suite::Fidelity)),
+            None,
+            Profile::Smoke.query_tracks(),
+        )
+        .expect("smoke fidelity selection");
+        assert_eq!(smoke_suites, vec![Suite::Fidelity]);
+        assert!(smoke_cases.iter().all(|case| case.tier == "explicit"));
+        let smoke_ids: Vec<&str> = smoke_cases.iter().map(|case| case.id).collect();
+        assert_eq!(
+            smoke_ids,
+            vec![
+                "fidelity.analyze",
+                "fidelity.analyze.long",
+                "fidelity.pass",
+                "fidelity.views.first_read",
+                "fidelity.views.flagged",
+                "fidelity.inspect",
+                "fidelity.storage"
+            ]
+        );
+        let smoke_datasets: Vec<&str> = smoke_cases
+            .iter()
+            .map(|case| case.dataset.as_str())
+            .collect();
+        assert_eq!(
+            smoke_datasets,
+            vec![
+                "tracks=3,formats=flac,alac,rounds=2",
+                "tracks=1,seconds=180,rounds=3",
+                "tracks=100",
+                "tracks=2000",
+                "tracks=2000",
+                "tracks=1,seconds=180,rounds=3",
+                "tracks=2000"
+            ]
+        );
+
+        let (core_cases, _) = select_cases(
             Profile::Core,
-            Some(SuiteChoice::One(Suite::Duplicates)),
+            Some(SuiteChoice::One(Suite::Fidelity)),
             None,
             Profile::Core.query_tracks(),
         )
-        .expect("duplicates selection");
-        assert_eq!(suites, vec![Suite::Duplicates]);
-        let ids: Vec<&str> = cases.iter().map(|case| case.id).collect();
+        .expect("core fidelity selection");
+        let core_datasets: Vec<&str> = core_cases
+            .iter()
+            .map(|case| case.dataset.as_str())
+            .collect();
         assert_eq!(
-            ids,
+            core_datasets,
             vec![
-                "duplicates.match",
-                "duplicates.match",
-                "duplicates.views.first_read",
-                "duplicates.views.first_read",
-                "duplicates.clear"
-            ]
-        );
-        let datasets: Vec<&str> = cases.iter().map(|case| case.dataset.as_str()).collect();
-        assert_eq!(
-            datasets,
-            vec![
+                "tracks=3,formats=flac,alac,rounds=8",
+                "tracks=1,seconds=180,rounds=3",
+                "tracks=500",
                 "tracks=10000",
                 "tracks=50000",
                 "tracks=10000",
                 "tracks=50000",
-                "tracks=10000"
+                "tracks=1,seconds=180,rounds=3",
+                "tracks=10000",
+                "tracks=50000"
             ]
         );
-        assert!(cases.iter().all(|case| case.tier == "explicit"));
+        assert!(core_cases.iter().all(|case| case.tier == "explicit"));
+        assert!(
+            Profile::Smoke
+                .default_suites()
+                .iter()
+                .chain(Profile::Core.default_suites())
+                .chain(Profile::Full.default_suites())
+                .all(|suite| *suite != Suite::Fidelity),
+            "fidelity is never a default suite"
+        );
+
+        let (all_cases, all_suites) = select_cases(
+            Profile::Core,
+            Some(SuiteChoice::All),
+            Some("fidelity."),
+            Profile::Core.query_tracks(),
+        )
+        .expect("all-suite fidelity selection");
+        assert_eq!(all_suites, vec![Suite::Fidelity]);
+        assert_eq!(all_cases.len(), core_cases.len());
+    }
+
+    #[test]
+    fn scan_suite_selection_keeps_stable_ids_and_datasets() {
+        for (profile, dataset_parallel, dataset_refresh) in [
+            (Profile::Smoke, "roots=2,files=1000", "files=1000"),
+            (Profile::Core, "roots=2,files=50000", "files=50000"),
+            (Profile::Full, "roots=2,files=50000", "files=50000"),
+        ] {
+            let (cases, suites) = select_cases(
+                profile,
+                Some(SuiteChoice::One(Suite::Scan)),
+                None,
+                profile.query_tracks(),
+            )
+            .expect("scan selection");
+            assert_eq!(suites, vec![Suite::Scan]);
+            assert!(
+                cases.iter().all(|case| case.tier == "default"),
+                "scan suite is default tier"
+            );
+            let by_id = |id: &str| {
+                cases
+                    .iter()
+                    .find(|case| case.id == id)
+                    .unwrap_or_else(|| panic!("missing scan case {id}"))
+            };
+            let parallel = by_id("scan.parallel_roots");
+            assert_eq!(parallel.group, "scan");
+            assert_eq!(parallel.suite, Suite::Scan);
+            assert_eq!(parallel.dataset, dataset_parallel);
+            let refresh = by_id("scan.metadata_refresh");
+            assert_eq!(refresh.group, "scan");
+            assert_eq!(refresh.suite, Suite::Scan);
+            assert_eq!(refresh.dataset, dataset_refresh);
+            let walk_only = by_id("scan.walk_only");
+            assert_eq!(
+                walk_only.dataset,
+                format!("files={}", profile.scan_files()),
+                "original scan case keeps its files= dataset"
+            );
+        }
     }
 
     #[test]

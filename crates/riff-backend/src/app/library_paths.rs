@@ -77,9 +77,9 @@ pub enum RelocationError {
         /// The record id that was addressed.
         id: String,
     },
-    /// No observed volume is mounted at the candidate root.
+    /// No observed volume covers the candidate folder.
     NoObservedVolume {
-        /// Candidate mount root that has no observed volume.
+        /// Candidate folder that no observed volume covers.
         candidate: PathBuf,
         /// The Library Path's label.
         label: String,
@@ -203,6 +203,21 @@ pub struct MarkerWrite {
 /// identity spelling stays verbatim, so comparison never mangles it.
 fn comparable_key(path: &Path, policy: PathIdentityPolicy) -> String {
     path_key(&peel_verbatim_prefix(&path.to_string_lossy()), policy)
+}
+
+/// The deepest observed volume whose mount covers `root` (the mount is
+/// `root` itself or an ancestor of it) under `policy`.
+fn observed_volume_covering<'a>(
+    snapshot: &'a VolumeSnapshot,
+    root: &Path,
+    policy: PathIdentityPolicy,
+) -> Option<&'a ObservedVolume> {
+    let root_key = comparable_key(root, policy);
+    snapshot
+        .volumes
+        .iter()
+        .filter(|volume| key_is_within(&comparable_key(&volume.mount_path, policy), &root_key))
+        .max_by_key(|volume| comparable_key(&volume.mount_path, policy).len())
 }
 
 /// Whether `a` and `b` name the same path under `policy` (raw equality fast
@@ -706,10 +721,10 @@ pub enum LocateOutcome {
         /// The mount path the record now names.
         root: PathBuf,
     },
-    /// The candidate is a different mount for the record's volume; it is
+    /// The candidate is a different location for the record's volume; it is
     /// pinned as `RelocationPending` for ticket 08's preview/confirm flow.
     RelocationPending {
-        /// The chosen candidate mount path.
+        /// The chosen candidate folder.
         candidate: PathBuf,
     },
     /// The candidate does not match the record's identity or kind.
@@ -965,12 +980,7 @@ impl LibraryPaths {
         root: &Path,
         policy: PathIdentityPolicy,
     ) -> Option<&ObservedVolume> {
-        let root_key = comparable_key(root, policy);
-        self.snapshot
-            .volumes
-            .iter()
-            .filter(|volume| key_is_within(&comparable_key(&volume.mount_path, policy), &root_key))
-            .max_by_key(|volume| comparable_key(&volume.mount_path, policy).len())
+        observed_volume_covering(&self.snapshot, root, policy)
     }
 
     /// The automatic Path Type suggestion for `root`: reads the latest
@@ -1322,13 +1332,14 @@ impl LibraryPaths {
 
     /// Resolve an explicit Locate choice for record `id` at `candidate_root`.
     ///
-    /// A forgotten record is re-enabled at the chosen root (its stored mount
+    /// A forgotten record is re-enabled at the chosen folder (its stored mount
     /// path becomes `candidate_root`, the records are saved, and the latest
-    /// snapshot is applied). An active record whose candidate volume matches
-    /// its identity at the same mount re-applies the snapshot; at a different
-    /// mount the candidate is pinned as `RelocationPending` for ticket 08's
-    /// preview/confirm flow, never rewriting the stored path here. A
-    /// candidate that does not match leaves the record unchanged.
+    /// snapshot is applied). An active record whose covering volume matches
+    /// its identity and already carries the stored root re-applies the
+    /// snapshot; at any other location the chosen folder is pinned as
+    /// `RelocationPending` for ticket 08's preview/confirm flow, never
+    /// rewriting the stored path here. A candidate that no observed volume
+    /// covers, or whose volume does not match, leaves the record unchanged.
     pub fn locate_candidate(
         &mut self,
         id: &str,
@@ -1391,13 +1402,10 @@ impl LibraryPaths {
             self.apply_volume_snapshot(&snapshot, settings);
             match self.availability_by_id(id) {
                 Some(Availability::Available { .. }) => return LocateOutcome::Reapplied,
-                Some(Availability::RelocationPending {
-                    candidate_path,
-                    identity,
-                }) => {
-                    self.set_relocation_candidate(id, candidate_path.clone(), identity);
+                Some(Availability::RelocationPending { identity, .. }) => {
+                    self.set_relocation_candidate(id, candidate_root.to_path_buf(), identity);
                     return LocateOutcome::RelocationPending {
-                        candidate: candidate_path,
+                        candidate: candidate_root.to_path_buf(),
                     };
                 }
                 _ => return LocateOutcome::NoMatch,
@@ -1759,15 +1767,20 @@ impl LibraryPaths {
             }
         }
         // An explicit Locate pin stands only while the observed snapshot still
-        // mounts that volume at the candidate path for an active record.
+        // shows the pinned volume covering the candidate folder for an active
+        // record. The candidate is the folder itself, so the volume mount may
+        // be the folder or one of its ancestors.
         self.relocation_candidates
             .retain(|id, (candidate, identity)| {
-                self.records
+                let Some(record) = self
+                    .records
                     .iter()
-                    .any(|record| &record.id == id && !record.forgotten)
-                    && snapshot.volumes.iter().any(|volume| {
-                        volume.identity.value == *identity && &volume.mount_path == candidate
-                    })
+                    .find(|record| &record.id == id && !record.forgotten)
+                else {
+                    return false;
+                };
+                observed_volume_covering(snapshot, candidate, record.path_policy)
+                    .is_some_and(|volume| volume.identity.value == *identity)
             });
         let decisions = evaluate_availability(&self.records, snapshot);
         let now = SystemTime::now();
@@ -2221,13 +2234,14 @@ pub struct RelocationPreviewJob {
     pub candidate_identity: String,
 }
 
-/// Build the Store preview request for active Library Path `id` to the
-/// observed volume at `candidate_root`. Pure over the session state: no Store
-/// read, no filesystem access, no lock held after return.
+/// Build the Store preview request for active Library Path `id` to the folder
+/// on the observed volume covering `candidate_root`. The chosen folder is the
+/// request's new root. Pure over the session state: no Store read, no
+/// filesystem access, no lock held after return.
 ///
 /// # Errors
 /// Returns [`RelocationError`] when the record is missing or forgotten, no
-/// observed volume is mounted at the candidate root, or that volume does not
+/// observed volume covers the candidate folder, or that volume does not
 /// match the Library Path's kind or identity.
 pub fn relocation_preview_job(
     paths: &LibraryPaths,
@@ -2264,7 +2278,7 @@ pub fn relocation_preview_job(
         request: RelocationRequest {
             library_path_id: record.id.clone(),
             old_root: record.last_mount_path.clone(),
-            new_root: volume.mount_path.clone(),
+            new_root: candidate_root.to_path_buf(),
             old_policy: record.path_policy,
             new_policy: volume.path_policy,
             expected_identity,
@@ -2299,19 +2313,19 @@ pub fn complete_relocation_preview(
     })
 }
 
-/// Build the relocation preview for active Library Path `id` to the observed
-/// volume at `candidate_root`.
+/// Build the relocation preview for active Library Path `id` to the folder on
+/// the observed volume covering `candidate_root`.
 ///
 /// The record supplies the old root and stored path identity policy; the
-/// candidate volume in the session's latest snapshot supplies the new policy,
-/// the observed identity, and the compatibility check (a path match alone
-/// never qualifies a removable volume). The Store preview is read-only.
+/// covering candidate volume in the session's latest snapshot supplies the new
+/// policy, the observed identity, and the compatibility check (a path match
+/// alone never qualifies a removable volume). The chosen folder is the new
+/// root, and the Store preview is read-only.
 ///
 /// # Errors
 /// Returns [`RelocationError`] when the record is missing or forgotten, no
-/// observed volume is mounted at the candidate root, that volume does not
-/// match the Library Path's kind or identity, or the Store refuses the
-/// preview.
+/// observed volume covers the candidate folder, that volume does not match
+/// the Library Path's kind or identity, or the Store refuses the preview.
 pub fn build_relocation_preview(
     paths: &LibraryPaths,
     store: &dyn RelocationPreviewStore,
@@ -2480,10 +2494,7 @@ pub fn validate_relocation_confirmation(
             record.label
         )));
     }
-    let Some(volume) = snapshot
-        .volumes
-        .iter()
-        .find(|volume| paths_match(&volume.mount_path, &request.new_root, request.new_policy))
+    let Some(volume) = observed_volume_covering(snapshot, &request.new_root, request.new_policy)
     else {
         return Err(RelocationError::Stale(format!(
             "Relocation preview is stale: the selected volume is no longer mounted at {}",

@@ -246,12 +246,8 @@ key_enum! {
         LibraryMarkerEnabled => "settings.library.marker_enabled",
         /// The status after disabling the collection marker.
         LibraryMarkerDisabled => "settings.library.marker_disabled",
-        /// The empty Locate candidate list line.
-        LibraryNoMountedVolumes => "settings.library.no_mounted_volumes",
-        /// The Locate band heading; `label` names the Library Path.
+        /// The Locate folder picker's title; `label` names the Library Path.
         LibraryLocateHeading => "settings.library.locate_heading",
-        /// The Locate band help line.
-        LibraryLocateHelp => "settings.library.locate_help",
         /// The Confirm relocation control's label and text.
         LibraryConfirmRelocation => "settings.library.confirm_relocation",
         /// The relocation disabled reason while the worker runs.
@@ -300,16 +296,6 @@ key_enum! {
         LibraryForgotStatus => "settings.library.forgot_status",
         /// The Remove outcome status; `label` names the Library Path.
         LibraryRemovedStatus => "settings.library.removed_status",
-        /// The fallback name for a local volume with no label.
-        LibraryVolumeLocal => "settings.library.volume_local",
-        /// The fallback name for a removable volume with no label.
-        LibraryVolumeRemovable => "settings.library.volume_removable",
-        /// The fallback name for a network volume with no label.
-        LibraryVolumeNetwork => "settings.library.volume_network",
-        /// The fallback name for an optical volume with no label.
-        LibraryVolumeOptical => "settings.library.volume_optical",
-        /// The fallback name for an unrecognized volume with no label.
-        LibraryVolumeUnknown => "settings.library.volume_unknown",
         /// The Locate success status; `label` and `path` are arguments.
         LibraryLocatedStatus => "settings.library.located_status",
         /// The Locate re-enable status; `label` and `path` are arguments.
@@ -319,9 +305,6 @@ key_enum! {
         /// The Clear Library success status; `tracks` is the counted track
         /// fragment.
         LibraryClearedStatus => "settings.library.cleared_status",
-        /// A Locate candidate's composed line; `label`, `path`, `value` and
-        /// `source` are arguments.
-        LibraryLocateCandidateLine => "settings.library.locate_candidate_line",
         /// The relocation collision for an occupied destination.
         LibraryCollisionDestinationExists => "settings.library.collision.destination_exists",
         /// The relocation collision for two sources mapping to one destination.

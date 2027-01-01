@@ -164,9 +164,10 @@ configured identity source/value, the observed volume identity, the policy in
 words, the normalized path key, the Network identity editor for Network rows,
 and the Collection marker opt-in for Removable rows (explained as unavailable
 on other kinds). The relocation preview and confirmation run on a background
-worker thread, never on the UI thread; the Locate chooser reads the cached
-snapshot the Volume Poll Worker applied rather than enumerating mounted
-volumes on the UI thread. Watch State is kept while a volume is absent, but the
+worker thread, never on the UI thread; Locate opens the native system folder
+picker and resolves the chosen folder against the cached snapshot the Volume
+Poll Worker applied rather than enumerating mounted volumes on the UI thread.
+Watch State is kept while a volume is absent, but the
 watcher is stopped; an unavailable root never looks like an empty folder.
 Tracks under an unavailable Library Path show an Offline state in listings
 before any playback attempt, so the reason is clear without playing the file.
@@ -218,10 +219,11 @@ rebuild. No thumbnail is a collection fact.
   existing retirement operation does, never the audio files on disk. Playlist
   entries referencing removed Tracks remain dangling under the existing
   contract.
-- **Locate** lets the listener choose an observed volume or root for an
-  unavailable, conflicting, forgotten, or relocation-pending Library Path. A
-  different mount pins the candidate as relocation-pending and opens the preview;
-  it never rewrites paths itself.
+- **Locate** opens the system folder picker for an unavailable, conflicting, or
+  forgotten Library Path and resolves the chosen folder through the observed
+  volume covering it; a relocation-pending row opens the preview directly. A
+  folder on the matched volume away from the stored root pins the candidate as
+  relocation-pending and opens the preview; it never rewrites paths itself.
 - **RootAvailability** is the port scan and analysis workers consult. Scan All
   skips an unavailable root; an unavailable scan reports failure rather than
   success with zero files; each durable scan batch rechecks root availability;

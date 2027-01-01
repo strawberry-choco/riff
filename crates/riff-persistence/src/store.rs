@@ -2229,7 +2229,7 @@ pub struct RelocationRequest {
     /// The raw registered root (`last_mount_path`) the stored Track paths
     /// are currently anchored at.
     pub old_root: PathBuf,
-    /// The raw candidate mount path the Library Path would move to.
+    /// The raw new root path the Library Path would move to.
     pub new_root: PathBuf,
     /// The path identity policy stored on the Library Path record: the
     /// policy the stored Track keys were derived under, and the policy used

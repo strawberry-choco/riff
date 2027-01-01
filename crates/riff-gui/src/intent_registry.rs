@@ -124,9 +124,10 @@ fn queue_handler() -> QueueRowHandler {
 }
 
 /// Build the handler that owns every platform effect a View surface asks
-/// for by path: revealing a file in the system file manager, and registering
-/// a typed library path. The adapters own the effects; the surfaces ask for
-/// them by name, so no surface names the platform.
+/// for by name: revealing a file in the system file manager, registering a
+/// typed library path, and opening the system folder picker to locate a
+/// Library Path. The adapters own the effects; the surfaces ask for them by
+/// name, so no surface names the platform.
 #[must_use]
 fn platform_handler() -> PlatformHandler {
     Rc::new(
@@ -141,6 +142,14 @@ fn platform_handler() -> PlatformHandler {
                     model,
                     state,
                     std::slice::from_ref(path),
+                );
+            }
+            PlatformIntent::PickLocateFolder { id, label } => {
+                crate::platform::library_paths::pick_locate_folder(
+                    model,
+                    state,
+                    id.clone(),
+                    label.clone(),
                 );
             }
         },

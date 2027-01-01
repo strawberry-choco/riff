@@ -119,6 +119,22 @@ pub fn open(model: Stored<UiModel>, state: UiState) {
     let _ = riff_gui_shell::tool_tabs::open_settings(model, state, None);
 }
 
+/// The Locate rule's folder picker for Library Path `id` (labelled `label`).
+///
+/// Resolves the picked folder through the backend Locate rule, which re-enables
+/// a forgotten record or re-applies the pinning/preview state; this is the
+/// only entry the platform adapters use into the Settings Library surface's
+/// Locate outcome.
+pub fn choose_locate_candidate(
+    model: Stored<UiModel>,
+    state: UiState,
+    id: String,
+    label: String,
+    candidate: std::path::PathBuf,
+) {
+    crate::settings::library::choose_locate_candidate(model, state, id, label, candidate);
+}
+
 /// The keyboard's Settings arm: open and land the traversal cursor on the
 /// first page row once the pane is on screen.
 pub fn open_keyboard(model: Stored<UiModel>, state: UiState) {

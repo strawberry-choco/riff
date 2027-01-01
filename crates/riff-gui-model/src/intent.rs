@@ -94,6 +94,15 @@ pub enum PlatformIntent {
     /// rule owns the judgment — the existence check, the canonical form, the
     /// dedupe and the report — and the settings surface asks for it by path.
     AddLibraryPath(PathBuf),
+    /// Open the system folder picker for this Library Path's Locate action.
+    /// The platform adapter runs the dialog and applies the chosen folder
+    /// through the Locate rule; a cancelled dialog leaves everything as it was.
+    PickLocateFolder {
+        /// The Library Path record id the Locate action addresses.
+        id: String,
+        /// The record's display label for the dialog title.
+        label: String,
+    },
 }
 
 /// The effect registry's dispatch key for a queue-row verb: the upcoming

@@ -107,8 +107,6 @@ struct TickOutcome {
     #[allow(clippy::option_option)]
     /// Some(Some(pending)) sets the in-flight marker, Some(None) clears it.
     relocation_pending: Option<Option<RelocationPending>>,
-    /// Clear the Locate chooser row and candidates.
-    clear_locate: bool,
     /// A page status line written by the backend outcome (relocation).
     settings_status: Option<String>,
     /// The settled outcomes this tick, each one toast.
@@ -522,10 +520,6 @@ pub fn install(model: Stored<UiModel>) {
         if let Some(pending) = outcome.relocation_pending {
             sigs.library_relocation_pending.set(pending);
         }
-        if outcome.clear_locate {
-            sigs.library_locate_row.set(None);
-            sigs.library_locate_candidates.set(Arc::from([]));
-        }
         if let Some(status) = outcome.settings_status {
             sigs.settings_status.set(Some(status));
         }
@@ -765,7 +759,6 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         scanning_roots: None,
         relocation_preview: None,
         relocation_pending: None,
-        clear_locate: false,
         settings_status: None,
         settled: Vec::new(),
         desktop_notifications: Vec::new(),
@@ -943,7 +936,6 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                     outcome.relocation_preview =
                         Some(Some(riff_gui_model::RelocationDraftView::new(draft)));
                     outcome.relocation_pending = Some(None);
-                    outcome.clear_locate = true;
                 }
             }
             RelocationOutcome::PreviewFailed {
@@ -964,14 +956,12 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                 if matches_pending {
                     outcome.relocation_preview = Some(None);
                     outcome.relocation_pending = Some(None);
-                    outcome.clear_locate = true;
                     outcome.settings_status = Some(riff_gui_model::relocation_error_text(&error));
                 }
             }
             RelocationOutcome::Confirmed { draft, result: _ } => {
                 outcome.relocation_preview = Some(None);
                 outcome.relocation_pending = Some(None);
-                outcome.clear_locate = true;
                 outcome.settings_status = Some(tr_args(
                     CommonKey::Relocated,
                     &[

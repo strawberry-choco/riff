@@ -452,6 +452,58 @@ fn locate_candidate_reenables_a_forgotten_record_at_the_chosen_root() {
 }
 
 #[test]
+fn locate_candidate_pins_a_folder_below_the_moved_volume_mount() {
+    let root = mount("drive/music");
+    let moved_mount = mount("drive2");
+    let picked = moved_mount.join("music");
+    let record = removable_record("lp-vac", "Vacation Drive", &root, "vol-a");
+    let mut paths = LibraryPaths::default();
+    paths.hydrate(&settings(vec![record], &[]));
+    let observer = FakeVolumeObserver::default();
+    observer.mount(removable_volume(&moved_mount, "vol-a", "Vacation Drive"));
+    apply_observer(&mut paths, &observer);
+
+    let mut settings = MockSettingsStore::default();
+    assert_eq!(
+        paths.locate_candidate("lp-vac", &picked, &mut settings),
+        LocateOutcome::RelocationPending {
+            candidate: picked.clone()
+        }
+    );
+    assert_eq!(
+        paths.availability(&root),
+        Some(Availability::RelocationPending {
+            candidate_path: picked.clone(),
+            identity: "vol-a".to_owned()
+        }),
+        "the picked folder is pinned, not the volume mount"
+    );
+
+    let job = riff_backend::app::library_paths::relocation_preview_job(&paths, "lp-vac", &picked)
+        .expect("the picked folder is covered by the matched volume");
+    assert_eq!(job.request.old_root, root);
+    assert_eq!(
+        job.request.new_root, picked,
+        "the chosen folder itself is the relocation's new root"
+    );
+    assert_eq!(job.candidate_identity, "vol-a");
+
+    // The pin stands while the snapshot still shows the volume covering the
+    // picked folder, and drops when the volume leaves.
+    paths.apply_volume_snapshot(&observer.snapshot(), &mut MockSettingsStore::default());
+    assert_eq!(
+        paths.availability(&root),
+        Some(Availability::RelocationPending {
+            candidate_path: picked.clone(),
+            identity: "vol-a".to_owned()
+        })
+    );
+    observer.set_volumes(Vec::new());
+    apply_observer(&mut paths, &observer);
+    assert_eq!(paths.availability(&root), Some(Availability::Unavailable));
+}
+
+#[test]
 fn set_relocation_candidate_pins_pending_and_clears_when_the_volume_leaves() {
     let root = mount("vacation");
     let moved = mount("vacation-2");
@@ -1086,6 +1138,27 @@ fn mount_old_archive(app: &mut Headless) {
     app.run_for(Duration::from_millis(40)).unwrap();
 }
 
+/// Wait for the latest system folder dialog request and assert it is the
+/// single-folder picker titled for Library Path `label`.
+fn wait_locate_dialog(app: &mut Headless, label: &str) {
+    let title = format!("Locate {label}");
+    let wanted = title.clone();
+    app.wait_until(
+        &format!("a folder dialog titled {title:?}"),
+        Duration::from_secs(5),
+        move |screen| {
+            matches!(
+                screen.file_requests().last(),
+                Some(nsh_core::file_dialog::FileRequest::OpenDialog(dialog))
+                    if dialog.kind == nsh_core::file_dialog::OpenDialogKind::Folders
+                        && !dialog.multiple
+                        && dialog.title.as_deref() == Some(wanted.as_str())
+            )
+        },
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
 #[test]
 fn settings_rows_show_readiness_label_mount_last_seen_and_watch_for_each_state() {
     let mut app = start_settings();
@@ -1207,14 +1280,12 @@ fn settings_rows_show_readiness_label_mount_last_seen_and_watch_for_each_state()
         !screen_text(&app).contains("Suggested Path Type"),
         "the Diagnostics block no longer repeats the row's Path Type suggestion"
     );
-    // The verdict's Locate action opens the same candidate chooser the row's
-    // Locate opens.
+    // The verdict's Locate action opens the same system folder picker as the
+    // row's Locate; cancelling it leaves the row unchanged.
+    app.on_open_dialog(Vec::new()).unwrap();
     app.press("id:library-diagnostics-locate").unwrap();
-    app.wait_for("id:library-locate-band").unwrap();
-    wait_screen_text(&mut app, "Locate Vacation Drive");
-    app.press("id:library-locate-cancel").unwrap();
-    app.wait_for_gone("id:library-locate-band", Duration::from_secs(2))
-        .unwrap();
+    wait_locate_dialog(&mut app, "Vacation Drive");
+    wait_screen_text(&mut app, "Vacation Drive \u{b7} not connected");
     app.press("id:library-diagnostics-close").unwrap();
     app.wait_for_gone("id:library-diagnostics-block", Duration::from_secs(2))
         .unwrap();
@@ -1334,24 +1405,26 @@ fn card_box(screen: &nsh_testing::Screen, test_id: &str) -> (f32, f32, f32, f32)
         .expect("the card lays out")
 }
 
-/// The Locate band sits directly under the Folders card — before the
-/// Background load, Library data, and Duplicate detection cards — both on
+/// The relocation preview band sits directly under the Folders card — before
+/// the Background load, Library data, and Duplicate detection cards — both on
 /// first open and after a Forget adds a second row to the Forgotten
 /// subsection.
 #[test]
-fn settings_locate_band_sits_right_after_the_folders_section() {
+fn settings_relocation_preview_sits_right_after_the_folders_section() {
     let mut app = start_settings();
     wait_screen_text(&mut app, "Vacation Drive \u{b7} not connected");
 
-    // Locate opens under the Folders card, above every later card.
-    app.press("id:library-locate >> nth=0").unwrap();
-    app.wait_for("id:library-locate-band").unwrap();
-    wait_screen_text(&mut app, "Locate Vacation Drive");
+    // The seeded Backup Drive is already relocation-pending, so Locate opens
+    // its preview band under the Folders card, above every later card.
+    app.press("id:library-locate >> nth=1").unwrap();
+    app.wait_for("id:library-relocation-preview").unwrap();
+    wait_screen_text(&mut app, "Old root: /mnt/backup");
+    wait_screen_text(&mut app, "New root: /mnt/backup-2");
     let folders = card_box(app.screen(), "settings-library-folders");
-    let band = card_box(app.screen(), "library-locate-band");
+    let band = card_box(app.screen(), "library-relocation-preview");
     assert!(
         band.1 >= folders.3,
-        "the Locate band starts under the Folders card's bottom edge"
+        "the relocation preview band starts under the Folders card's bottom edge"
     );
     for above in [
         "settings-load-profile",
@@ -1361,28 +1434,27 @@ fn settings_locate_band_sits_right_after_the_folders_section() {
         let card = card_box(app.screen(), above);
         assert!(
             band.3 <= card.1,
-            "the Locate band ends above the {above} card's top edge"
+            "the relocation preview band ends above the {above} card's top edge"
         );
     }
 
-    // Forgetting the row moves it to the Forgotten subsection with the band
-    // closed, and reopening Locate from that row keeps the band under the
-    // Folders card.
-    app.press("id:library-locate-cancel").unwrap();
-    app.wait_for_gone("id:library-locate-band", Duration::from_secs(2))
+    // Forgetting the unavailable row moves it to the Forgotten subsection;
+    // reopening the preview from the still-pending Backup row keeps the band
+    // under the Folders card.
+    app.press("id:library-relocation-cancel").unwrap();
+    app.wait_for_gone("id:library-relocation-preview", Duration::from_secs(2))
         .unwrap();
     app.press("id:library-forget >> nth=1").unwrap();
     wait_screen_text(&mut app, "Vacation Drive \u{b7} Forgotten");
     wait_until_count(&mut app, "id:library-forgotten-row", 2);
-    app.press("id:library-forgotten-row >> id:library-locate >> nth=0")
-        .unwrap();
-    app.wait_for("id:library-locate-band").unwrap();
-    wait_screen_text(&mut app, "Locate Vacation Drive");
+    app.press("id:library-locate >> nth=0").unwrap();
+    app.wait_for("id:library-relocation-preview").unwrap();
+    wait_screen_text(&mut app, "Old root: /mnt/backup");
     let folders = card_box(app.screen(), "settings-library-folders");
-    let band = card_box(app.screen(), "library-locate-band");
+    let band = card_box(app.screen(), "library-relocation-preview");
     assert!(
         band.1 >= folders.3,
-        "after a Forget the Locate band still starts under the Folders card"
+        "after a Forget the relocation preview still starts under the Folders card"
     );
 }
 
@@ -1392,34 +1464,35 @@ fn settings_locate_pins_relocation_pending_and_reenables_a_forgotten_record() {
     wait_screen_text(&mut app, "Vacation Drive \u{b7} not connected");
     assert_eq!(app.screen().count("id:library-locate").unwrap(), 4);
 
-    // While Vacation Drive is unavailable, Locate opens the observed-volume
-    // chooser; Cancel closes it without rewriting anything.
+    // While Vacation Drive is unavailable, Locate opens the system folder
+    // picker titled for the row; cancelling it rewrites nothing.
+    app.on_open_dialog(Vec::new()).unwrap();
     app.press("id:library-locate >> nth=0").unwrap();
-    app.wait_for("id:library-locate-band").unwrap();
-    wait_screen_text(&mut app, "Locate Vacation Drive");
-    wait_screen_text(
-        &mut app,
-        "Choose the observed volume for this Library Path. Locating never rewrites stored paths.",
+    wait_locate_dialog(&mut app, "Vacation Drive");
+    wait_screen_text(&mut app, "Vacation Drive \u{b7} not connected");
+    let line = read_probe(&mut app);
+    assert!(
+        line.contains(&format!(
+            "lp-vacation:removable:{}:forgotten=false",
+            PathBuf::from(VACATION_ROOT).display()
+        )),
+        "cancelling Locate never rewrites the stored mount path: {line}"
     );
-    assert_eq!(
-        app.screen().count("id:library-locate-candidate").unwrap(),
-        3,
-        "every observed volume is offered as a candidate"
-    );
+
+    // A folder on a volume with a different identity reports the mismatch and
+    // leaves the row unchanged.
+    app.on_open_dialog(vec![PathBuf::from(STUDIO_ROOT)])
+        .unwrap();
+    app.press("id:library-locate >> nth=0").unwrap();
+    wait_locate_dialog(&mut app, "Vacation Drive");
     wait_screen_text(
         &mut app,
         &format!(
-            "Backup Drive \u{b7} {} \u{b7} vol-backup (Windows volume ID)",
-            PathBuf::from(BACKUP_MOVED).display()
+            "{} does not match Vacation Drive's volume identity",
+            PathBuf::from(STUDIO_ROOT).display()
         ),
     );
-    assert!(
-        !screen_text(&app).contains("(volume_id)"),
-        "the Locate candidate line never shows the raw identity-source spelling"
-    );
-    app.press("id:library-locate-cancel").unwrap();
-    app.wait_for_gone("id:library-locate-band", Duration::from_secs(2))
-        .unwrap();
+    wait_screen_text(&mut app, "Vacation Drive \u{b7} not connected");
 
     // The volume appears at a different mount: the row becomes
     // RelocationPending and Locate opens the relocation preview directly.
@@ -1481,18 +1554,12 @@ fn settings_locate_pins_relocation_pending_and_reenables_a_forgotten_record() {
     app.wait_for_gone("id:library-relocation-preview", Duration::from_secs(2))
         .unwrap();
 
-    // A forgotten record can be located and re-enabled at its chosen root.
+    // A forgotten record can be located and re-enabled at the folder the
+    // system folder picker returns.
     mount_old_archive(&mut app);
+    app.on_open_dialog(vec![PathBuf::from(OLD_ROOT)]).unwrap();
     app.press("id:library-locate >> nth=3").unwrap();
-    app.wait_for("id:library-locate-band").unwrap();
-    wait_screen_text(&mut app, "Locate Old Archive");
-    assert_eq!(
-        app.screen().count("id:library-locate-candidate").unwrap(),
-        5
-    );
-    app.press("id:library-locate-candidate >> nth=4").unwrap();
-    app.wait_for_gone("id:library-locate-band", Duration::from_secs(2))
-        .unwrap();
+    wait_locate_dialog(&mut app, "Old Archive");
     let old_path = PathBuf::from(OLD_ROOT).display().to_string();
     wait_screen_text(&mut app, &format!("Re-enabled Old Archive at {old_path}"));
     wait_screen_text(&mut app, "Old Archive \u{b7} registered");

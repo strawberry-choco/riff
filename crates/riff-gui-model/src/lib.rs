@@ -1642,19 +1642,6 @@ pub struct VolumeIdentityView {
     pub value: String,
 }
 
-/// One observed volume offered by the Locate candidate chooser.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocateCandidateView {
-    /// The observed mount path the choice selects.
-    pub path: PathBuf,
-    /// The volume's label, or a generated name when it reports none.
-    pub label: String,
-    /// The observed identity (`source: value`).
-    pub identity: String,
-    /// The one-line candidate label the chooser paints.
-    pub line: String,
-}
-
 /// The open relocation preview the Library Settings band renders: the
 /// Store's read-only draft plus the display wording for its policy and
 /// collisions and the failure message of the last refused confirmation.

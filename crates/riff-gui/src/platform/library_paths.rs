@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::events::NoticeSeverity;
-use riff_backend::domain::messages::{DetailMessage, MenusKey};
+use riff_backend::domain::messages::{DetailMessage, MenusKey, SettingsKey};
 
 use riff_gui_bridge::UiModel;
 use riff_gui_bridge::state::UiState;
@@ -152,6 +152,38 @@ pub fn pick_folders(model: Stored<UiModel>, state: UiState) {
             }
             Err(e) => {
                 report_picker_failure(state, &e);
+                riff_gui_screens::settings::open_library(model, state);
+            }
+        }
+    });
+}
+
+/// Open the system folder picker for Library Path `id`'s Locate action. The
+/// chosen folder resolves through the Locate rule in the Settings surface;
+/// a cancelled dialog changes nothing, and a platform whose dialog errors
+/// reports the standard picker-failure toast and lands on Settings → Library.
+pub fn pick_locate_folder(model: Stored<UiModel>, state: UiState, id: String, label: String) {
+    spawn(async move {
+        let answer = file_dialog()
+            .title(tr_args(
+                SettingsKey::LibraryLocateHeading,
+                &[("label", label.clone())],
+            ))
+            .open_folder()
+            .await;
+        match answer {
+            Ok(Some(path)) => {
+                let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+                let candidate = PathBuf::from(riff_backend::app::peel_verbatim_prefix(
+                    &canonical.to_string_lossy(),
+                ));
+                riff_gui_screens::settings::choose_locate_candidate(
+                    model, state, id, label, candidate,
+                );
+            }
+            Ok(None) => {}
+            Err(error) => {
+                report_picker_failure(state, &error);
                 riff_gui_screens::settings::open_library(model, state);
             }
         }

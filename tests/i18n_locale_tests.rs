@@ -224,6 +224,22 @@ fn a_language_with_no_translation_falls_back_to_english() {
     assert_eq!(crate::text_of(&app, "id:locale-version"), "Version");
 }
 
+/// RESEARCH PROBE (temporary): the user-observed macOS case, en-CN.
+#[test]
+fn research_en_cn_falls_back_to_english() {
+    let app = start("en-CN", &["en-CN"]);
+    assert_eq!(
+        crate::text_of(&app, "id:locale-version"),
+        "Version",
+        "en-CN has no dictionary, so the en base is used"
+    );
+    let texts = app.screen().texts();
+    assert!(
+        !texts.iter().any(|text| text.contains("en-CN.")),
+        "no raw en-CN keys leak: {texts:?}"
+    );
+}
+
 #[test]
 fn changing_the_locale_at_runtime_rerenders_the_probe() {
     let mut app = start("en-US", &["en-US"]);
@@ -354,6 +370,41 @@ fn polish_settings_and_smart_copy_render_polish_text() {
                 || text.contains("Could not write the collection marker")
         }),
         "no English settings fixture text leaks into the Polish probe: {texts:?}"
+    );
+}
+
+/// The packaged runner's wiring, the 0.3.0 release bug: `nsh package`
+/// generates its own entry that builds the root from `nsh.json` and serves
+/// the app's registry — it never runs `src/main.rs`, and the app crate has
+/// no `locales/` directory for the generated entry to read, so the root
+/// carries no translations. The registry's setup must install the compiled
+/// dictionaries, or every key renders as `<locale>.<key>` in every language.
+#[test]
+fn the_generated_runners_wiring_renders_translations() {
+    // The root WITHOUT `.translations(...)`: what the generated entry builds
+    // for an app crate with no `locales/` directory.
+    let mut engine = EngineConfig::new(nsh_testing::windowed_root::<
+        crate::nsh_flow_tests::FlowProbeApp,
+    >());
+    // What the generated runner serves before `run_app`: the app's registry
+    // (its `#[native_module]` function) and nsh/base.
+    engine.ui_sets = vec![riff_gui::registry(), nsh_base::registry()];
+    engine.environment.os = Os::Windows;
+    let locale = Locale::parse("pl-PL").expect("the test locale parses");
+    engine.environment.locale = locale;
+    engine.environment.locale_settings = LocaleSettings::of(locale);
+    engine.environment.locale_settings.languages =
+        Languages::parse(["pl-PL"]).expect("the preferred languages parse");
+    engine.viewport = size(px(1280.0), px(800.0));
+    let mut app = Headless::start(engine).expect("the runner-wired shell starts");
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    assert_eq!(crate::text_of(&app, "id:settings-title"), "Biblioteka");
+    let texts = app.screen().texts();
+    assert!(
+        !texts.iter().any(|text| text.contains("pl-PL.")),
+        "no raw dictionary keys leak into the runner-wired shell: {texts:?}"
     );
 }
 

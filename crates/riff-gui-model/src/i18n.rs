@@ -12,7 +12,9 @@ use std::fmt::Display;
 use riff_backend::domain::messages::{DetailMessage, Key};
 use riff_gui_theme::Variant;
 
-pub use riff_i18n::{Language, language_locale, languages, locale_keys, locales, translations};
+pub use riff_i18n::{
+    Language, install_translations, language_locale, languages, locale_keys, locales, translations,
+};
 
 /// Apply `tag` to the running engine and align the nsh base theme's font stack
 /// and colors with the resulting locale and `variant`. The Latin family stays

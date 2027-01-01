@@ -550,6 +550,25 @@ pub fn apply_language(tag: &str) {
     nsh_core::i18n::set_locale(language_locale(tag));
 }
 
+/// Merge the compiled dictionaries into the running engine's translations.
+///
+/// The standalone binary hands them to its root (`Root::translations` in
+/// `riff-gui`'s `main.rs`), but the runner `nsh package` generates builds its
+/// own root from `nsh.json` and reads a `locales/` directory beside the app
+/// crate — which riff does not have, its dictionaries compiling into this
+/// crate instead. Without this install the packaged app renders every key as
+/// `<locale>.<key>` in every language. The frontend calls it from its
+/// `#[native_module]` registry setup (which the generated runner serves) and
+/// again when the engine thread builds the app body, after any mount-time
+/// translations the root carried. Merging the same keys again changes
+/// nothing, so a root that already carries them stays correct.
+///
+/// **Engine thread only**, like [`apply_language`]: it writes the engine's
+/// reactive translation global.
+pub fn install_translations() {
+    nsh_core::i18n::add_translations(DICTIONARIES.clone());
+}
+
 /// Every key in one locale's compiled dictionaries, without the fallback
 /// chain [`nsh_core::i18n::Translations::lookup`] applies.
 ///

@@ -91,6 +91,12 @@ fn main() -> std::process::ExitCode {
                 store_path: Some(riff_gui::StorePath(store_for_app.clone())),
             })
             .tokens(riff_gui_theme::theme_tokens())
+            // This wiring serves the `cargo run` / own-executable path.
+            // The runner `nsh package` generates never runs this file:
+            // it builds its own root from `nsh.json`, and the compiled
+            // dictionaries reach it through the registry setup and the
+            // app body's install
+            // (see `riff_gui_model::i18n::install_translations`).
             .translations(riff_gui_model::i18n::translations()),
         ),
         platform::AppOptions {

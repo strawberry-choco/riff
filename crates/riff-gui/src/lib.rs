@@ -110,4 +110,13 @@ fn native(registry: &mut Registry) {
     // they ride every package shape without dragging the vendored TTFs along
     // (those are compiled in already).
     registry.assets(riff_gui_theme::LICENSE_ASSETS);
+    // The compiled dictionaries, installed on every engine that serves the
+    // set, in its reactive runtime, before the first op. The runner `nsh
+    // package` generates builds its root from `nsh.json` and reads a
+    // `locales/` directory this crate does not have — it never runs
+    // `main.rs`'s `Root::translations` wiring — so without this setup the
+    // packaged app shows `<locale>.<key>` for every text (the 0.3.0 release
+    // bug). `AppBody` installs them again at mount, after any translations
+    // the root carried; the merge is idempotent.
+    registry.setup(riff_gui_model::i18n::install_translations);
 }

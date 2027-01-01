@@ -77,6 +77,14 @@ fn AppBody(props: AppProps) -> impl IntoElement {
     // `asset:/` path).
     riff_gui_theme::fonts::register_sans_fonts();
 
+    // The compiled dictionaries, on the engine thread before the first text
+    // renders. The registry setup already installs them on the runner `nsh
+    // package` generates; this second, idempotent merge also covers a root
+    // whose mount-time translations were empty, and keeps the app body
+    // self-sufficient on every entry path
+    // (see `riff_gui_model::i18n::install_translations`).
+    riff_gui_model::i18n::install_translations();
+
     // The bridge: spawn the runtime over the Application Store, move it into
     // the engine-thread model, and start the pump (the one signal writer).
     // A store failure is fatal: `spawn_runtime` logs and exits non-zero.

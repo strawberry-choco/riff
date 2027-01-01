@@ -143,28 +143,157 @@ fn the_four_variants_are_distinct() {
     }
 }
 
-/// The High Contrast variant stays recognizably its own base: surfaces,
-/// brand and the status colors inherit, ink is pinned to the family's
-/// extreme, lines strengthen, and the ring swaps to the gold. This is the
-/// shape ADR 0004's "token-set variant, never a third design" names.
+/// The High Contrast variant stays recognizably its own family: brand,
+/// `on_brand` and the status colors inherit, while the light-bearing slots
+/// — the six planes, the three ink rungs, both boundaries, the ring and the
+/// finding ink — are re-picked. That is thirteen of the twenty slots; the
+/// earlier variant changed six and none of them was a plane or `ink_3`, so
+/// it painted the same screen as its base.
 #[test]
 fn high_contrast_is_a_token_set_over_its_base() {
-    let dark = Palette::dark();
-    let hc_dark = dark.high_contrast();
-    assert!(hc_dark.high_contrast && hc_dark.dark);
-    assert_eq!(hc_dark.surface, dark.surface);
-    assert_eq!(hc_dark.brand_primary, dark.brand_primary);
-    assert_eq!(hc_dark.error, dark.error);
+    for (base, hc) in [
+        (Palette::dark(), Palette::of(Variant::HighContrastDark)),
+        (Palette::light(), Palette::of(Variant::HighContrastLight)),
+    ] {
+        assert!(hc.high_contrast);
+        assert_eq!(hc.dark, base.dark);
+        assert_eq!(hc.brand_primary, base.brand_primary);
+        assert_eq!(hc.brand_ink, base.brand_ink);
+        assert_eq!(hc.on_brand, base.on_brand);
+        assert_eq!(hc.success, base.success);
+        assert_eq!(hc.warning, base.warning);
+        assert_eq!(hc.error, base.error);
+        assert_eq!(hc.info, base.info);
+
+        let mut changed = 0;
+        for ((name, base_color), (_, hc_color)) in slots(&base).into_iter().zip(slots(&hc)) {
+            if hc_color == base_color {
+                assert!(
+                    matches!(
+                        name,
+                        "brand_primary"
+                            | "brand_ink"
+                            | "on_brand"
+                            | "success"
+                            | "warning"
+                            | "error"
+                            | "info"
+                    ),
+                    "{name} is light-bearing and must be re-picked in High Contrast"
+                );
+            } else {
+                changed += 1;
+            }
+        }
+        assert_eq!(
+            changed, 13,
+            "High Contrast must re-pick more than six slots"
+        );
+    }
+
+    let hc_dark = Palette::of(Variant::HighContrastDark);
     assert_eq!(hc_dark.ink, rgba(0xffff_ffff).to_hsla());
     assert_eq!(hc_dark.focus_ring, palette::HC_FOCUS_RING);
-    assert!(hc_dark.border != dark.border, "HC lines strengthen");
-
-    let light = Palette::light();
-    let hc_light = light.high_contrast();
-    assert!(hc_light.high_contrast && !hc_light.dark);
-    assert_eq!(hc_light.surface, light.surface);
+    let hc_light = Palette::of(Variant::HighContrastLight);
     assert_eq!(hc_light.ink, rgba(0x0000_00ff).to_hsla());
     assert_eq!(hc_light.focus_ring, palette::HC_FOCUS_RING_LIGHT);
+}
+
+/// High Contrast pins the planes to the family's extremes — pure black for
+/// the dark variant, pure white for the light one — with the warm/cool cast
+/// kept in the steps above each extreme. The base never leaves its
+/// comfortable mid-tone; the variant is allowed to because it is the
+/// accessibility override (ADR 0004's amendment).
+#[test]
+fn high_contrast_pins_planes_to_the_extremes() {
+    let hc_dark = Palette::of(Variant::HighContrastDark);
+    let hc_light = Palette::of(Variant::HighContrastLight);
+    assert_eq!(hc_dark.background, rgba(0x0000_00ff).to_hsla());
+    assert_eq!(hc_light.background, rgba(0xffff_ffff).to_hsla());
+    assert_eq!(hc_dark.surface, palette::HC_SURFACE);
+    assert_eq!(hc_light.surface, palette::HC_SURFACE_LIGHT);
+    assert_ne!(hc_dark.surface, Palette::dark().surface);
+    assert_ne!(hc_light.surface, Palette::light().surface);
+}
+
+/// Every ink rung of both High Contrast variants clears the 7:1 AAA text
+/// floor on all six fills, tertiary rung included: metadata, counts and
+/// hints are the text the base's `ink_3` left at AA only. Reaching this is
+/// why the variant re-picks its planes instead of inheriting them.
+#[test]
+fn high_contrast_ink_clears_the_aaa_text_floor() {
+    for variant in [Variant::HighContrastDark, Variant::HighContrastLight] {
+        let p = Palette::of(variant);
+        for (name, rung) in [("ink", p.ink), ("ink_2", p.ink_2), ("ink_3", p.ink_3)] {
+            for (fill_name, fill) in brand_ink_fills(&p) {
+                let ratio = rung.contrast_ratio(fill);
+                assert!(
+                    ratio >= 7.0,
+                    "{variant:?}: {name} on {fill_name} reads {ratio:.2}:1, under the 7:1 AAA floor"
+                );
+            }
+        }
+    }
+}
+
+/// High Contrast boundaries are visible: each hairline and border,
+/// composited over every plane it can sit on, clears the 3:1 non-text floor
+/// (WCAG 1.4.11). The base hairline reads under 1.6:1 on its window, which
+/// is what made the earlier "doubled" alphas indistinguishable.
+#[test]
+fn high_contrast_boundaries_clear_the_ui_floor() {
+    for variant in [Variant::HighContrastDark, Variant::HighContrastLight] {
+        let p = Palette::of(variant);
+        for (plane_name, plane) in [
+            ("background", p.background),
+            ("surface_row", p.surface_row),
+            ("surface", p.surface),
+            ("surface_2", p.surface_2),
+            ("surface_3", p.surface_3),
+        ] {
+            for (edge_name, edge) in [("line", p.line), ("border", p.border)] {
+                let painted = plane.blend(edge);
+                let ratio = painted.contrast_ratio(plane);
+                assert!(
+                    ratio >= 3.0,
+                    "{variant:?}: {edge_name} on {plane_name} reads {ratio:.2}:1, under the 3:1 UI floor"
+                );
+            }
+        }
+    }
+}
+
+/// The `nsh_base` token set follows the variant: both High Contrast
+/// variants resolve to `theme-high-contrast.json` — one file whose light map
+/// carries the High Contrast Light tokens and dark map the High Contrast
+/// Dark ones, so the platform's appearance picks the right values — while
+/// the base variants keep `theme.json`. Without this the base controls
+/// (menus, dialogs, toasts) stayed identical across all four modes.
+#[test]
+fn theme_tokens_follow_the_variant() {
+    let base = riff_gui_theme::theme_tokens();
+    let hc_dark = riff_gui_theme::theme_tokens_for_variant(Variant::HighContrastDark, "");
+    let hc_light = riff_gui_theme::theme_tokens_for_variant(Variant::HighContrastLight, "");
+    assert_ne!(
+        hc_dark, base,
+        "High Contrast must hand nsh_base its own token set"
+    );
+    assert_eq!(
+        hc_dark, hc_light,
+        "one High Contrast theme file carries both appearance maps"
+    );
+    assert_eq!(
+        riff_gui_theme::theme_tokens_for_variant(Variant::Dark, ""),
+        base
+    );
+    assert_eq!(
+        riff_gui_theme::theme_tokens_for_variant(Variant::Light, ""),
+        base
+    );
+    assert_eq!(
+        riff_gui_theme::theme_tokens_for_variant(Variant::Light, "pl"),
+        riff_gui_theme::theme_tokens_for_locale("pl")
+    );
 }
 
 /// The light palette derives by rule per ADR 0004: surfaces are the dark

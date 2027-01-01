@@ -10,19 +10,21 @@
 use std::fmt::Display;
 
 use riff_backend::domain::messages::{DetailMessage, Key};
+use riff_gui_theme::Variant;
 
 pub use riff_i18n::{Language, language_locale, languages, locale_keys, locales, translations};
 
 /// Apply `tag` to the running engine and align the nsh base theme's font stack
-/// with the resulting locale. The Latin family stays `IBM Plex Sans`; a CJK
-/// locale appends its regional extension so Han shapes match the interface
-/// language.
+/// and colors with the resulting locale and `variant`. The Latin family stays
+/// `IBM Plex Sans`; a CJK locale appends its regional extension so Han shapes
+/// match the interface language, and a High Contrast variant hands the base
+/// controls the High Contrast token set.
 ///
 /// Type roles read nsh's reactive locale directly; the token update is for
-/// `nsh_base` controls that use the default font.
+/// `nsh_base` controls that use the default font or the theme colors.
 ///
 /// **Engine thread only**, like nsh's own locale call.
-pub fn apply_language(tag: &str) {
+pub fn apply_language(tag: &str, variant: Variant) {
     riff_i18n::apply_language(tag);
     let active = language_locale(tag).map_or_else(
         || {
@@ -34,7 +36,18 @@ pub fn apply_language(tag: &str) {
         },
         |locale| locale.as_str().to_owned(),
     );
-    nsh_core::element::set_tokens(riff_gui_theme::theme_tokens_for_locale(&active));
+    nsh_core::element::set_tokens(riff_gui_theme::theme_tokens_for_variant(variant, &active));
+}
+
+/// Align the `nsh_base` token set — font stack and colors — with the active
+/// appearance `variant`, keeping the running locale's font stack.
+///
+/// Called when the appearance effect resolves a choice, so menus, dialogs
+/// and toasts painted by `nsh_base` follow the High Contrast variants along
+/// with the riff palette signal. **Engine thread only.**
+pub fn apply_appearance(variant: Variant) {
+    let active = nsh_core::element::locale().as_str().to_owned();
+    nsh_core::element::set_tokens(riff_gui_theme::theme_tokens_for_variant(variant, &active));
 }
 
 /// Render `key` in the app's active locale through nsh's `t!` macro.

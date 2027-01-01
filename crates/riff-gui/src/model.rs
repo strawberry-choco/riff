@@ -1764,25 +1764,33 @@ pub fn appearance_id(mode: AppearanceMode) -> &'static str {
     }
 }
 
-/// The palette a choice resolves to. `System` reads the platform's current
+/// The token set a choice resolves to. `System` reads the platform's current
 /// scheme, so calling this inside an effect subscribes it to OS light/dark
 /// changes; every other mode is a fixed family and variant.
 #[must_use]
-pub fn appearance_palette(mode: AppearanceMode) -> riff_gui_theme::Palette {
-    use riff_gui_theme::palette;
+pub fn appearance_variant(mode: AppearanceMode) -> riff_gui_theme::Variant {
+    use riff_gui_theme::Variant;
     match mode {
-        AppearanceMode::Dark => palette::dark(),
-        AppearanceMode::Light => palette::light(),
+        AppearanceMode::Dark => Variant::Dark,
+        AppearanceMode::Light => Variant::Light,
         AppearanceMode::System => {
             if nsh_core::element::dark() {
-                palette::dark()
+                Variant::Dark
             } else {
-                palette::light()
+                Variant::Light
             }
         }
-        AppearanceMode::DarkHighContrast => palette::high_contrast(&palette::dark()),
-        AppearanceMode::LightHighContrast => palette::high_contrast(&palette::light()),
+        AppearanceMode::DarkHighContrast => Variant::HighContrastDark,
+        AppearanceMode::LightHighContrast => Variant::HighContrastLight,
     }
+}
+
+/// The palette a choice resolves to: the one token set behind
+/// [`appearance_variant`], so the compiler-enforced palette signal and the
+/// `nsh_base` token set never disagree about which variant is active.
+#[must_use]
+pub fn appearance_palette(mode: AppearanceMode) -> riff_gui_theme::Palette {
+    riff_gui_theme::palette::of(appearance_variant(mode))
 }
 
 /// The covers the View half holds, keyed by the decision half's composite

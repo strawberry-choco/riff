@@ -27,8 +27,9 @@
 //!
 //! The theme crate is a leaf of the frontend: it names no `riff-*` crate,
 //! and the app (and later the components crate) reads it through this
-//! crate's root. `theme_tokens` and its locale-aware sibling
-//! `theme_tokens_for_locale` are the `nsh_base`-facing functions it exports.
+//! crate's root. `theme_tokens`, `theme_tokens_for_locale` and
+//! `theme_tokens_for_variant` are the `nsh_base`-facing functions it
+//! exports.
 
 pub mod brand;
 pub mod fonts;
@@ -99,6 +100,12 @@ pub const LICENSE_ASSETS: &[nsh_core::element::AssetFile] = &[
 /// `Signal<Palette>` in the app's `UiState`.
 const THEME_JSON: &str = include_str!("../theme.json");
 
+/// The High Contrast variant of [`THEME_JSON`], compiled in: the same token
+/// names carrying the High Contrast Light values under `light` and the High
+/// Contrast Dark values under `dark`, so `nsh_base` controls follow the
+/// active High Contrast variant whichever appearance the platform reports.
+const THEME_HC_JSON: &str = include_str!("../theme-high-contrast.json");
+
 /// The design tokens the app renders with: `theme.json` over nsh's defaults,
 /// with the Latin-only default font stack.
 ///
@@ -122,8 +129,30 @@ pub fn theme_tokens() -> Tokens {
 /// roles agree on the regional CJK face.
 #[must_use]
 pub fn theme_tokens_for_locale(locale: &str) -> Tokens {
+    tokens_from(THEME_JSON, locale)
+}
+
+/// The design tokens for `locale` in `variant`: the base theme for `Dark`
+/// and `Light`, and the High Contrast theme for `HighContrastDark` and
+/// `HighContrastLight`. The High Contrast file carries both appearance maps
+/// at once — its `light` map holds the High Contrast Light tokens and its
+/// `dark` map the High Contrast Dark ones — so `nsh_base` controls match
+/// whichever appearance the app has handed the platform.
+#[must_use]
+pub fn theme_tokens_for_variant(variant: Variant, locale: &str) -> Tokens {
+    let json = match variant {
+        Variant::Dark | Variant::Light => THEME_JSON,
+        Variant::HighContrastDark | Variant::HighContrastLight => THEME_HC_JSON,
+    };
+    tokens_from(json, locale)
+}
+
+/// `json` with its `font-sans` set to `locale`'s IBM Plex Sans stack over
+/// nsh's defaults. The parse-failure fallback is defensive only, as on
+/// [`theme_tokens`].
+fn tokens_from(json: &str, locale: &str) -> Tokens {
     let family = fonts::ui_family_for_locale(locale);
-    let theme_json = THEME_JSON.replace(
+    let theme_json = json.replace(
         "\"font-sans\": \"IBM Plex Sans\"",
         &format!("\"font-sans\": \"{family}\""),
     );

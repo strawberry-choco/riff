@@ -101,7 +101,10 @@ impl UiModel {
             .right_tab
             .set(RightTab::from_id(&flags.right_tool_active).unwrap_or_default());
         state.properties_open.set(flags.properties_open);
-        crate::i18n::apply_language(&flags.language);
+        crate::i18n::apply_language(
+            &flags.language,
+            crate::model::appearance_variant(appearance),
+        );
 
         // An active tab resolves its stage selection before the first paint,
         // so the first frame and the pump's detail read agree from the start:

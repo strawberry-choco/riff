@@ -14,7 +14,12 @@
 //! source's structure: light derives by rule (surfaces mirror channel-wise,
 //! ink flips its faintness order, brand fill is unchanged and brand ink
 //! deepens), and High Contrast is a variant over each base, never a third
-//! design.
+//! design — brand, status colors and `on_brand` inherit. What High Contrast
+//! does re-pick (ADR 0004's 2027-01-01 amendment) is the light-bearing
+//! half: the planes are pinned to the family's extreme (pure black, pure
+//! white), the ink ladder is stepped to full extremes, the hover wash
+//! strengthens, and the hairlines/borders are raised until they clear the
+//! 3:1 non-text floor against every plane they sit on.
 
 use nsh_core::color::{Hsla, rgba};
 
@@ -124,6 +129,83 @@ pub const HC_FINDING_INK: Hsla = rgba(0xffe2_dcff).to_hsla();
 /// The High Contrast finding ink on the light family — `#5c1020`, the deep
 /// end of the same red, pinned to the extreme like the HC ink.
 pub const HC_FINDING_INK_LIGHT: Hsla = rgba(0x5c10_20ff).to_hsla();
+
+/// High Contrast dark's window background — pure `#000000`. The variant
+/// breaks the Warm Black Rule on purpose (ADR 0004's 2027-01-01
+/// amendment): the planes are pinned to the extremes so the ink ladder and
+/// the boundaries have the widest range the display can give them.
+pub const HC_SURFACE_BG: Hsla = rgba(0x0000_00ff).to_hsla();
+
+/// High Contrast dark's track/row plane — `#0f0e0d`, the closest step above
+/// the pure-black window that stays warm.
+pub const HC_SURFACE_ROW: Hsla = rgba(0x0f0e_0dff).to_hsla();
+
+/// High Contrast dark's panel/card fill — `#171615`.
+pub const HC_SURFACE: Hsla = rgba(0x1716_15ff).to_hsla();
+
+/// High Contrast dark's hover fills and popovers — `#22201d`.
+pub const HC_SURFACE_2: Hsla = rgba(0x2220_1dff).to_hsla();
+
+/// High Contrast dark's raised accents and selection band — `#2e2a26`.
+pub const HC_SURFACE_3: Hsla = rgba(0x2e2a_26ff).to_hsla();
+
+/// High Contrast dark's hover wash — brand amber at 23% over the row plane.
+/// Stronger than the base wash so hover reads at a glance, capped by the
+/// brand-ink text floor the hovered row must still clear.
+pub const HC_ROW_HOVER: Hsla = rgba(0xf082_1e3a).to_hsla();
+
+/// High Contrast dark's primary ink — pure `#ffffff`.
+pub const HC_INK: Hsla = rgba(0xffff_ffff).to_hsla();
+
+/// High Contrast dark's secondary ink — `#e0e0e6`.
+pub const HC_INK_2: Hsla = rgba(0xe0e0_e6ff).to_hsla();
+
+/// High Contrast dark's tertiary ink — `#c2c2cc`, raised from the base's
+/// Smoke until metadata and hints clear 7:1 on every plane.
+pub const HC_INK_3: Hsla = rgba(0xc2c2_ccff).to_hsla();
+
+/// High Contrast dark's hairlines — white at 46%, the first lift that keeps
+/// a separator over 3:1 even on the raised selection band.
+pub const HC_LINE: Hsla = rgba(0xffff_ff75).to_hsla();
+
+/// High Contrast dark's widget borders — white at 60%.
+pub const HC_BORDER: Hsla = rgba(0xffff_ff99).to_hsla();
+
+/// High Contrast light's window background — pure `#ffffff`, the cold
+/// counterpart of [`HC_SURFACE_BG`].
+pub const HC_SURFACE_BG_LIGHT: Hsla = rgba(0xffff_ffff).to_hsla();
+
+/// High Contrast light's track/row plane — `#f7f8fa`.
+pub const HC_SURFACE_ROW_LIGHT: Hsla = rgba(0xf7f8_faff).to_hsla();
+
+/// High Contrast light's panel/card fill — `#eff1f3`.
+pub const HC_SURFACE_LIGHT: Hsla = rgba(0xeff1_f3ff).to_hsla();
+
+/// High Contrast light's hover fills and popovers — `#e4e7ea`.
+pub const HC_SURFACE_2_LIGHT: Hsla = rgba(0xe4e7_eaff).to_hsla();
+
+/// High Contrast light's raised accents and selection band — `#d8dde2`.
+pub const HC_SURFACE_3_LIGHT: Hsla = rgba(0xd8dd_e2ff).to_hsla();
+
+/// High Contrast light's hover wash — brand amber at 36% over the row
+/// plane, the counterpart of [`HC_ROW_HOVER`].
+pub const HC_ROW_HOVER_LIGHT: Hsla = rgba(0xf082_1e5c).to_hsla();
+
+/// High Contrast light's primary ink — pure `#000000`.
+pub const HC_INK_LIGHT: Hsla = rgba(0x0000_00ff).to_hsla();
+
+/// High Contrast light's secondary ink — `#1a1a1a`.
+pub const HC_INK_2_LIGHT: Hsla = rgba(0x1a1a_1aff).to_hsla();
+
+/// High Contrast light's tertiary ink — `#333333`, raised from the base's
+/// muted grey until it clears 7:1 on every plane.
+pub const HC_INK_3_LIGHT: Hsla = rgba(0x3333_33ff).to_hsla();
+
+/// High Contrast light's hairlines — black at 46%.
+pub const HC_LINE_LIGHT: Hsla = rgba(0x0000_0075).to_hsla();
+
+/// High Contrast light's widget borders — black at 60%.
+pub const HC_BORDER_LIGHT: Hsla = rgba(0x0000_0099).to_hsla();
 
 /// Which of the four token sets is active. The switch axis the debug
 /// fixture's controls write and the palette signal resolves.
@@ -323,27 +405,46 @@ impl Palette {
     }
 
     /// The High Contrast token-set variant over this base palette
-    /// (ADR 0004): text pinned to the extreme of the base, secondary ink
-    /// strengthened, line alphas roughly doubled, and the focus ring and
-    /// finding ink swapped to their High Contrast rungs. Surfaces, brand
-    /// and status colors inherit the base so each variant stays
-    /// recognizably its own design.
+    /// (ADR 0004): planes pinned to the family's extreme, the whole ink
+    /// ladder stepped to full extremes, the hover wash strengthened, the
+    /// hairlines and borders raised until they clear 3:1 on every plane,
+    /// and the focus ring and finding ink swapped to their High Contrast
+    /// rungs. Brand fill and ink, `on_brand` and the status colors inherit
+    /// the base, so each variant stays recognizably its own design.
+    ///
+    /// Only six slots changed before this and all six were near-invisible
+    /// (the surfaces — most of the screen — and `ink_3` never moved), which
+    /// made the variant indistinguishable from its base.
     #[must_use]
     pub fn high_contrast(self) -> Self {
         let mut variant = self;
         variant.high_contrast = true;
         if self.dark {
-            variant.ink = rgba(0xffff_ffff).to_hsla();
-            variant.ink_2 = rgba(0xc8c8_c8ff).to_hsla();
-            variant.line = rgba(0xffff_ff28).to_hsla();
-            variant.border = rgba(0xffff_ff32).to_hsla();
+            variant.background = HC_SURFACE_BG;
+            variant.surface_row = HC_SURFACE_ROW;
+            variant.surface = HC_SURFACE;
+            variant.surface_2 = HC_SURFACE_2;
+            variant.surface_3 = HC_SURFACE_3;
+            variant.row_hover = HC_ROW_HOVER;
+            variant.ink = HC_INK;
+            variant.ink_2 = HC_INK_2;
+            variant.ink_3 = HC_INK_3;
+            variant.line = HC_LINE;
+            variant.border = HC_BORDER;
             variant.focus_ring = HC_FOCUS_RING;
             variant.finding_ink = HC_FINDING_INK;
         } else {
-            variant.ink = rgba(0x0000_00ff).to_hsla();
-            variant.ink_2 = rgba(0x3737_37ff).to_hsla();
-            variant.line = rgba(0x0000_0028).to_hsla();
-            variant.border = rgba(0x0000_0032).to_hsla();
+            variant.background = HC_SURFACE_BG_LIGHT;
+            variant.surface_row = HC_SURFACE_ROW_LIGHT;
+            variant.surface = HC_SURFACE_LIGHT;
+            variant.surface_2 = HC_SURFACE_2_LIGHT;
+            variant.surface_3 = HC_SURFACE_3_LIGHT;
+            variant.row_hover = HC_ROW_HOVER_LIGHT;
+            variant.ink = HC_INK_LIGHT;
+            variant.ink_2 = HC_INK_2_LIGHT;
+            variant.ink_3 = HC_INK_3_LIGHT;
+            variant.line = HC_LINE_LIGHT;
+            variant.border = HC_BORDER_LIGHT;
             variant.focus_ring = HC_FOCUS_RING_LIGHT;
             variant.finding_ink = HC_FINDING_INK_LIGHT;
         }

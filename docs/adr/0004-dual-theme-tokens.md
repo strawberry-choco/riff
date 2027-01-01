@@ -176,3 +176,45 @@ for the rest of the brand.
 - **The favorited heart is not a brand mark.** It takes `ink` when set and
   `ink_3` at rest, so a favorites-heavy listing does not turn the one lamp into
   a field.
+
+## Amendment 2027-01-01 (High Contrast re-picks planes, ink and boundaries)
+
+The decision above stands, and High Contrast remains a variant over each base
+rather than a third design: `brand_primary`, `brand_ink`, `on_brand` and the
+four status colors still inherit. What changes is how much of the token set the
+variant re-picks. The earlier shape made the variant invisible: `high_contrast()`
+touched six slots, none of them a plane or `ink_3`, so the window, cards, rows
+and most text painted the same pixels in the base and the High Contrast
+variant, and the `nsh_base` controls had no High Contrast token set at all.
+
+- **High Contrast pins the planes to the family's extremes.** The dark variant
+  puts its window on pure `#000000` and the light variant on pure `#ffffff`,
+  with the five surfaces above each extreme keeping the family's warm / cool
+  cast (`#0f0e0d` … `#2e2a26` dark, `#f7f8fa` … `#d8dde2` light). This is the
+  one sanctioned exception to the Warm Black Rule: the rule governs the base
+  families, not the accessibility override. The 2026-09-27 amendment's
+  "inherited unchanged by High Contrast, which re-picks no surface" is
+  superseded.
+- **The whole ink ladder is pinned.** Dark `#ffffff` / `#e0e0e6` / `#c2c2cc`,
+  light `#000000` / `#1a1a1a` / `#333333`: `ink`, `ink_2` and `ink_3` all
+  measure at or above the 7:1 AAA text floor on every fill. The tertiary rung
+  used to be AA-only; metadata, counts and hints are text and get the same
+  treatment.
+- **Boundaries clear the 3:1 non-text floor** (WCAG 1.4.11) on every plane:
+  hairlines at 46% and borders at 60% of white (dark) or black (light). The base
+  hairline reads under 1.6:1 on its window, which is why the old "roughly
+  doubled" alphas were still invisible. The hover wash strengthens to brand
+  amber at 23% (dark) / 36% (light), capped by the brand-ink floor a hovered
+  row's text must still clear; hover and selection under High Contrast are
+  meant to be carried mainly by boundaries, not by fill alone.
+- **Thirteen of twenty slots move; the seven brand/status slots inherit.**
+  `crates/riff-gui-theme/tests/theme_tests.rs` pins the split, the 7:1 ink
+  floor on all six fills, and the 3:1 boundary floor over every plane.
+- **`nsh_base` follows the variant too.** `theme-high-contrast.json` mirrors
+  `theme.json` under the same token names, its `light` map holding the High
+  Contrast Light values and its `dark` map the High Contrast Dark ones.
+  `theme_tokens_for_variant` picks it for the two High Contrast variants, and
+  the app calls it through `i18n::apply_appearance` from the appearance effect
+  (and through `apply_language` on startup / language switches), so menus,
+  dialogs and toasts repaint with the variant. `theme.json` stays the base
+  theme; neither file is the palette store.

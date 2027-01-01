@@ -53,7 +53,10 @@ fn choose(model: Stored<UiModel>, state: UiState, tag: &str) {
     state
         .language_revision
         .update(|revision| *revision = revision.wrapping_add(1));
-    apply_language(tag);
+    apply_language(
+        tag,
+        crate::model::appearance_variant(state.appearance.get_untracked()),
+    );
 }
 
 fn follow_system_row(model: Stored<UiModel>, state: UiState) -> AnyElement {

@@ -24,7 +24,7 @@
   "shell.inspector.and_more.other": "e mais %{count}",
   "shell.inspector.and_more.two": "e mais %{count}",
   "shell.inspector.and_more.zero": "e mais %{count}",
-  "shell.inspector.bandwidth": "Largura de banda",
+  "shell.inspector.bandwidth": "Frequência audível mais alta",
   "shell.inspector.close_fidelity": "Fechar fidelidade",
   "shell.inspector.close_properties": "Fechar propriedades",
   "shell.inspector.could_not_analyze": "Não foi possível analisar",

@@ -24,7 +24,7 @@
   "shell.inspector.and_more.other": "і ще %{count}",
   "shell.inspector.and_more.two": "і ще %{count}",
   "shell.inspector.and_more.zero": "і ще %{count}",
-  "shell.inspector.bandwidth": "Смуга пропускання",
+  "shell.inspector.bandwidth": "Найвища чутна частота",
   "shell.inspector.close_fidelity": "Закрити точність",
   "shell.inspector.close_properties": "Закрити властивості",
   "shell.inspector.could_not_analyze": "Не вдалося проаналізувати",

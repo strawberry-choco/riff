@@ -24,7 +24,7 @@
   "shell.inspector.and_more.other": "и ещё %{count}",
   "shell.inspector.and_more.two": "и ещё %{count}",
   "shell.inspector.and_more.zero": "и ещё %{count}",
-  "shell.inspector.bandwidth": "Полоса частот",
+  "shell.inspector.bandwidth": "Наивысшая слышимая частота",
   "shell.inspector.close_fidelity": "Закрыть достоверность",
   "shell.inspector.close_properties": "Закрыть свойства",
   "shell.inspector.could_not_analyze": "Не удалось проанализировать",

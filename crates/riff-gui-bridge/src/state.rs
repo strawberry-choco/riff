@@ -210,6 +210,14 @@ pub struct UiState {
     /// Bumped whenever the pane's one held grid/RGBA pair is replaced,
     /// recoloured or dropped, so the render binding repaints from the model.
     pub fidelity_visual_rev: Signal<u64>,
+    /// Whether the Fidelity pane's `Measurements` disclosure is open. Pane
+    /// session state: reset to `false` with the held visuals whenever the
+    /// shown Track changes, a new inspection replaces the pair, or the
+    /// right pane folds or leaves the Fidelity tab.
+    pub fidelity_measurements_expanded: Signal<bool>,
+    /// Whether the Fidelity pane's `Why these flags?` disclosure is open.
+    /// Reset beside [`Self::fidelity_measurements_expanded`].
+    pub fidelity_findings_expanded: Signal<bool>,
     /// Bumped when the playlist projection's cached list is observed to have
     /// changed. The playlist generation has no event (the inbox carries
     /// Library generations only), so the pump observes the projection's
@@ -632,6 +640,8 @@ impl UiState {
             fidelity_analysis: signal(FidelityAnalysisView::default()),
             fidelity_inspect: signal(FidelityInspectView::default()),
             fidelity_visual_rev: signal(0),
+            fidelity_measurements_expanded: signal(false),
+            fidelity_findings_expanded: signal(false),
             playlist_revision: signal(0),
             sidebar: signal(SidebarView::default()),
             left_tool_order: signal(LeftTab::ALL.to_vec()),

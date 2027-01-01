@@ -38,13 +38,19 @@ pub fn track_row_of(model: Stored<UiModel>, track: &Track, index: usize) -> Trac
 /// One selection: the egui row's click write, through the library guard and
 /// `apply` shape — a selection write mutates no store, so the pump is not
 /// its carrier). A row press updates an already-open Properties pane; it
-/// never opens or folds the pane itself.
+/// never opens or folds the pane itself. When the selection actually
+/// changes, the Fidelity pane's held visuals and its two disclosures are
+/// dropped so a new Track starts collapsed.
 pub fn select_track(model: Stored<UiModel>, id: TrackId) {
     let selection = model.with(|m| m.state.selection);
+    let changed = selection.get_untracked().as_ref() != Some(&id);
     model.with(|m| {
         m.rt.library.lock_or_recover().selected_track = Some(id.clone());
     });
     selection.set(Some(id));
+    if changed {
+        crate::fidelity::drop_visuals(model, model.with(|m| m.state));
+    }
 }
 
 /// The app's track row: the components crate's row with the app's state

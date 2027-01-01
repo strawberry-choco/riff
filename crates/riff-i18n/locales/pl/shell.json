@@ -24,7 +24,7 @@
   "shell.inspector.and_more.other": "i jeszcze %{count} więcej",
   "shell.inspector.and_more.two": "i jeszcze %{count} więcej",
   "shell.inspector.and_more.zero": "i jeszcze %{count} więcej",
-  "shell.inspector.bandwidth": "Pasmo",
+  "shell.inspector.bandwidth": "Najwyższa słyszalna częstotliwość",
   "shell.inspector.close_fidelity": "Zamknij Wierność",
   "shell.inspector.close_properties": "Zamknij Właściwości",
   "shell.inspector.could_not_analyze": "Nie udało się przeanalizować",

@@ -664,8 +664,11 @@ figure figcaption {
 .download-head p {
   margin-top: 20px;
 }
-.download-head .button {
+.download-head .hero-actions {
   margin-top: 24px;
+}
+.download-head .hero-actions .button {
+  margin-top: 0;
 }
 
 .platform-table {

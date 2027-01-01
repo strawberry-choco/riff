@@ -37,7 +37,7 @@ Gapless playback across an album, optional ReplayGain 2, shuffle and repeat, an 
 
 ## Download
 
-riff is free and open source. The install notes cover installation on macOS, Windows and Linux.
+riff is free and open source. The install notes cover installation on macOS, Windows and Linux. See the [release notes](https://github.com/strawberry-choco/riff/releases) for what changed in each published build.
 
 The links below are the version-less aliases the release publishes beside every versioned file, so each follows whichever release GitHub marks latest. GitHub never marks a pre-release as latest, so while only pre-releases exist these links return 404; the [Releases page](https://github.com/strawberry-choco/riff/releases) lists the versioned files that are published.
 
@@ -55,4 +55,5 @@ A local-first collection manager. Your files stay your files.
 
 - [riff on GitHub](https://github.com/strawberry-choco/riff)
 - [Install notes](https://github.com/strawberry-choco/riff#download-and-install)
+- [Release notes](https://github.com/strawberry-choco/riff/releases)
 - [Apache-2.0 license](https://github.com/strawberry-choco/riff/blob/master/LICENSE)

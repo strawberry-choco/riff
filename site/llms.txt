@@ -35,7 +35,7 @@ The public site is a single page; its Markdown twin carries the same copy, secti
 
 riff is free and open source. The [Releases page](https://github.com/strawberry-choco/riff/releases) lists every published build under its version tag and is the download address that works today. The platform links below are the website's version-less aliases: each resolves against whichever release GitHub marks latest, and since GitHub never marks a pre-release latest, they return 404 while only pre-releases exist.
 
-- [Releases page](https://github.com/strawberry-choco/riff/releases): Every published release, its versioned files for macOS, Windows and Linux, and the release notes.
+- [Release notes](https://github.com/strawberry-choco/riff/releases): Every published release, its generated release notes, and its versioned files for macOS, Windows and Linux.
 - [macOS (Apple silicon and Intel)](https://github.com/strawberry-choco/riff/releases/latest/download/riff-macos-universal.dmg): Universal `.dmg`.
 - [Windows (x86-64)](https://github.com/strawberry-choco/riff/releases/latest/download/riff-windows-x86_64-setup.exe): Per-user setup `.exe`.
 - [Linux (x86-64, portable)](https://github.com/strawberry-choco/riff/releases/latest/download/riff-linux-x86_64.tar.gz): `.tar.gz`; keep the `nsh` folder beside the executable.

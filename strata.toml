@@ -308,6 +308,7 @@ public_modules = [
     "license_sheet",
     "player_bar",
     "sheet",
+    "sheet_seam",
     "sidebar",
     "surfaces",
     "title_bar",

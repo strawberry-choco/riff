@@ -47,10 +47,15 @@ const CHROMAPRINT_NOTICE: &str =
 
 /// Open the sheet. The one writer of the open flag and the focus clock:
 /// the About action and the Escape layer all call this or [`dismiss`].
-/// Refused while the keyboard reference covers the app (the one-sheet rule:
-/// refuse, never close the peer).
+/// Refused while the keyboard reference, the enlarged spectrogram popup or
+/// the enlarged cover popup covers the app (the one-sheet rule: refuse, never
+/// close the peer).
 pub fn open(state: UiState) {
-    if state.license_sheet.get_untracked() || super::sheet::is_open(state) {
+    if state.license_sheet.get_untracked()
+        || super::sheet::is_open(state)
+        || state.spectrogram_popup.get_untracked()
+        || state.cover_popup.get_untracked()
+    {
         return;
     }
     sheet_seam::open(state.license_sheet, state.license_sheet_focus);

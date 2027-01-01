@@ -144,8 +144,7 @@ pub fn install(model: Stored<UiModel>, surfaces: &'static dyn Surfaces) -> impl 
         // request outlive every open/close rebuild.
         .child(super::sheet::sheet(state))
         .child(super::license_sheet::sheet(state))
-        .child(crate::screens::fidelity::spectrogram_popup(model, state))
-        .child(crate::screens::inspector::cover_popup(model, state))
+        .children(surfaces.view_sheets(model, state))
         // The neutral anchor, last in tree order: one transparent point out
         // of the layout's flow. A zero-sized view is not `shown`, so the
         // focus call would ignore it; a point is shown, paints no fill and
@@ -366,8 +365,8 @@ fn normalize_focus(
 fn sheet_covers(state: UiState) -> bool {
     super::sheet::is_open(state)
         || super::license_sheet::is_open(state)
-        || crate::screens::fidelity::is_spectrogram_open(state)
-        || crate::screens::inspector::is_cover_open(state)
+        || state.spectrogram_popup.get_untracked()
+        || state.cover_popup.get_untracked()
 }
 
 /// The element refs the key map owns: the search field, the flat listing's

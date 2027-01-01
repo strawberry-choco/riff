@@ -16,7 +16,7 @@ use riff_gui_theme::type_roles::TypeRole;
 
 /// One sheet's mount: its identity, its card size and its rendered head and
 /// body.
-pub(crate) struct Mount {
+pub struct Mount {
     /// The modal's headless test id.
     pub id: &'static str,
     /// The card's headless test id.
@@ -43,13 +43,13 @@ pub(crate) struct Mount {
 /// Open one sheet: set its flag and bump its one-shot focus clock. The caller
 /// decides whether opening is allowed (a held flag or a peer surface is a
 /// refusal, never a write).
-pub(crate) fn open(flag: Signal<bool>, focus: Signal<u64>) {
+pub fn open(flag: Signal<bool>, focus: Signal<u64>) {
     flag.set(true);
     focus.update(|request| *request = request.wrapping_add(1));
 }
 
 /// Close one sheet; true when it was open.
-pub(crate) fn dismiss(flag: Signal<bool>) -> bool {
+pub fn dismiss(flag: Signal<bool>) -> bool {
     if !flag.get_untracked() {
         return false;
     }
@@ -61,7 +61,7 @@ pub(crate) fn dismiss(flag: Signal<bool>) -> bool {
 /// holds, and leaving the modal out is the dismissal every desktop
 /// understands. The opener's focus clock is consumed by Close's first
 /// layout; the platform's modal remembers the opener and gives it back.
-pub(crate) fn mount(
+pub fn mount(
     flag: Signal<bool>,
     focus: Signal<u64>,
     palette: Signal<Palette>,

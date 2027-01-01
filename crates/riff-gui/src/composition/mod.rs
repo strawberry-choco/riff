@@ -88,6 +88,13 @@ impl Surfaces for AppSurfaces {
         stage::stage(occupant, model, state, focus, refs)
     }
 
+    fn view_sheets(&self, model: Stored<UiModel>, state: UiState) -> Vec<AnyElement> {
+        vec![
+            riff_gui_screens::fidelity::spectrogram_popup(model, state).into_element(),
+            riff_gui_screens::inspector::cover_popup(model, state).into_element(),
+        ]
+    }
+
     fn escape(
         &self,
         model: Stored<UiModel>,

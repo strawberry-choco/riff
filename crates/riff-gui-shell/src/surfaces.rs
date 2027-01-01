@@ -123,6 +123,11 @@ pub trait Surfaces: 'static {
         refs: StageRefs,
     ) -> AnyElement;
 
+    /// The View-owned modal sheets mounted beside the shell's own sheets: the
+    /// enlarged spectrogram popup and the enlarged cover popup. Each is a
+    /// `dynamic` layer that presents itself only while its flag holds.
+    fn view_sheets(&self, model: Stored<UiModel>, state: UiState) -> Vec<AnyElement>;
+
     /// Escape's ordered chain: the layers the View surfaces own, in their
     /// documented order. The shell's own layers run around it.
     fn escape(

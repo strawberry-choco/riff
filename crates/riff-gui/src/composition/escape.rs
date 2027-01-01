@@ -84,7 +84,10 @@ pub(crate) fn handle(
 /// `close_on_escape` reports the same dismissal through `on_cancel`, and
 /// both paths are idempotent.
 fn dismiss_sheet(state: UiState) -> bool {
-    riff_gui_shell::sheet::dismiss(state) || riff_gui_shell::license_sheet::dismiss(state)
+    riff_gui_shell::sheet::dismiss(state)
+        || riff_gui_shell::license_sheet::dismiss(state)
+        || riff_gui_screens::fidelity::dismiss_spectrogram(state)
+        || riff_gui_screens::inspector::dismiss_cover_popup(state)
 }
 
 /// Layer 3, an armed destructive confirmation: the playlist delete band,

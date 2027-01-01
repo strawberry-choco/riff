@@ -1423,15 +1423,15 @@ pub(crate) fn is_cover_open(state: UiState) -> bool {
 /// opens when the pane is not showing Properties with a resolved cover.
 pub(crate) fn open_cover_popup(model: Stored<UiModel>, state: UiState) {
     if state.cover_popup.get_untracked()
-        || crate::shell::sheet::is_open(state)
-        || crate::shell::license_sheet::is_open(state)
-        || crate::screens::fidelity::is_spectrogram_open(state)
+        || riff_gui_shell::sheet::is_open(state)
+        || riff_gui_shell::license_sheet::is_open(state)
+        || crate::fidelity::is_spectrogram_open(state)
     {
         return;
     }
     let showing = state.properties_open.get_untracked()
         && state.right_tab.get_untracked() == RightTab::Properties
-        && supports_right_pane_untracked(state);
+        && riff_gui_bridge::fidelity::supports_right_pane_untracked(state);
     if !showing
         || resolve(model, state)
             .and_then(|readout| readout.art)
@@ -1439,20 +1439,20 @@ pub(crate) fn open_cover_popup(model: Stored<UiModel>, state: UiState) {
     {
         return;
     }
-    crate::shell::sheet_seam::open(state.cover_popup, state.cover_popup_focus);
+    riff_gui_shell::sheet_seam::open(state.cover_popup, state.cover_popup_focus);
 }
 
 /// Close the popup; true when it was open, so the Escape dispatcher knows
 /// whether this layer consumed the key.
-pub(crate) fn dismiss_cover_popup(state: UiState) -> bool {
-    crate::shell::sheet_seam::dismiss(state.cover_popup)
+pub fn dismiss_cover_popup(state: UiState) -> bool {
+    riff_gui_shell::sheet_seam::dismiss(state.cover_popup)
 }
 
 /// The enlarged cover popup, mounted once by the shell beside the other
 /// sheets. It shares their seam — the `dialog()` modal, the focus clock on
 /// Close, Escape's `on_cancel` and the reduced-motion switch — and shows the
 /// Properties readout's cover at the hero box.
-pub(crate) fn cover_popup(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+pub fn cover_popup(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     // The popup follows the Properties readout: folding the pane, leaving
     // Properties or a vanished cover closes it rather than stranding an
     // empty modal over the app. While it shows, the hero box is requested so
@@ -1485,11 +1485,11 @@ pub(crate) fn cover_popup(model: Stored<UiModel>, state: UiState) -> impl IntoEl
             );
         });
     });
-    crate::shell::sheet_seam::mount(
+    riff_gui_shell::sheet_seam::mount(
         state.cover_popup,
         state.cover_popup_focus,
         state.palette,
-        crate::shell::sheet_seam::Mount {
+        riff_gui_shell::sheet_seam::Mount {
             id: "cover-popup",
             card_id: "cover-popup-card",
             body_id: "cover-popup-body",

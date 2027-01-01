@@ -803,9 +803,9 @@ pub(crate) fn is_spectrogram_open(state: UiState) -> bool {
 /// selection (there is no chart to enlarge).
 pub(crate) fn open_spectrogram(model: Stored<UiModel>, state: UiState) {
     if state.spectrogram_popup.get_untracked()
-        || crate::shell::sheet::is_open(state)
-        || crate::shell::license_sheet::is_open(state)
-        || crate::screens::inspector::is_cover_open(state)
+        || riff_gui_shell::sheet::is_open(state)
+        || riff_gui_shell::license_sheet::is_open(state)
+        || crate::inspector::is_cover_open(state)
     {
         return;
     }
@@ -816,13 +816,13 @@ pub(crate) fn open_spectrogram(model: Stored<UiModel>, state: UiState) {
     if !has_scene {
         return;
     }
-    crate::shell::sheet_seam::open(state.spectrogram_popup, state.spectrogram_popup_focus);
+    riff_gui_shell::sheet_seam::open(state.spectrogram_popup, state.spectrogram_popup_focus);
 }
 
 /// Close the popup; true when it was open, so the Escape dispatcher knows
 /// whether this layer consumed the key.
-pub(crate) fn dismiss_spectrogram(state: UiState) -> bool {
-    crate::shell::sheet_seam::dismiss(state.spectrogram_popup)
+pub fn dismiss_spectrogram(state: UiState) -> bool {
+    riff_gui_shell::sheet_seam::dismiss(state.spectrogram_popup)
 }
 
 /// The enlarged spectrogram popup, mounted once by the shell beside the two
@@ -831,7 +831,7 @@ pub(crate) fn dismiss_spectrogram(state: UiState) -> bool {
 /// carries a card sized for the 1024 x 256 grid. The body draws the same
 /// chart builder the pane draws, at the popup's height and with the popup's
 /// ids, so axes and the ink legend cannot drift between the two.
-pub(crate) fn spectrogram_popup(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
+pub fn spectrogram_popup(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     // A held scene that disappears under an open popup — the pane folds,
     // the right tab leaves Fidelity, the selection moves, a new inspection
     // replaces the held one — closes the popup rather than stranding an
@@ -850,11 +850,11 @@ pub(crate) fn spectrogram_popup(model: Stored<UiModel>, state: UiState) -> impl 
             dismiss_spectrogram(state);
         }
     });
-    crate::shell::sheet_seam::mount(
+    riff_gui_shell::sheet_seam::mount(
         state.spectrogram_popup,
         state.spectrogram_popup_focus,
         state.palette,
-        crate::shell::sheet_seam::Mount {
+        riff_gui_shell::sheet_seam::Mount {
             id: "spectrogram-popup",
             card_id: "spectrogram-popup-card",
             body_id: "spectrogram-popup-body",

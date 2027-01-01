@@ -34,10 +34,15 @@ use riff_gui_bridge::shortcuts::{self, Group, Shortcut};
 
 /// Open the sheet. The one writer of the open flag and the focus clock: the
 /// key map, the About action and the Escape layer all call this or
-/// [`dismiss`]. Refused while the license sheet covers the app (the
-/// one-sheet rule: refuse, never close the peer).
+/// [`dismiss`]. Refused while the license sheet, the enlarged spectrogram
+/// popup or the enlarged cover popup covers the app (the one-sheet rule:
+/// refuse, never close the peer).
 pub fn open(state: UiState) {
-    if state.shortcut_sheet.get_untracked() || super::license_sheet::is_open(state) {
+    if state.shortcut_sheet.get_untracked()
+        || super::license_sheet::is_open(state)
+        || state.spectrogram_popup.get_untracked()
+        || state.cover_popup.get_untracked()
+    {
         return;
     }
     sheet_seam::open(state.shortcut_sheet, state.shortcut_sheet_focus);
@@ -52,7 +57,7 @@ pub fn dismiss(state: UiState) -> bool {
 /// Whether the sheet currently covers the app. The global key map reads this
 /// to stand down while it shows: the sheet's own controls, Escape and the
 /// two openers are the only live keys.
-pub(crate) fn is_open(state: UiState) -> bool {
+pub fn is_open(state: UiState) -> bool {
     state.shortcut_sheet.get_untracked()
 }
 

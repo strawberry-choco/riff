@@ -33,7 +33,7 @@ pub mod layout;
 pub mod license_sheet;
 pub mod player_bar;
 pub mod sheet;
-pub(crate) mod sheet_seam;
+pub mod sheet_seam;
 pub mod sidebar;
 pub mod surfaces;
 pub mod title_bar;

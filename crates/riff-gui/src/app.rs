@@ -11,6 +11,7 @@
 //! (mod+alt+t, hidden by default) as mutually exclusive overlays, so the
 //! shell's window-level keys never live beside theirs.
 
+use nsh_core::element::{JsHost, JsIn, JsOwned, PropError, TsTypes};
 use nsh_core::prelude::*;
 
 use riff_gui_bridge::{UiModel, install, runtime::spawn_runtime};
@@ -29,7 +30,34 @@ use riff_gui_theme::Palette;
 pub struct AppProps {
     /// The Application Store path the binary resolved, or `None` for the
     /// app's own store-location rules.
-    pub store_path: Option<String>,
+    pub store_path: Option<StorePath>,
+}
+
+/// The Application Store path as a root prop: a `PathBuf` the Rust mount
+/// carries verbatim while a JS caller sees and sets a string. A plain
+/// `PathBuf` cannot be a prop, and a `String` would lose the bytes of a
+/// non-UTF-8 path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorePath(pub std::path::PathBuf);
+
+impl JsValue for StorePath {
+    fn ts_type(_types: &mut TsTypes) -> String {
+        "string".into()
+    }
+
+    fn from_js(value: JsIn<'_>) -> Result<Self, PropError> {
+        value
+            .as_string()
+            .map(|path| Self(std::path::PathBuf::from(path)))
+            .ok_or_else(|| value.expected("a string"))
+    }
+
+    fn to_js<'a>(&self, host: &'a dyn JsHost) -> Result<JsOwned<'a>, PropError> {
+        Ok(JsOwned::new(
+            host,
+            host.new_string(&self.0.to_string_lossy())?,
+        ))
+    }
 }
 
 /// The app's root: the bridge model on the engine thread, and the shell
@@ -54,8 +82,8 @@ fn AppBody(props: AppProps) -> impl IntoElement {
     // A store failure is fatal: `spawn_runtime` logs and exits non-zero.
     // The path is the binary's resolved one when it passed one, else the
     // app's own store-location rules.
-    let store_path = match props.store_path.as_deref() {
-        Some(path) => std::path::PathBuf::from(path),
+    let store_path = match props.store_path.as_ref() {
+        Some(path) => path.0.clone(),
         None => match crate::store_path() {
             Ok(path) => path,
             Err(e) => {

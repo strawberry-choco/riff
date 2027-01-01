@@ -340,18 +340,31 @@ pub(crate) fn FlowProbeApp() -> impl IntoElement {
     let smart_saves_flag = Arc::clone(&smart_saves);
     let queue_len = move || state.playback.get().queue_len;
     let seed_state = state;
+    let shell_mounted = signal(true);
 
     view()
         .flex_1()
         .flex_col()
-        .child(riff_gui_shell::install(
-            model,
-            riff_gui::composition::surfaces(),
-        ))
+        .child(
+            when(shell_mounted, move || {
+                riff_gui_shell::install(model, riff_gui::composition::surfaces())
+            })
+            .otherwise(move || {
+                view()
+                    .test_id("flow-shell-unmounted")
+                    .child(text("shell unmounted"))
+            }),
+        )
         .child(
             view()
                 .flex_row()
                 .gap(px(8.0))
+                .child(
+                    button()
+                        .test_id("flow-toggle-shell")
+                        .on_press(move || shell_mounted.update(|shown| *shown = !*shown))
+                        .child(text("toggle shell")),
+                )
                 .child(
                     button()
                         .test_id("flow-read-session")
@@ -906,6 +919,30 @@ fn deleting_the_open_list_closes_the_editor() {
     app.wait_for_gone("id:smart-discard-band", Duration::from_secs(2))
         .expect("the close asks no confirmation");
     app.wait_for("id:smart-lists-pane").unwrap();
+}
+
+/// A shell remount (the debug readout's return) is not a view-mode move:
+/// the open editor and its typed draft survive the remount.
+#[test]
+fn remounting_the_shell_keeps_an_open_smart_editor_draft() {
+    let mut app = Headless::start(flow_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    open_probe_list_editor(&mut app);
+    app.clear("id:smart-name").unwrap();
+    app.type_text("id:smart-name", "Draft Name").unwrap();
+
+    app.press("id:flow-toggle-shell").unwrap();
+    app.wait_for("id:flow-shell-unmounted").unwrap();
+    app.press("id:flow-toggle-shell").unwrap();
+    app.wait_for("id:shell").unwrap();
+
+    app.wait_for("id:smart-editor")
+        .expect("the shell remount does not close the editor");
+    assert_eq!(
+        app.screen().input_text("id:smart-name").unwrap(),
+        Some("Draft Name"),
+        "the typed draft survives the remount"
+    );
 }
 
 /// A rename committed elsewhere is adopted into the open draft while the

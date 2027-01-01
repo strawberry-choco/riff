@@ -42,7 +42,7 @@ pub mod platform;
 /// and the scaffold tests keep naming one constant.
 pub use riff_gui_shell::APP_NAME;
 
-pub use app::{App, AppProps};
+pub use app::{App, AppProps, StorePath};
 use nsh_core::prelude::*;
 
 /// The Application Store the one-shot console front end works against when a

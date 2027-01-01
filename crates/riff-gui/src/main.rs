@@ -84,11 +84,11 @@ fn main() -> std::process::ExitCode {
     // The Application Store path the binary resolved is handed to the app
     // root as a prop: the runtime spawn takes it as a parameter, so the
     // bridge never reaches back into this crate for the store-location rules.
-    let store_for_app = store.to_string_lossy().into_owned();
+    let store_for_app = store.clone();
     let exit = platform::run_app(
         platform::AppSource::Rust(
             platform::Root::new::<riff_gui::App>(move || riff_gui::AppProps {
-                store_path: Some(store_for_app.clone()),
+                store_path: Some(riff_gui::StorePath(store_for_app.clone())),
             })
             .tokens(riff_gui_theme::theme_tokens())
             .translations(riff_gui_model::i18n::translations()),

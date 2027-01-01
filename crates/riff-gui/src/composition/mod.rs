@@ -62,10 +62,12 @@ impl Surfaces for AppSurfaces {
         // editor, and landing back on Library while the Duplicates tab is
         // active refreshes the Duplicate Tracks projection. The last seen mode
         // is tracked beside the signal so the effect runs only on a real move.
-        let last_view_mode = stored(None::<ViewMode>);
+        // Seeded with the mode at mount: the first run is not a move, so it
+        // neither closes an open draft nor refreshes a projection.
+        let last_view_mode = stored(state.nav.get_untracked().view_mode);
         effect(move || {
             let mode = state.nav.get().view_mode;
-            if last_view_mode.replace(Some(mode)) == Some(mode) {
+            if last_view_mode.replace(mode) == mode {
                 return;
             }
             riff_gui_bridge::smart_editor::close(state);

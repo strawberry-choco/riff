@@ -82,8 +82,9 @@ rust-version = "1.97"
 license = "Apache-2.0"
 authors = ["strawberry-choco"]
 repository = "https://github.com/strawberry-choco/riff"
-homepage = "https://github.com/strawberry-choco/riff"
-documentation = "https://github.com/strawberry-choco/riff/tree/master/docs"
+# The GitHub Pages website, distinct from the repository — cargo's
+# `redundant_homepage` lint warns when the two are identical.
+homepage = "https://strawberry-choco.github.io/riff"
 
 [workspace.dependencies]
 # Architecture tooling: dependencies of the one dev-only tool crate

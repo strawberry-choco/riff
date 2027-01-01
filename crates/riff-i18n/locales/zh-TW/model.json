@@ -21,6 +21,14 @@
   "model.field.title": "標題",
   "model.field.unanswered": "未回答",
   "model.field.year": "年份",
+  "model.identity.not_set": "%{source} · 未設定",
+  "model.identity.observed_none": "— 未掛載任何磁碟區",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "資料夾標記（.riff-library）",
+  "model.identity_source.local_path": "僅路徑",
+  "model.identity_source.network_identity": "已設定的網路識別資訊",
+  "model.identity_source.removable_label": "磁碟機標籤",
+  "model.identity_source.stable_volume_id": "Windows 磁碟區 ID",
   "model.metadata.unknown": "未知",
   "model.metadata.unknown_album": "未知專輯",
   "model.metadata.unknown_artist": "未知藝人",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "曲目增益",
   "model.tag.track_number": "曲目編號",
   "model.tag.track_peak": "曲目峰值",
-  "model.tag.year": "年份"
+  "model.tag.year": "年份",
+  "model.verdict.available": "已連線 — 識別已確認。",
+  "model.verdict.conflict": "此路徑上有另一個磁碟區。請使用定位選擇正確的磁碟區。",
+  "model.verdict.relocation_pending": "此磁碟區掛載於 %{path}。開啟重新定位預覽以確認移動。",
+  "model.verdict.unavailable": "未連線 — 磁碟機未掛載。請重新連接，若已移動請使用定位。"
 }

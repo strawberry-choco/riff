@@ -104,6 +104,36 @@ key_enum! {
         /// The display label of a network library path.
         PathKindNetwork => "model.path.kind_network",
 
+        /// The human words of the stable volume identifier identity source.
+        IdentitySourceStableVolumeId => "model.identity_source.stable_volume_id",
+        /// The human words of the removable-volume label identity source.
+        IdentitySourceRemovableLabel => "model.identity_source.removable_label",
+        /// The human words of the collection marker identity source.
+        IdentitySourceCollectionMarker => "model.identity_source.collection_marker",
+        /// The human words of the configured network identity source.
+        IdentitySourceNetworkIdentity => "model.identity_source.network_identity",
+        /// The human words of the path-only identity source.
+        IdentitySourceLocalPath => "model.identity_source.local_path",
+
+        /// A volume identity line: the source in human words and its raw
+        /// value; `source` and `value` are arguments.
+        IdentityWithValue => "model.identity.with_value",
+        /// A volume identity line with no value set; `source` is an argument.
+        IdentityNotSet => "model.identity.not_set",
+        /// The Observed identity line when no volume is mounted.
+        IdentityObservedNone => "model.identity.observed_none",
+
+        /// The Diagnostics verdict for an available Library Path.
+        VerdictAvailable => "model.verdict.available",
+        /// The Diagnostics verdict for an unavailable Library Path.
+        VerdictUnavailable => "model.verdict.unavailable",
+        /// The Diagnostics verdict for a Library Path whose mount holds
+        /// another volume.
+        VerdictConflict => "model.verdict.conflict",
+        /// The Diagnostics verdict for a moved volume; `path` is the
+        /// candidate mount path.
+        VerdictRelocationPending => "model.verdict.relocation_pending",
+
         /// The Settings page label Library.
         SettingsPageLibrary => "model.settings_page.library",
         /// The Settings page label Playback.

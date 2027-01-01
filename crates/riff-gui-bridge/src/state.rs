@@ -533,6 +533,9 @@ pub struct UiState {
     pub library_network_identity_draft: Signal<String>,
     /// The Library Path row whose Diagnostics block is open.
     pub library_diagnostics: Signal<Option<String>>,
+    /// Whether the open Diagnostics block shows its technical details
+    /// (path key and policy). Collapsed on every Diagnostics open.
+    pub library_diagnostics_technical: Signal<bool>,
     /// The thumbnail cache clear's settled outcome, and the `ReplayGain`
     /// pass's progress and settled report.
     pub cache_status: Signal<Option<String>>,
@@ -736,6 +739,7 @@ impl UiState {
             library_relocation_pending: signal(None),
             library_network_identity_draft: signal(String::new()),
             library_diagnostics: signal(None),
+            library_diagnostics_technical: signal(false),
             cache_status: signal(None),
             pass_progress: signal((0, 0)),
             pass_status: signal(None),

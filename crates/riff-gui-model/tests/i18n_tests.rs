@@ -1609,3 +1609,141 @@ fn english_settings_and_smart_text_is_unchanged() {
         );
     }
 }
+
+/// The Diagnostics rework's keys: the English copy pins each identity phrase
+/// and verdict sentence, and every compiled locale carries its own wording.
+#[test]
+fn english_diagnostics_text_is_unchanged() {
+    let translations = riff_i18n::translations();
+    let expected: [(Key, &str); 18] = [
+        (
+            ModelKey::IdentitySourceStableVolumeId.into(),
+            "Windows volume ID",
+        ),
+        (ModelKey::IdentitySourceRemovableLabel.into(), "Drive label"),
+        (
+            ModelKey::IdentitySourceCollectionMarker.into(),
+            "Folder marker (.riff-library)",
+        ),
+        (
+            ModelKey::IdentitySourceNetworkIdentity.into(),
+            "Configured network identity",
+        ),
+        (ModelKey::IdentitySourceLocalPath.into(), "Path only"),
+        (ModelKey::IdentityWithValue.into(), "%{source} · %{value}"),
+        (ModelKey::IdentityNotSet.into(), "%{source} · none set"),
+        (ModelKey::IdentityObservedNone.into(), "— no volume mounted"),
+        (
+            ModelKey::VerdictAvailable.into(),
+            "Connected — identity confirmed.",
+        ),
+        (
+            ModelKey::VerdictUnavailable.into(),
+            "Not connected — the drive isn't mounted. Reconnect it, or use Locate if it moved.",
+        ),
+        (
+            ModelKey::VerdictConflict.into(),
+            "Another volume is at this path. Use Locate to choose the right volume.",
+        ),
+        (
+            ModelKey::VerdictRelocationPending.into(),
+            "This volume is mounted at %{path}. Open the relocation preview to confirm the move.",
+        ),
+        (
+            SettingsKey::LibraryDiagnosticsRegistered.into(),
+            "Registered",
+        ),
+        (SettingsKey::LibraryDiagnosticsObserved.into(), "Observed"),
+        (
+            SettingsKey::LibraryDiagnosticsTechnicalDetails.into(),
+            "Technical details",
+        ),
+        (
+            SettingsKey::LibraryDiagnosticsPathKey.into(),
+            "path key: %{key}",
+        ),
+        (
+            SettingsKey::LibraryDiagnosticsPolicy.into(),
+            "policy: %{policy}",
+        ),
+        (
+            SettingsKey::LibraryOpenRelocationPreview.into(),
+            "Open relocation preview",
+        ),
+    ];
+    for (key, text) in expected {
+        assert_eq!(
+            translations.lookup("en", key.as_str()).as_deref(),
+            Some(text),
+            "English text for `{}` changed",
+            key.as_str()
+        );
+    }
+}
+
+#[test]
+fn diagnostics_identity_and_verdict_text_is_translated_in_every_locale() {
+    let translations = riff_i18n::translations();
+    let locales = riff_i18n::locales();
+    assert_eq!(
+        locales.len(),
+        17,
+        "every locale dictionary is compiled in, got {locales:?}"
+    );
+
+    let keys: [Key; 18] = [
+        ModelKey::IdentitySourceStableVolumeId.into(),
+        ModelKey::IdentitySourceRemovableLabel.into(),
+        ModelKey::IdentitySourceCollectionMarker.into(),
+        ModelKey::IdentitySourceNetworkIdentity.into(),
+        ModelKey::IdentitySourceLocalPath.into(),
+        ModelKey::IdentityWithValue.into(),
+        ModelKey::IdentityNotSet.into(),
+        ModelKey::IdentityObservedNone.into(),
+        ModelKey::VerdictAvailable.into(),
+        ModelKey::VerdictUnavailable.into(),
+        ModelKey::VerdictConflict.into(),
+        ModelKey::VerdictRelocationPending.into(),
+        SettingsKey::LibraryDiagnosticsRegistered.into(),
+        SettingsKey::LibraryDiagnosticsObserved.into(),
+        SettingsKey::LibraryDiagnosticsTechnicalDetails.into(),
+        SettingsKey::LibraryDiagnosticsPathKey.into(),
+        SettingsKey::LibraryDiagnosticsPolicy.into(),
+        SettingsKey::LibraryOpenRelocationPreview.into(),
+    ];
+    let mut missing = Vec::new();
+    for locale in &locales {
+        for key in keys {
+            if translations.lookup(locale, key.as_str()).is_none() {
+                missing.push(format!("{locale}: {}", key.as_str()));
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "locales missing the Diagnostics keys: {missing:?}"
+    );
+
+    // Every locale except English carries its own wording; the with-value
+    // line is placeholders and punctuation only and reads the same everywhere.
+    let mut fallbacks = Vec::new();
+    for locale in &locales {
+        if locale == "en" {
+            continue;
+        }
+        for key in keys {
+            if key.as_str() == "model.identity.with_value" {
+                continue;
+            }
+            let english = translations.lookup("en", key.as_str());
+            let localized = translations.lookup(locale, key.as_str());
+            if english.is_some() && english == localized {
+                fallbacks.push(format!("{locale}: {}", key.as_str()));
+            }
+        }
+    }
+    assert!(
+        fallbacks.is_empty(),
+        "English fallbacks in other locales: {fallbacks:?}"
+    );
+}

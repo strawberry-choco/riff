@@ -49,7 +49,7 @@ use riff_library::domain::path_identity::{key_is_within, key_prefix_range, path_
 use riff_persistence::errors::StoreError;
 use riff_persistence::field_catalog::ValueType;
 use riff_persistence::fingerprint::{StoreMaintenance, VacuumBytes};
-use riff_persistence::path_identity::PathIdentityPolicy;
+use riff_persistence::path_identity::{PathIdentityPolicy, peel_verbatim_prefix};
 use riff_persistence::playlist::{Playlist, PlaylistId};
 use riff_persistence::store::{
     CustomSmartPlaylist, DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER,
@@ -71,6 +71,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::field_columns::{is_genre_set, picker_column};
 use super::migrations::embedded_migrations;
+use super::path_rewrite::{
+    DuplicateCollision, EdgeKind, PathMove, capture_and_delete_edges, capture_and_delete_ignores,
+    defer_foreign_keys, edge_collision_message, finalize_staged_moves, reinsert_edges,
+    reinsert_ignores, stage_moves, taken_spellings,
+};
 use super::rule_sql::{self, Bound, Predicate};
 use crate::filesystem::volumes::platform_default_policy;
 
@@ -712,6 +717,161 @@ impl SqliteStore {
         .map_err(|e| op_error("failed to finish the Library Path policy backfill", e))
     }
 
+    /// The `store_metadata` key migration 036 sets when an upgrading store
+    /// holds at least one path-keyed row spelled with the Windows verbatim
+    /// prefix. Present on a store that has not been normalized yet; the pass
+    /// clears it in the same transaction that rewrites the rows.
+    const VERBATIM_NORMALIZATION_PENDING: &'static str = "verbatim_path_normalization_pending";
+
+    /// The one-time verbatim spelling normalization pass (migration 036).
+    ///
+    /// When the pending marker is present, rewrite every path-keyed row whose
+    /// spelling the form-aware peel actually converts (`\\?\C:\...` →
+    /// `C:\...`, `\\?\UNC\server\share\...` → `\\server\share\...`) back to
+    /// the plain spelling, in ONE immediate durable transaction, and clear the
+    /// marker inside that same transaction. Rows the peel refuses
+    /// (`\\?\Volume{GUID}\...`, long paths) keep their verbatim spelling and
+    /// their keys.
+    ///
+    /// A plain row already occupying a converted spelling wins: the prefixed
+    /// row stays verbatim, and any row that would then collide with it is
+    /// left untouched, so no foreign key is left dangling and no canonical
+    /// duplicate pair is broken.
+    ///
+    /// On failure the transaction rolls back, the marker stays, and open
+    /// surfaces a [`OpenFailure::Maintenance`] with the file intact. A second
+    /// open sees no marker and does nothing.
+    fn normalize_verbatim_paths_if_needed(conn: &Connection) -> Result<(), StoreError> {
+        let pending: Option<String> = conn
+            .query_row(
+                "SELECT value FROM store_metadata WHERE key = ?1",
+                [Self::VERBATIM_NORMALIZATION_PENDING],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| op_error("failed to read the verbatim normalization marker", e))?;
+        if pending.is_none() {
+            return Ok(());
+        }
+        in_tx(conn, Self::normalize_verbatim_paths_in_tx)
+            .map_err(|e| op_error("failed to normalize verbatim path spellings", e))?;
+        Ok(())
+    }
+
+    /// The rewrite half of [`Self::normalize_verbatim_paths_if_needed`], run
+    /// inside its `BEGIN IMMEDIATE` transaction. Records move first, then the
+    /// Track rows, then every path-keyed child; `tracks.path_key` is recomputed
+    /// from the new raw path under the records as they now stand.
+    fn normalize_verbatim_paths_in_tx(conn: &Connection) -> rusqlite::Result<()> {
+        // The non-Track rows (records, watch states, legacy paths, playlist
+        // entries) are normalized first: a record's plain spelling is the
+        // root a Track's new key resolves against, so the policy projection
+        // below must read the post-rewrite records. The Track rows move by
+        // the staging pass after, and their children follow the same
+        // staging.
+        rewrite_non_track_rows(conn)?;
+
+        // Only Track rows the peel converts move, and only when their plain
+        // spelling is not already occupied by a Track row that stays put. A
+        // destination already used by another moving Track is unreachable:
+        // the peel is injective among prefixed spellings.
+        let track_rows: Vec<String> = {
+            let mut stmt = conn.prepare_cached("SELECT path FROM tracks ORDER BY path")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let existing_tracks: HashSet<String> = track_rows.iter().cloned().collect();
+        let mut moves: Vec<PathMove> = Vec::new();
+        let mut taken_destinations: HashSet<String> = HashSet::new();
+        for raw in &track_rows {
+            let peeled = peel_verbatim_prefix(raw);
+            if peeled == *raw {
+                continue;
+            }
+            if existing_tracks.contains(&peeled) || !taken_destinations.insert(peeled.clone()) {
+                continue;
+            }
+            moves.push(PathMove {
+                from: raw.clone(),
+                to: peeled,
+            });
+        }
+
+        if moves.is_empty() {
+            // The non-Track rows above already covered a store that holds no
+            // prefixed Track (for example a forgotten path whose Tracks are
+            // gone). A converted record still changes which policy covers
+            // its plain Tracks, so every Track's key is rebuilt from the
+            // post-rewrite records before the marker clears.
+            Self::rebuild_track_path_keys_in_tx(conn)?;
+            clear_verbatim_normalization_marker(conn)?;
+            return Ok(());
+        }
+
+        let touched: HashSet<String> = moves.iter().map(|m| m.from.clone()).collect();
+        defer_foreign_keys(conn)?;
+        let affected_edges = capture_and_delete_edges(conn, &touched)?;
+        let affected_ignores = capture_and_delete_ignores(conn, &touched)?;
+
+        let mut taken_markers = taken_spellings(&moves);
+        let (temporary_paths, entry_markers) = stage_moves(
+            conn,
+            &moves,
+            "\u{1}riff-normalize",
+            &mut taken_markers,
+            |from| {
+                store_refusal(format!(
+                    "verbatim normalization found Track `{from}` missing while staging its rewrite"
+                ))
+            },
+        )?;
+
+        // `tracks.path_key` is recomputed from the NEW raw path under the
+        // records as they now stand (they were rewritten above), so a
+        // rewritten `\\?\C:\Music\a.mp3` keys as `c:/music/a.mp3`, never
+        // `/?/c:/music/a.mp3`. The key is computed per move once, from the
+        // record set in memory rather than per row; the pass then rebuilds
+        // EVERY Track's key below, because a converted record can change the
+        // policy that covers a Track which did not move.
+        let records = load_library_path_records(conn)?;
+        let projected: Vec<PolicyRecord> = records
+            .iter()
+            .filter(|record| !record.forgotten)
+            .map(|record| {
+                let path_text = record.last_mount_path.to_string_lossy();
+                PolicyRecord {
+                    root_key: path_key_for(&path_text, record.path_policy),
+                    policy: record.path_policy,
+                }
+            })
+            .collect();
+        finalize_staged_moves(conn, &moves, &temporary_paths, &entry_markers, |to| {
+            path_key_for(to, policy_from_records(&projected, to))
+        })?;
+
+        let normalization_collision = NormalizationCollisionRefusal;
+        reinsert_edges(conn, &affected_edges, &moves, &normalization_collision)?;
+        reinsert_ignores(conn, &affected_ignores, &moves, &normalization_collision)?;
+
+        // A converted record changes the policy that covers the Tracks under
+        // it: a plain Track whose key was resolved through the platform
+        // default (because `policy_from_records` could not match the verbatim
+        // record root) now resolves through the record's own policy. Rebuild
+        // every Track's key from its raw path under the post-rewrite records
+        // so no stale key survives the pass.
+        Self::rebuild_track_path_keys_in_tx(conn)?;
+
+        // The duplicate pairs re-inserted above are the only rows left that
+        // could still carry a convertible spelling from a Track that did not
+        // move (a dangling endpoint, for example); the same collision rule
+        // applies. Records, watch states, legacy paths, and playlist entries
+        // were already normalized before the staging pass.
+        rewrite_non_track_rows(conn)?;
+
+        clear_verbatim_normalization_marker(conn)?;
+        Ok(())
+    }
+
     /// Rebuild every Track's derived key when the stored keys are absent
     /// (a store upgraded through migration 030, or a row inserted before the
     /// key existed). One indexed existence probe on the normal open.
@@ -1023,6 +1183,12 @@ impl SqliteStore {
         // Rust path normalization. Both steps are idempotent and run before
         // any session projection is wired.
         Self::finish_library_path_backfill(&conn).map_err(OpenFailure::Maintenance)?;
+        // One-time verbatim spelling normalization (migration 036): rewrite
+        // the stored paths that the form-aware peel actually converts back to
+        // plain spellings, then clear the pending marker in the same
+        // transaction. A fresh store — and a store that never held a
+        // verbatim path — never carries the marker and pays nothing.
+        Self::normalize_verbatim_paths_if_needed(&conn).map_err(OpenFailure::Maintenance)?;
         Self::rebuild_path_keys_if_needed(&conn).map_err(OpenFailure::Maintenance)?;
         // One-time conversion for stores created before incremental
         // auto-vacuum: after migration 25 and before the store is returned
@@ -1925,6 +2091,299 @@ fn genre_segments(genre: &str) -> impl Iterator<Item = &str> {
 /// substring.
 fn genre_contains(stored: &str, target: &str) -> bool {
     genre_segments(stored).any(|g| g == target)
+}
+
+/// Rewrite one non-Track path-keyed table's convertible spellings back to
+/// their plain form, leaving a row untouched when a plain row already occupies
+/// the converted spelling. `second_column`, when given, is a second path
+/// column of the same row (the two endpoints of a duplicate pair) rewritten
+/// under the same collision rule. Returns the number of rows rewritten.
+///
+/// The conversion is the form-aware peel: a `\\?\Volume{GUID}\...` or
+/// long-path row is returned unchanged and stays verbatim.
+fn normalize_table_spellings(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+) -> rusqlite::Result<usize> {
+    let rows: Vec<(i64, String)> = {
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT rowid, {column} FROM {table} ORDER BY rowid"
+        ))?;
+        let mapped = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        mapped.collect::<rusqlite::Result<_>>()?
+    };
+    let existing: HashSet<String> = rows.iter().map(|(_, value)| value.clone()).collect();
+    let mut taken: HashSet<String> = HashSet::new();
+    let mut update = conn.prepare_cached(&format!(
+        "UPDATE {table} SET {column} = ?1 WHERE rowid = ?2"
+    ))?;
+    let mut changed = 0usize;
+    for (rowid, raw) in &rows {
+        let peeled = peel_verbatim_prefix(raw);
+        if peeled == *raw || existing.contains(&peeled) || !taken.insert(peeled.clone()) {
+            continue;
+        }
+        update.execute(rusqlite::params![peeled, rowid])?;
+        changed += 1;
+    }
+    Ok(changed)
+}
+
+/// Normalize every path-keyed row that is not a Track (or a child of a Track
+/// that moved in this pass): records, watch states, legacy paths, dangling
+/// playlist entries, and the two endpoint-pair tables.
+///
+/// A Track row that stays verbatim (its plain spelling is occupied by another
+/// Track, or the peel refuses it) is never rewritten here: the pass only moves
+/// a path that the peel converts and whose destination is free.
+fn rewrite_non_track_rows(conn: &Connection) -> rusqlite::Result<()> {
+    // A Track row that keeps its verbatim spelling (the peel refuses it, or
+    // its plain spelling is occupied by another Track) is a destination that
+    // must not be taken by a dependent row: `track_fingerprints`,
+    // `track_fidelity`, `track_source_tags`, and `track_tag_edits` reference
+    // it with ON DELETE CASCADE, and a duplicate endpoint must stay inside
+    // `tracks(path)`. The Track rows themselves are moved by the staging pass
+    // in `normalize_verbatim_paths_in_tx`; here only the rows that reference
+    // a path need the occupied set.
+    let occupied_by_tracks: HashSet<String> = {
+        let mut stmt = conn.prepare_cached("SELECT path FROM tracks")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    normalize_table_spellings(conn, "library_path_records", "last_mount_path")?;
+    normalize_table_spellings(conn, "watch_states", "path")?;
+    normalize_table_spellings(conn, "library_paths", "path")?;
+    // `playlist_entries.track_id` is NOT bulk-normalized: a colliding
+    // prefixed Track stays verbatim, so its entry must stay verbatim too (the
+    // entry follows the Track it names, never the plain row that happens to
+    // share its spelling). Entries for moved Tracks already moved with the
+    // shared staging pass; only a convertible entry that names no existing
+    // Track row is rewritten here.
+    normalize_dangling_playlist_entries(conn, &occupied_by_tracks)?;
+    normalize_pair_table(
+        conn,
+        "duplicate_edges",
+        PairTableColumns {
+            first: "confidence",
+            second: Some("overlap_ratio"),
+            integers: false,
+        },
+        &occupied_by_tracks,
+    )?;
+    normalize_pair_table(
+        conn,
+        "duplicate_ignores",
+        PairTableColumns {
+            first: "ignored_at_nanos",
+            second: None,
+            integers: true,
+        },
+        &occupied_by_tracks,
+    )?;
+    Ok(())
+}
+
+/// Rewrite a convertible `playlist_entries.track_id` whose spelling names no
+/// existing Track row (a dangling reference, valid product behavior) back to
+/// its plain form. An entry that names a Track row is left alone: the Track
+/// staging pass moved the entries of moved Tracks, and a Track that did not
+/// move (a collision or a refused peel) keeps its entry verbatim. There is no
+/// unique constraint on `track_id`, so no destination can collide.
+fn normalize_dangling_playlist_entries(
+    conn: &Connection,
+    occupied_by_tracks: &HashSet<String>,
+) -> rusqlite::Result<usize> {
+    let rows: Vec<(i64, String)> = {
+        let mut stmt =
+            conn.prepare_cached("SELECT rowid, track_id FROM playlist_entries ORDER BY rowid")?;
+        let mapped = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        mapped.collect::<rusqlite::Result<_>>()?
+    };
+    let mut update =
+        conn.prepare_cached("UPDATE playlist_entries SET track_id = ?1 WHERE rowid = ?2")?;
+    let mut changed = 0usize;
+    for (rowid, raw) in &rows {
+        if occupied_by_tracks.contains(raw) {
+            continue;
+        }
+        let peeled = peel_verbatim_prefix(raw);
+        if peeled == *raw {
+            continue;
+        }
+        update.execute(rusqlite::params![peeled, rowid])?;
+        changed += 1;
+    }
+    Ok(changed)
+}
+
+/// One value column of a pair table: `duplicate_edges` carries two reals, and
+/// `duplicate_ignores` carries one integer timestamp. Kept typed so a rewrite
+/// can never lose precision through a float cast.
+#[derive(Clone, Copy)]
+enum PairValue {
+    Real(f64),
+    Integer(i64),
+}
+
+/// The value columns a pair table carries: always one, optionally a second.
+struct PairTableColumns<'a> {
+    first: &'a str,
+    second: Option<&'a str>,
+    integers: bool,
+}
+
+/// Normalize a two-endpoint pair table (`duplicate_edges` or
+/// `duplicate_ignores`) row by row. Each endpoint is peeled independently; a
+/// row is rewritten only when its endpoints actually convert and neither
+/// canonical spelling is occupied by a row that stays put, then the pair is
+/// re-inserted in canonical order (`track_a < track_b`). A pair that would
+/// collapse onto one path, or whose canonical form is already occupied, is
+/// left untouched.
+fn normalize_pair_table(
+    conn: &Connection,
+    table: &str,
+    columns: PairTableColumns<'_>,
+    occupied_by_tracks: &HashSet<String>,
+) -> rusqlite::Result<()> {
+    let (select_sql, insert_sql) = match columns.second {
+        Some(second) => (
+            format!(
+                "SELECT rowid, track_a, track_b, {0}, {second} FROM {table} ORDER BY rowid",
+                columns.first
+            ),
+            format!(
+                "INSERT INTO {table}(track_a, track_b, {0}, {second}) VALUES (?1, ?2, ?3, ?4)",
+                columns.first
+            ),
+        ),
+        None => (
+            format!(
+                "SELECT rowid, track_a, track_b, {0} FROM {table} ORDER BY rowid",
+                columns.first
+            ),
+            format!(
+                "INSERT INTO {table}(track_a, track_b, {0}) VALUES (?1, ?2, ?3)",
+                columns.first
+            ),
+        ),
+    };
+    let rows: Vec<(i64, String, String, PairValue, Option<PairValue>)> = {
+        let mut stmt = conn.prepare_cached(&select_sql)?;
+        let mapped = stmt.query_map([], |row| {
+            let first_value = if columns.integers {
+                PairValue::Integer(row.get::<_, i64>(3)?)
+            } else {
+                PairValue::Real(row.get::<_, f64>(3)?)
+            };
+            let second_value = if columns.second.is_some() {
+                Some(if columns.integers {
+                    PairValue::Integer(row.get::<_, i64>(4)?)
+                } else {
+                    PairValue::Real(row.get::<_, f64>(4)?)
+                })
+            } else {
+                None
+            };
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                first_value,
+                second_value,
+            ))
+        })?;
+        mapped.collect::<rusqlite::Result<_>>()?
+    };
+    let existing: HashSet<(String, String)> = rows
+        .iter()
+        .map(|(_, track_a, track_b, _, _)| (track_a.clone(), track_b.clone()))
+        .collect();
+    for (rowid, track_a, track_b, first_value, second_value) in &rows {
+        let new_a = peel_verbatim_prefix(track_a);
+        let new_b = peel_verbatim_prefix(track_b);
+        if (new_a == *track_a && new_b == *track_b) || new_a == new_b {
+            continue;
+        }
+        // An endpoint whose Track row is still verbatim must not be peeled
+        // away from it: the pair would reference a path that no longer has a
+        // Track.
+        if occupied_by_tracks.contains(track_a) || occupied_by_tracks.contains(track_b) {
+            continue;
+        }
+        let (first, second) = if new_a <= new_b {
+            (new_a, new_b)
+        } else {
+            (new_b, new_a)
+        };
+        if existing.contains(&(first.clone(), second.clone())) {
+            continue;
+        }
+        // Delete the row first: the canonical form may equal the row's own
+        // spelling, and the composite primary key would collide mid-update.
+        conn.execute(
+            &format!("DELETE FROM {table} WHERE rowid = ?1"),
+            rusqlite::params![rowid],
+        )?;
+        match (first_value, second_value) {
+            (PairValue::Integer(first_value), Some(PairValue::Integer(second_value))) => {
+                conn.execute(
+                    &insert_sql,
+                    rusqlite::params![first, second, first_value, second_value],
+                )?;
+            }
+            (PairValue::Integer(first_value), None) => {
+                conn.execute(&insert_sql, rusqlite::params![first, second, first_value])?;
+            }
+            (PairValue::Real(first_value), Some(PairValue::Real(second_value))) => {
+                conn.execute(
+                    &insert_sql,
+                    rusqlite::params![first, second, first_value, second_value],
+                )?;
+            }
+            (PairValue::Real(first_value), None) => {
+                conn.execute(&insert_sql, rusqlite::params![first, second, first_value])?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The verbatim normalization transaction's spelling of a duplicate-row
+/// collision. The pass rewrites only convertible spellings, so a collision
+/// here means an existing canonical row already occupies a rewritten pair;
+/// refusing rolls the whole pass back with the marker left in place.
+struct NormalizationCollisionRefusal;
+
+impl DuplicateCollision for NormalizationCollisionRefusal {
+    fn refuse(
+        &self,
+        what: &str,
+        track_a: &str,
+        track_b: &str,
+        kind: EdgeKind,
+        resolved: &str,
+    ) -> rusqlite::Error {
+        store_refusal(format!(
+            "{} during verbatim path normalization",
+            edge_collision_message(what, track_a, track_b, kind, resolved)
+        ))
+    }
+}
+
+/// Delete the verbatim normalization pending marker inside the pass's
+/// transaction.
+fn clear_verbatim_normalization_marker(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM store_metadata WHERE key = ?1",
+        [SqliteStore::VERBATIM_NORMALIZATION_PENDING],
+    )?;
+    Ok(())
 }
 
 /// Run `f` as one immediate durable transaction: `BEGIN IMMEDIATE`, then

@@ -17,6 +17,7 @@ use clap::{Subcommand, ValueEnum};
 use riff_backend::app::Finding;
 use riff_backend::app::MutexExt;
 use riff_backend::app::errors::StoreError;
+use riff_backend::app::peel_verbatim_prefix;
 use riff_backend::app::state::TrackSort;
 use riff_backend::app::store::{FidelityFacts, FlaggedTrack, FullScanSummary, SortDirection};
 use riff_backend::app::views::SessionViews;
@@ -425,9 +426,15 @@ fn genres(views: &mut SessionViews) -> Report {
 ///
 /// The path is canonicalised first when it exists on disk: the store indexes
 /// canonical paths, so a folder typed the way a shell shows it still names
-/// the rows it holds.
+/// the rows it holds. The canonical form is then peeled to the plain spelling
+/// the store holds on Windows (`std::fs::canonicalize` returns `\\?\C:\...`),
+/// the same conversion ingestion registration applies; a path with no plain
+/// equivalent stays verbatim.
 fn folder(views: &mut SessionViews, path: &Path) -> Report {
-    let folder = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let folder = std::fs::canonicalize(path).map_or_else(
+        |_| path.to_path_buf(),
+        |canonical| PathBuf::from(peel_verbatim_prefix(&canonical.to_string_lossy())),
+    );
     let folders = views.folder_children(&folder);
     let tracks = views.folder_direct_tracks(&folder);
 

@@ -21,6 +21,14 @@
   "model.field.title": "제목",
   "model.field.unanswered": "응답 없음",
   "model.field.year": "연도",
+  "model.identity.not_set": "%{source} · 설정 안 됨",
+  "model.identity.observed_none": "— 마운트된 볼륨 없음",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "폴더 마커(.riff-library)",
+  "model.identity_source.local_path": "경로만",
+  "model.identity_source.network_identity": "설정된 네트워크 식별자",
+  "model.identity_source.removable_label": "드라이브 레이블",
+  "model.identity_source.stable_volume_id": "Windows 볼륨 ID",
   "model.metadata.unknown": "알 수 없음",
   "model.metadata.unknown_album": "알 수 없는 앨범",
   "model.metadata.unknown_artist": "알 수 없는 아티스트",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "트랙 게인",
   "model.tag.track_number": "트랙 번호",
   "model.tag.track_peak": "트랙 피크",
-  "model.tag.year": "연도"
+  "model.tag.year": "연도",
+  "model.verdict.available": "연결됨 — 식별자가 확인되었습니다.",
+  "model.verdict.conflict": "이 경로에 다른 볼륨이 있습니다. 위치 찾기로 올바른 볼륨을 선택하세요.",
+  "model.verdict.relocation_pending": "이 볼륨은 %{path}에 마운트되어 있습니다. 이동 미리보기를 열어 이동을 확인하세요.",
+  "model.verdict.unavailable": "연결 안 됨 — 드라이브가 마운트되어 있지 않습니다. 다시 연결하거나 이동한 경우 위치 찾기를 사용하세요."
 }

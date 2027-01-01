@@ -30,7 +30,7 @@
 //!   values the shell, the screens and the bridge's effect registry dispatch
 //!   through.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -44,7 +44,7 @@ use riff_backend::app::state::{
 use riff_backend::app::store::{
     FidelityCoverage, LibraryPathKind, RelocationCollision, SortDirection,
 };
-use riff_backend::app::traits::{ReplayGainTags, RequestedSize, TagEdit};
+use riff_backend::app::traits::{ReplayGainTags, RequestedSize, TagEdit, VolumeIdentitySource};
 use riff_backend::app::views::{
     DuplicateCoverage, DuplicateFailureView, DuplicateGroupView, SessionViews,
 };
@@ -1351,8 +1351,9 @@ fn number(value: Option<f32>) -> String {
 /// One registered library path as the Settings page shows it: its label and
 /// last mount path, the readable readiness state, the watch state, the Path
 /// Type choice with its automatic suggestion, the last-seen stamp, and the
-/// Diagnostics facts. The UI renders these fields and never recomputes
-/// availability.
+/// Diagnostics facts (the identity source is typed and the observed
+/// identity carries its raw parts, so Diagnostics composes the wording).
+/// The UI renders these fields and never recomputes availability.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryPathView {
     /// The durable record id (Locate, Path Type, and Diagnostics address it).
@@ -1380,13 +1381,14 @@ pub struct LibraryPathView {
     pub forgotten: bool,
     /// The automatic Path Type suggestion (advisory only).
     pub suggested_kind: LibraryPathKind,
-    /// Diagnostics: the record's configured identity source spelling.
-    pub identity_source: String,
-    /// Diagnostics: the record's last-known or configured identity value.
+    /// Diagnostics: the record's configured identity source.
+    pub identity_source: VolumeIdentitySource,
+    /// Diagnostics: the record's last-known or configured identity value,
+    /// raw as stored (never peeled).
     pub identity_value: Option<String>,
     /// Diagnostics: the observed volume's identity at the mount, when one is
-    /// mounted (`source: value`).
-    pub observed_identity: Option<String>,
+    /// mounted.
+    pub observed_identity: Option<VolumeIdentityView>,
     /// Diagnostics: the normalized path key under the record's policy.
     pub path_key: String,
     /// Diagnostics: the path identity policy in words.
@@ -1474,6 +1476,73 @@ pub fn policy_phrase(policy: riff_backend::app::traits::PathIdentityPolicy) -> S
     format!("{case}, {unicode}")
 }
 
+/// The human words of a volume identity source through an explicit lookup.
+fn identity_source_phrase_with(
+    source: VolumeIdentitySource,
+    text: impl Fn(ModelKey) -> String,
+) -> String {
+    text(LibraryPathView::identity_source_label(source))
+}
+
+/// [`LibraryPathView::registered_identity_line`] rendering the keys through
+/// explicit lookups.
+fn registered_identity_line_with(
+    source: VolumeIdentitySource,
+    value: Option<&str>,
+    text: impl Fn(ModelKey) -> String,
+    text_args: impl Fn(ModelKey, &[(&'static str, String)]) -> String,
+) -> String {
+    let phrase = identity_source_phrase_with(source, &text);
+    match value.filter(|value| !value.trim().is_empty()) {
+        Some(value) => text_args(
+            ModelKey::IdentityWithValue,
+            &[("source", phrase), ("value", value.to_owned())],
+        ),
+        None => text_args(ModelKey::IdentityNotSet, &[("source", phrase)]),
+    }
+}
+
+/// [`LibraryPathView::observed_identity_line`] rendering the keys through
+/// explicit lookups.
+fn observed_identity_line_with(
+    observed: Option<&VolumeIdentityView>,
+    text: impl Fn(ModelKey) -> String,
+    text_args: impl Fn(ModelKey, &[(&'static str, String)]) -> String,
+) -> String {
+    match observed {
+        Some(identity) => text_args(
+            ModelKey::IdentityWithValue,
+            &[
+                (
+                    "source",
+                    identity_source_phrase_with(identity.source, &text),
+                ),
+                ("value", identity.value.clone()),
+            ],
+        ),
+        None => text(ModelKey::IdentityObservedNone),
+    }
+}
+
+/// [`LibraryPathView::verdict_line`] rendering the keys through explicit
+/// lookups.
+fn verdict_line_with(
+    availability: Option<&Availability>,
+    text: impl Fn(ModelKey) -> String,
+    text_args: impl Fn(ModelKey, &[(&'static str, String)]) -> String,
+) -> String {
+    match availability {
+        None => String::new(),
+        Some(Availability::Available { .. }) => text(ModelKey::VerdictAvailable),
+        Some(Availability::Unavailable) => text(ModelKey::VerdictUnavailable),
+        Some(Availability::Conflict { .. }) => text(ModelKey::VerdictConflict),
+        Some(Availability::RelocationPending { candidate_path, .. }) => text_args(
+            ModelKey::VerdictRelocationPending,
+            &[("path", display_path(candidate_path))],
+        ),
+    }
+}
+
 impl LibraryPathView {
     /// The readiness column for a session status. `Idle` means "registered,
     /// no scan has reported this session" — at launch that includes a
@@ -1522,6 +1591,55 @@ impl LibraryPathView {
             LibraryPathKind::Network => ModelKey::PathKindNetwork,
         }
     }
+
+    /// The human words of a volume identity source: what the OS or the
+    /// configuration looked at to identify the volume.
+    #[must_use]
+    pub fn identity_source_label(source: VolumeIdentitySource) -> ModelKey {
+        match source {
+            VolumeIdentitySource::StableVolumeId => ModelKey::IdentitySourceStableVolumeId,
+            VolumeIdentitySource::RemovableLabel => ModelKey::IdentitySourceRemovableLabel,
+            VolumeIdentitySource::CollectionMarker => ModelKey::IdentitySourceCollectionMarker,
+            VolumeIdentitySource::NetworkIdentity => ModelKey::IdentitySourceNetworkIdentity,
+            VolumeIdentitySource::LocalPath => ModelKey::IdentitySourceLocalPath,
+        }
+    }
+
+    /// Diagnostics' Registered line: the record's identity source in human
+    /// words followed by its raw identity value (`Windows volume ID ·
+    /// 4A2F-11C0`), or the source with "none set" when no value is known.
+    #[must_use]
+    pub fn registered_identity_line(source: VolumeIdentitySource, value: Option<&str>) -> String {
+        registered_identity_line_with(source, value, tr, tr_args)
+    }
+
+    /// Diagnostics' Observed line: the observed volume's identity in human
+    /// words with its raw value, or the no-volume sentence when nothing is
+    /// mounted at the root.
+    #[must_use]
+    pub fn observed_identity_line(observed: Option<&VolumeIdentityView>) -> String {
+        observed_identity_line_with(observed, tr, tr_args)
+    }
+
+    /// Diagnostics' verdict sentence for an availability decision: the next
+    /// step for a missing or conflicting volume, the relocation preview for
+    /// a moved volume, identity confirmation for an available one, and
+    /// nothing while no decision has been made.
+    #[must_use]
+    pub fn verdict_line(availability: Option<&Availability>) -> String {
+        verdict_line_with(availability, tr, tr_args)
+    }
+}
+
+/// One volume identity as Diagnostics shows it: where the value came from
+/// and the raw value the OS or the configuration reports. The value is an
+/// exact identity (for example `\\?\Volume{GUID}\`), never a path to peel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeIdentityView {
+    /// Where the identity value came from.
+    pub source: VolumeIdentitySource,
+    /// The raw identity value.
+    pub value: String,
 }
 
 /// One observed volume offered by the Locate candidate chooser.
@@ -2412,20 +2530,11 @@ pub fn render_text_or_key(value: TextOrKey) -> String {
     }
 }
 
-/// The path as a person reads it: Windows' verbatim prefixes (`\\?\` and
-/// `\\?\UNC\`) are peeled off, because they are a filesystem detail, not
-/// part of where the file lives.
-#[must_use]
-pub fn display_path(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        rest.to_owned()
-    } else {
-        raw.into_owned()
-    }
-}
+/// The path as a person reads it: the convertible Windows verbatim prefixes
+/// (`\\?\<drive>:\...` and `\\?\UNC\...`) are peeled off by the one shared
+/// helper in `riff-persistence::path_identity`, re-exported at this
+/// historical path for the model's and the screens' callers.
+pub use riff_backend::app::display_path;
 
 #[cfg(test)]
 mod tests {
@@ -3035,6 +3144,172 @@ mod tests {
         );
     }
 
+    fn identity_phrase_in(
+        locale: &str,
+        source: riff_backend::app::traits::VolumeIdentitySource,
+    ) -> String {
+        identity_source_phrase_with(source, |key| crate::i18n::tr_in(locale, key, &[]))
+    }
+
+    fn registered_identity_line_in(
+        locale: &str,
+        source: riff_backend::app::traits::VolumeIdentitySource,
+        value: Option<&str>,
+    ) -> String {
+        registered_identity_line_with(
+            source,
+            value,
+            |key| crate::i18n::tr_in(locale, key, &[]),
+            |key, args| crate::i18n::tr_in(locale, key, args),
+        )
+    }
+
+    fn observed_identity_line_in(locale: &str, observed: Option<&VolumeIdentityView>) -> String {
+        observed_identity_line_with(
+            observed,
+            |key| crate::i18n::tr_in(locale, key, &[]),
+            |key, args| crate::i18n::tr_in(locale, key, args),
+        )
+    }
+
+    fn verdict_line_in(locale: &str, availability: Option<&Availability>) -> String {
+        verdict_line_with(
+            availability,
+            |key| crate::i18n::tr_in(locale, key, &[]),
+            |key, args| crate::i18n::tr_in(locale, key, args),
+        )
+    }
+
+    #[test]
+    fn identity_phrases_name_each_volume_identity_source() {
+        use riff_backend::app::traits::VolumeIdentitySource;
+
+        assert_eq!(
+            identity_phrase_in("en", VolumeIdentitySource::StableVolumeId),
+            "Windows volume ID"
+        );
+        assert_eq!(
+            identity_phrase_in("en", VolumeIdentitySource::RemovableLabel),
+            "Drive label"
+        );
+        assert_eq!(
+            identity_phrase_in("en", VolumeIdentitySource::CollectionMarker),
+            "Folder marker (.riff-library)"
+        );
+        assert_eq!(
+            identity_phrase_in("en", VolumeIdentitySource::NetworkIdentity),
+            "Configured network identity"
+        );
+        assert_eq!(
+            identity_phrase_in("en", VolumeIdentitySource::LocalPath),
+            "Path only"
+        );
+        assert_eq!(
+            identity_phrase_in("pl", VolumeIdentitySource::StableVolumeId),
+            "Identyfikator woluminu Windows"
+        );
+    }
+
+    #[test]
+    fn registered_and_observed_identity_lines_keep_the_value_raw() {
+        use riff_backend::app::traits::VolumeIdentitySource;
+
+        assert_eq!(
+            registered_identity_line_in(
+                "en",
+                VolumeIdentitySource::StableVolumeId,
+                Some("4A2F-11C0")
+            ),
+            "Windows volume ID · 4A2F-11C0"
+        );
+        assert_eq!(
+            registered_identity_line_in(
+                "en",
+                VolumeIdentitySource::StableVolumeId,
+                Some(r"\\?\Volume{4a2f-11c0}\")
+            ),
+            r"Windows volume ID · \\?\Volume{4a2f-11c0}\",
+            "a volume GUID root is an exact identity, never a path to peel"
+        );
+        assert_eq!(
+            registered_identity_line_in("en", VolumeIdentitySource::LocalPath, None),
+            "Path only · none set"
+        );
+        assert_eq!(
+            registered_identity_line_in("en", VolumeIdentitySource::NetworkIdentity, None),
+            "Configured network identity · none set"
+        );
+        assert_eq!(
+            registered_identity_line_in(
+                "en",
+                VolumeIdentitySource::NetworkIdentity,
+                Some("//server/music")
+            ),
+            "Configured network identity · //server/music"
+        );
+
+        let observed = VolumeIdentityView {
+            source: VolumeIdentitySource::StableVolumeId,
+            value: "vol-studio".to_owned(),
+        };
+        assert_eq!(
+            observed_identity_line_in("en", Some(&observed)),
+            "Windows volume ID · vol-studio"
+        );
+        assert_eq!(observed_identity_line_in("en", None), "— no volume mounted");
+        assert_eq!(
+            observed_identity_line_in("pl", None),
+            "— nie podłączono żadnego woluminu"
+        );
+    }
+
+    #[test]
+    fn verdict_line_names_the_next_step_for_each_availability() {
+        use riff_backend::app::library_paths::Availability;
+
+        assert_eq!(
+            verdict_line_in(
+                "en",
+                Some(&Availability::Available {
+                    mount_path: std::path::PathBuf::from("/mnt/studio")
+                })
+            ),
+            "Connected — identity confirmed."
+        );
+        assert_eq!(
+            verdict_line_in("en", Some(&Availability::Unavailable)),
+            "Not connected — the drive isn't mounted. Reconnect it, or use Locate if it moved."
+        );
+        assert_eq!(
+            verdict_line_in(
+                "en",
+                Some(&Availability::Conflict {
+                    detail: "different volume at /mnt/conflict (Other Drive)".to_owned()
+                })
+            ),
+            "Another volume is at this path. Use Locate to choose the right volume."
+        );
+        assert_eq!(
+            verdict_line_in(
+                "en",
+                Some(&Availability::RelocationPending {
+                    candidate_path: std::path::PathBuf::from("/mnt/vacation-moved"),
+                    identity: "vol-vac".to_owned()
+                })
+            ),
+            "This volume is mounted at /mnt/vacation-moved. Open the relocation preview to confirm the move."
+        );
+        assert_eq!(
+            verdict_line_in("en", None),
+            "",
+            "no decision yet, or a forgotten record: no verdict line"
+        );
+        assert_eq!(
+            verdict_line_in("pl", Some(&Availability::Unavailable)),
+            "Nie połączono — dysk nie jest podłączony. Podłącz go ponownie lub użyj Zlokalizuj, jeśli został przeniesiony."
+        );
+    }
+
     #[test]
     fn name_refusals_render_in_both_locales() {
         let empty = judged_name("   ", ModelKey::EnterPlaylistName).unwrap_err();
@@ -3058,6 +3333,7 @@ mod tests {
 
     #[test]
     fn a_verbatim_path_displays_without_the_prefix() {
+        use std::path::Path;
         assert_eq!(
             display_path(Path::new(r"\\?\C:\Music\Neon\a.flac")),
             r"C:\Music\Neon\a.flac"

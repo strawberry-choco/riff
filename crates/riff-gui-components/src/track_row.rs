@@ -152,20 +152,11 @@ fn render_text_or_key(value: TextOrKey) -> String {
     }
 }
 
-/// The path as a person reads it: Windows' verbatim prefixes (`\\?\` and
-/// `\\?\UNC\`) are peeled off, because they are a filesystem detail, not
-/// part of where the file lives.
-#[must_use]
-pub fn display_path(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        rest.to_owned()
-    } else {
-        raw.into_owned()
-    }
-}
+/// The path as a person reads it: the convertible Windows verbatim prefixes
+/// (`\\?\<drive>:\...` and `\\?\UNC\...`) are peeled off by the one shared
+/// helper in `riff-persistence::path_identity`, re-exported here for this
+/// crate's row and its tests.
+pub use riff_persistence::path_identity::display_path;
 
 /// The file's format: its upper-case extension, or empty when the path
 /// carries none.

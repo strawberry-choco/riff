@@ -21,6 +21,14 @@
   "model.field.title": "Title",
   "model.field.unanswered": "unanswered",
   "model.field.year": "Year",
+  "model.identity.not_set": "%{source} · none set",
+  "model.identity.observed_none": "— no volume mounted",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "Folder marker (.riff-library)",
+  "model.identity_source.local_path": "Path only",
+  "model.identity_source.network_identity": "Configured network identity",
+  "model.identity_source.removable_label": "Drive label",
+  "model.identity_source.stable_volume_id": "Windows volume ID",
   "model.metadata.unknown": "Unknown",
   "model.metadata.unknown_album": "Unknown Album",
   "model.metadata.unknown_artist": "Unknown Artist",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "Track gain",
   "model.tag.track_number": "Track number",
   "model.tag.track_peak": "Track peak",
-  "model.tag.year": "Year"
+  "model.tag.year": "Year",
+  "model.verdict.available": "Connected — identity confirmed.",
+  "model.verdict.conflict": "Another volume is at this path. Use Locate to choose the right volume.",
+  "model.verdict.relocation_pending": "This volume is mounted at %{path}. Open the relocation preview to confirm the move.",
+  "model.verdict.unavailable": "Not connected — the drive isn't mounted. Reconnect it, or use Locate if it moved."
 }

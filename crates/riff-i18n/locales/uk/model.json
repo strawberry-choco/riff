@@ -21,6 +21,14 @@
   "model.field.title": "Назва",
   "model.field.unanswered": "без відповіді",
   "model.field.year": "Рік",
+  "model.identity.not_set": "%{source} · не задано",
+  "model.identity.observed_none": "— том не підключено",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "Маркер теки (.riff-library)",
+  "model.identity_source.local_path": "Лише шлях",
+  "model.identity_source.network_identity": "Налаштована мережева ідентичність",
+  "model.identity_source.removable_label": "Мітка диска",
+  "model.identity_source.stable_volume_id": "Ідентифікатор тома Windows",
   "model.metadata.unknown": "Невідомо",
   "model.metadata.unknown_album": "Невідомий альбом",
   "model.metadata.unknown_artist": "Невідомий виконавець",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "Підсилення треку",
   "model.tag.track_number": "Номер треку",
   "model.tag.track_peak": "Пік треку",
-  "model.tag.year": "Рік"
+  "model.tag.year": "Рік",
+  "model.verdict.available": "Підключено — ідентичність підтверджено.",
+  "model.verdict.conflict": "За цим шляхом розташовано інший том. Скористайтеся «Знайти», щоб вибрати правильний том.",
+  "model.verdict.relocation_pending": "Цей том підключено в %{path}. Відкрийте попередній перегляд переміщення, щоб підтвердити перенесення.",
+  "model.verdict.unavailable": "Не підключено — диск не підключено. Підключіть його знову або скористайтеся «Знайти», якщо він перемістився."
 }

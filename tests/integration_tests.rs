@@ -250,7 +250,9 @@ mod tests {
         use riff_infra::filesystem::FilesystemWatcher;
 
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = std::path::PathBuf::from(riff_backend::app::peel_verbatim_prefix(
+            &dir.path().canonicalize().unwrap().to_string_lossy(),
+        ));
         // The event channel stays idle: tests feed synthetic batches that
         // stand in for debouncer flushes arriving over the boundary.
         let watcher = FilesystemWatcher::new(unbounded().0).expect("watcher must build");
@@ -363,7 +365,9 @@ mod tests {
         let (mut paths, _dir, outer) = watched_paths(scans.clone());
         let inner = outer.join("inner");
         std::fs::create_dir_all(&inner).unwrap();
-        let inner = inner.canonicalize().unwrap();
+        let inner = std::path::PathBuf::from(riff_backend::app::peel_verbatim_prefix(
+            &inner.canonicalize().unwrap().to_string_lossy(),
+        ));
         let mut settings = crate::mocks::MockSettingsStore::default();
         paths.register(inner.clone(), &mut settings);
         paths.set_watch(&inner, true, &mut settings);

@@ -21,6 +21,14 @@
   "model.field.title": "Başlık",
   "model.field.unanswered": "yanıtsız",
   "model.field.year": "Yıl",
+  "model.identity.not_set": "%{source} · ayarlanmadı",
+  "model.identity.observed_none": "— takılı birim yok",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "Klasör işaretçisi (.riff-library)",
+  "model.identity_source.local_path": "Yalnızca yol",
+  "model.identity_source.network_identity": "Yapılandırılmış ağ kimliği",
+  "model.identity_source.removable_label": "Sürücü etiketi",
+  "model.identity_source.stable_volume_id": "Windows birim kimliği",
   "model.metadata.unknown": "Bilinmiyor",
   "model.metadata.unknown_album": "Bilinmeyen Albüm",
   "model.metadata.unknown_artist": "Bilinmeyen Sanatçı",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "Parça kazancı",
   "model.tag.track_number": "Parça numarası",
   "model.tag.track_peak": "Parça tepe değeri",
-  "model.tag.year": "Yıl"
+  "model.tag.year": "Yıl",
+  "model.verdict.available": "Bağlı — kimlik doğrulandı.",
+  "model.verdict.conflict": "Bu yolda başka bir birim var. Doğru birimi seçmek için Bul'u kullanın.",
+  "model.verdict.relocation_pending": "Bu birim %{path} konumunda takılı. Taşımayı onaylamak için taşıma önizlemesini açın.",
+  "model.verdict.unavailable": "Bağlı değil — sürücü takılı değil. Yeniden bağlayın veya taşındıysa Bul'u kullanın."
 }

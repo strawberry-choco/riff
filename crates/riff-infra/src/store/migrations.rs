@@ -867,4 +867,36 @@ const MIGRATIONS: &[Migration] = &[
           )
         );",
     },
+    Migration {
+        version: 36,
+        name: "036_verbatim_path_normalization_pending",
+        // Windows `std::fs::canonicalize` hands back verbatim spellings
+        // (`\\?\C:\Music\...`, `\\?\UNC\server\share\...`), and older builds
+        // stored them as-is: Track identity is its path, so the prefix
+        // propagated into every path-keyed row and into the derived
+        // `tracks.path_key` (`/?/c:/music`). Plain spelling is now the
+        // storage convention, so an upgrading store needs a one-time pass
+        // that rewrites the convertible spellings. Migration SQL cannot run
+        // the form-aware peel (it is pure Rust string work and deliberately
+        // refuses `\\?\Volume{GUID}\...` and long paths), so this only
+        // records a pending marker for the store-open pass; the marker is
+        // inserted ONLY when at least one path-keyed row actually begins
+        // with `\\?\`, which keeps fresh stores — and stores that never
+        // stored a verbatim path — from paying for the pass.
+        sql: "INSERT INTO store_metadata(key, value)
+          SELECT 'verbatim_path_normalization_pending', '1'
+          WHERE EXISTS(SELECT 1 FROM tracks WHERE path LIKE '\\\\?\\%')
+             OR EXISTS(SELECT 1 FROM library_path_records WHERE last_mount_path LIKE '\\\\?\\%')
+             OR EXISTS(SELECT 1 FROM watch_states WHERE path LIKE '\\\\?\\%')
+             OR EXISTS(SELECT 1 FROM library_paths WHERE path LIKE '\\\\?\\%')
+             OR EXISTS(SELECT 1 FROM playlist_entries WHERE track_id LIKE '\\\\?\\%')
+             OR EXISTS(SELECT 1 FROM track_fingerprints WHERE path LIKE '\\\\?\\%')
+             OR EXISTS(SELECT 1 FROM track_fidelity WHERE path LIKE '\\\\?\\%')
+             OR EXISTS(SELECT 1 FROM track_source_tags WHERE path LIKE '\\\\?\\%')
+             OR EXISTS(SELECT 1 FROM track_tag_edits WHERE path LIKE '\\\\?\\%')
+             OR EXISTS(SELECT 1 FROM duplicate_edges
+                        WHERE track_a LIKE '\\\\?\\%' OR track_b LIKE '\\\\?\\%')
+             OR EXISTS(SELECT 1 FROM duplicate_ignores
+                        WHERE track_a LIKE '\\\\?\\%' OR track_b LIKE '\\\\?\\%');",
+    },
 ];

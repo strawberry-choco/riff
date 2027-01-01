@@ -21,6 +21,14 @@
   "model.field.title": "Název",
   "model.field.unanswered": "nevyplněno",
   "model.field.year": "Rok",
+  "model.identity.not_set": "%{source} · nenastaveno",
+  "model.identity.observed_none": "— není připojen žádný svazek",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "Značka složky (.riff-library)",
+  "model.identity_source.local_path": "Pouze cesta",
+  "model.identity_source.network_identity": "Nastavená síťová identita",
+  "model.identity_source.removable_label": "Štítek disku",
+  "model.identity_source.stable_volume_id": "ID svazku Windows",
   "model.metadata.unknown": "Neznámé",
   "model.metadata.unknown_album": "Neznámé album",
   "model.metadata.unknown_artist": "Neznámý interpret",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "Zesílení skladby",
   "model.tag.track_number": "Číslo skladby",
   "model.tag.track_peak": "Vrchol skladby",
-  "model.tag.year": "Rok"
+  "model.tag.year": "Rok",
+  "model.verdict.available": "Připojeno — identita potvrzena.",
+  "model.verdict.conflict": "Na této cestě je jiný svazek. Vyberte správný svazek pomocí Najít.",
+  "model.verdict.relocation_pending": "Tento svazek je připojen v %{path}. Potvrďte přesun v náhledu přesunu.",
+  "model.verdict.unavailable": "Nepřipojeno — disk není připojen. Připojte jej znovu, nebo jej Najít, pokud se přesunul."
 }

@@ -6922,12 +6922,16 @@ mod library_path_tests {
     use std::collections::HashMap;
     use std::path::Path;
 
-    /// A root that exists on disk, so the module's canonicalization is the
-    /// identity a real registration would see.
+    /// A root that exists on disk, canonicalized and peeled the way a real
+    /// registration stores it (the plain spelling, never Windows' verbatim
+    /// `\\?\` form).
     fn root(dir: &Path, name: &str) -> std::path::PathBuf {
         let path = dir.join(name);
         std::fs::create_dir_all(&path).unwrap();
-        std::fs::canonicalize(path).unwrap()
+        let canonical = std::fs::canonicalize(path).unwrap();
+        std::path::PathBuf::from(riff_backend::app::peel_verbatim_prefix(
+            &canonical.to_string_lossy(),
+        ))
     }
 
     /// A [`LibraryPaths`] with the recording watch adapter and a scan front

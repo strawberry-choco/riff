@@ -21,6 +21,14 @@
   "model.field.title": "Titel",
   "model.field.unanswered": "unbeantwortet",
   "model.field.year": "Jahr",
+  "model.identity.not_set": "%{source} · nicht gesetzt",
+  "model.identity.observed_none": "— kein Volume eingehängt",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "Ordnermarkierung (.riff-library)",
+  "model.identity_source.local_path": "Nur Pfad",
+  "model.identity_source.network_identity": "Konfigurierte Netzwerkidentität",
+  "model.identity_source.removable_label": "Laufwerksbezeichnung",
+  "model.identity_source.stable_volume_id": "Windows-Volume-ID",
   "model.metadata.unknown": "Unbekannt",
   "model.metadata.unknown_album": "Unbekanntes Album",
   "model.metadata.unknown_artist": "Unbekannter Künstler",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "Titel-Gain",
   "model.tag.track_number": "Titelnummer",
   "model.tag.track_peak": "Titel-Spitzenwert",
-  "model.tag.year": "Jahr"
+  "model.tag.year": "Jahr",
+  "model.verdict.available": "Verbunden — Identität bestätigt.",
+  "model.verdict.conflict": "An diesem Pfad liegt ein anderes Volume. Verwende Auffinden, um das richtige Volume zu wählen.",
+  "model.verdict.relocation_pending": "Dieses Volume ist unter %{path} eingehängt. Öffne die Verschiebevorschau, um den Umzug zu bestätigen.",
+  "model.verdict.unavailable": "Nicht verbunden — das Laufwerk ist nicht eingehängt. Verbinde es erneut oder verwende Auffinden, falls es verschoben wurde."
 }

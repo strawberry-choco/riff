@@ -21,6 +21,14 @@
   "model.field.title": "Titolo",
   "model.field.unanswered": "senza risposta",
   "model.field.year": "Anno",
+  "model.identity.not_set": "%{source} · non impostato",
+  "model.identity.observed_none": "— nessun volume montato",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "Marcatore di cartella (.riff-library)",
+  "model.identity_source.local_path": "Solo percorso",
+  "model.identity_source.network_identity": "Identità di rete configurata",
+  "model.identity_source.removable_label": "Etichetta dell'unità",
+  "model.identity_source.stable_volume_id": "ID volume Windows",
   "model.metadata.unknown": "Sconosciuto",
   "model.metadata.unknown_album": "Album sconosciuto",
   "model.metadata.unknown_artist": "Artista sconosciuto",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "Guadagno brano",
   "model.tag.track_number": "Numero brano",
   "model.tag.track_peak": "Picco brano",
-  "model.tag.year": "Anno"
+  "model.tag.year": "Anno",
+  "model.verdict.available": "Connesso — identità confermata.",
+  "model.verdict.conflict": "Un altro volume si trova in questo percorso. Usa Individua per scegliere il volume corretto.",
+  "model.verdict.relocation_pending": "Questo volume è montato in %{path}. Apri l'anteprima di riposizionamento per confermare lo spostamento.",
+  "model.verdict.unavailable": "Non connesso — l'unità non è montata. Ricollegala oppure usa Individua se è stata spostata."
 }

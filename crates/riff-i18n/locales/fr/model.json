@@ -21,6 +21,14 @@
   "model.field.title": "Titre",
   "model.field.unanswered": "sans réponse",
   "model.field.year": "Année",
+  "model.identity.not_set": "%{source} · non défini",
+  "model.identity.observed_none": "— aucun volume monté",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "Marqueur de dossier (.riff-library)",
+  "model.identity_source.local_path": "Chemin uniquement",
+  "model.identity_source.network_identity": "Identité réseau configurée",
+  "model.identity_source.removable_label": "Étiquette du lecteur",
+  "model.identity_source.stable_volume_id": "ID de volume Windows",
   "model.metadata.unknown": "Inconnu",
   "model.metadata.unknown_album": "Album inconnu",
   "model.metadata.unknown_artist": "Artiste inconnu",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "Gain de piste",
   "model.tag.track_number": "Numéro de piste",
   "model.tag.track_peak": "Crête de piste",
-  "model.tag.year": "Année"
+  "model.tag.year": "Année",
+  "model.verdict.available": "Connecté — identité confirmée.",
+  "model.verdict.conflict": "Un autre volume se trouve à ce chemin. Utilisez Localiser pour choisir le bon volume.",
+  "model.verdict.relocation_pending": "Ce volume est monté sur %{path}. Ouvrez l'aperçu de relocalisation pour confirmer le déplacement.",
+  "model.verdict.unavailable": "Non connecté — le lecteur n'est pas monté. Rebranchez-le ou utilisez Localiser s'il a été déplacé."
 }

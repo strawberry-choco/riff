@@ -45,12 +45,13 @@ fn test_store_fresh_start_creates_file_and_applies_initial_migration_once() {
     //   + v31 (the Library Path collection-marker opt-in and label-confirmation flags).
     //   + v32 (the Background load profile code)
     //   + v33 (the duplicate ignore-pair table) + v34 (the language preference)
-    //   + v35 (the imported tag base and per-field tag edit override tables).
+    //   + v35 (the imported tag base and per-field tag edit override tables)
+    //   + v36 (the verbatim path normalization pending marker).
     assert_eq!(
         applied.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36
         ]
     );
 }
@@ -103,12 +104,12 @@ fn test_store_double_apply_is_idempotent() {
             mapped.collect()
         })
         .expect("reading schema_migrations must work");
-    assert_eq!(rows.len(), 35, "no duplicate migration rows allowed");
+    assert_eq!(rows.len(), 36, "no duplicate migration rows allowed");
     assert_eq!(
         rows.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36
         ]
     );
 
@@ -383,7 +384,7 @@ fn test_store_checksum_tamper_is_fatal() {
             )
             .expect("the tampered bookkeeping row must still be there");
     assert_eq!(
-        tampered, 35,
+        tampered, 36,
         "the store's own migration rows are untouched: nothing re-applied, nothing replaced"
     );
 }
@@ -903,8 +904,8 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
             })
             .expect("counting migration rows must work");
         assert_eq!(
-            count, 35,
-            "migration 026 is re-recorded beside 027 through 035, not duplicated"
+            count, 36,
+            "migration 026 is re-recorded beside 027 through 036, not duplicated"
         );
 
         // Both boolean columns are constrained to 0/1.
@@ -978,7 +979,7 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
                 })
             })
             .expect("reading the latest version must work");
-        assert_eq!(latest, 35, "035 is the latest recorded migration");
+        assert_eq!(latest, 36, "036 is the latest recorded migration");
     }
 }
 
@@ -1071,8 +1072,8 @@ fn test_store_migration_032_adds_the_load_profile_column() {
             })
             .expect("counting migration rows must work");
         assert_eq!(
-            count, 35,
-            "migration 032 is recorded beside 033 through 035 and every earlier migration, not duplicated"
+            count, 36,
+            "migration 032 is recorded beside 033 through 036 and every earlier migration, not duplicated"
         );
 
         // The column default survives in the schema, not just in the row.
@@ -12451,7 +12452,7 @@ fn opening_a_pre_25_store_converts_to_incremental_auto_vacuum_once() {
         .expect("reading schema_migrations");
     assert_eq!(
         versions.last(),
-        Some(&35),
+        Some(&36),
         "the latest migration applies before the conversion in the same open"
     );
     let library_paths: Vec<String> = store
@@ -14487,4 +14488,684 @@ fn the_flagged_page_shows_the_edited_title() {
         Some("Renamed"),
         "the flagged row carries the edited title"
     );
+}
+
+// --- Verbatim path normalization (migration 036 + the open pass) -----------
+//
+// Windows `std::fs::canonicalize` returns `\\?\C:\Music\...`; older builds
+// stored that spelling as Track identity, so it propagated into every
+// path-keyed table and into `tracks.path_key` (`/?/c:/music`). Migration 036
+// records a pending marker when an upgrading store holds any prefixed path
+// and the store-open pass rewrites the convertible spellings back to plain
+// ones, clearing the marker in the same transaction. `\\?\Volume{GUID}\...`
+// rows stay verbatim and their keys untouched.
+mod verbatim_path_normalization_tests {
+    use super::*;
+    use riff_persistence::path_identity::PathIdentityPolicy;
+    use riff_persistence::store::{
+        LibraryPathKind, LibraryPathRecord, SettingsStore, VolumeIdentitySource,
+    };
+
+    const PENDING: &str = "verbatim_path_normalization_pending";
+
+    /// A `library_path_records` row with every column explicit.
+    fn record(id: &str, label: &str, path: &str, policy: PathIdentityPolicy) -> LibraryPathRecord {
+        LibraryPathRecord {
+            id: id.to_string(),
+            label: label.to_string(),
+            last_mount_path: PathBuf::from(path),
+            path_in_volume: String::new(),
+            kind: LibraryPathKind::Local,
+            identity_source: VolumeIdentitySource::LocalPath,
+            identity_value: None,
+            path_policy: policy,
+            last_seen: None,
+            forgotten: false,
+            marker_opt_in: false,
+            label_confirmed: false,
+        }
+    }
+
+    /// Whether the pending marker row exists in `store_metadata`.
+    fn pending_marker(store: &SqliteStore) -> bool {
+        store
+            .with_connection(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM store_metadata WHERE key = ?1",
+                    [PENDING],
+                    |row| row.get::<_, i64>(0),
+                )
+            })
+            .expect("reading the pending marker works")
+            != 0
+    }
+
+    /// Every stored spelling of one table's path column, sorted.
+    fn stored_paths(store: &SqliteStore, table: &str, column: &str) -> Vec<String> {
+        store
+            .with_connection(|conn| {
+                let mut stmt =
+                    conn.prepare(&format!("SELECT {column} FROM {table} ORDER BY {column}"))?;
+                let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+                rows.collect()
+            })
+            .expect("reading the stored paths works")
+    }
+
+    /// One Track's stored `path_key`.
+    fn stored_key(store: &SqliteStore, path: &str) -> String {
+        store
+            .with_connection(|conn| {
+                conn.query_row(
+                    "SELECT path_key FROM tracks WHERE path = ?1",
+                    [path],
+                    |row| row.get::<_, String>(0),
+                )
+            })
+            .expect("reading the stored path_key works")
+    }
+
+    /// Seed every path-keyed table with the given spellings, using the real
+    /// schema columns and constraints (FKs, CHECKs, canonical pair order).
+    ///
+    /// `paths` are inserted as Tracks with a fingerprint, a fidelity row, a
+    /// source-tags base, a tag edit, and a playlist entry; `edges` and
+    /// `ignores` are inserted as canonical pairs. `records`/`watch`/`legacy`
+    /// are written directly too, so every table can be checked.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one seeding helper keeps every mixed-spelling fixture explicit"
+    )]
+    fn seed_all_tables(
+        store: &mut SqliteStore,
+        tracks: &[&str],
+        records: &[(&str, &str)],
+        watch: &[&str],
+        playlist: &[&str],
+        edges: &[(&str, &str)],
+        ignores: &[(&str, &str)],
+    ) {
+        // Records first (they own the policy resolution; saving them also
+        // writes the legacy `library_paths` rows), then the Tracks through the
+        // scan batch (which creates their album parents and writes the
+        // `path_key`), then their children and the playlist entries.
+        // The fixture records carry a case-insensitive policy so the derived
+        // key is the same on every OS (`c:/music/a.flac`, never the raw
+        // `C:/Music/a.flac` the default policy would leave).
+        let records: Vec<LibraryPathRecord> = records
+            .iter()
+            .map(|(id, path)| {
+                record(
+                    id,
+                    path.rsplit(['\\', '/']).next().unwrap_or(path),
+                    path,
+                    PathIdentityPolicy {
+                        case_insensitive: true,
+                        unicode_normalizing: false,
+                    },
+                )
+            })
+            .collect();
+        store
+            .save_library_path_records(&records)
+            .expect("records save");
+        let scanned: Vec<Track> = tracks
+            .iter()
+            .map(|path| library_track(path, "Seed", Some("Artist"), "Album", None))
+            .collect();
+        store
+            .apply_scan_batch(&scanned)
+            .expect("track scan batch applies");
+        store
+            .with_connection(|conn| {
+                for path in watch {
+                    conn.execute(
+                        "INSERT INTO watch_states(path, state) VALUES (?1, 'enabled')",
+                        [path],
+                    )?;
+                }
+                for path in tracks {
+                    conn.execute(
+                        "INSERT INTO track_fingerprints(path, algorithm_version, source_len,
+                            status, computed_at_nanos)
+                         VALUES (?1, 1, 0, 'ready', 0)",
+                        [path],
+                    )?;
+                    conn.execute(
+                        "INSERT INTO track_fidelity(path, analysis_version, source_len,
+                            source_mtime_nanos, status, computed_at_nanos)
+                         VALUES (?1, 1, 0, 0, 'ready', 0)",
+                        [path],
+                    )?;
+                    // `apply_scan_batch` already writes the imported tag base
+                    // (`track_source_tags`), so only the tag edit is added.
+                    conn.execute(
+                        "INSERT INTO track_tag_edits(path, field, text_value)
+                         VALUES (?1, 'title', 'Seed')",
+                        [path],
+                    )?;
+                }
+                let playlist_id: String =
+                    conn.query_row("SELECT id FROM playlists LIMIT 1", [], |row| row.get(0))?;
+                for (index, path) in playlist.iter().enumerate() {
+                    conn.execute(
+                        "INSERT INTO playlist_entries(playlist_id, position, track_id)
+                         VALUES (?1, ?2, ?3)",
+                        rusqlite::params![
+                            playlist_id,
+                            i64::try_from(index).unwrap_or(i64::MAX),
+                            path
+                        ],
+                    )?;
+                }
+                for (a, b) in edges {
+                    conn.execute(
+                        "INSERT INTO duplicate_edges(track_a, track_b, confidence, overlap_ratio)
+                         VALUES (?1, ?2, 0.9, 0.8)",
+                        [a, b],
+                    )?;
+                }
+                for (a, b) in ignores {
+                    conn.execute(
+                        "INSERT INTO duplicate_ignores(track_a, track_b, ignored_at_nanos)
+                         VALUES (?1, ?2, 42)",
+                        [a, b],
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("seeding every path-keyed table works");
+    }
+
+    /// Create an empty playlist so `seed_all_tables` can attach entries.
+    fn seed_playlist(store: &mut SqliteStore) -> PlaylistId {
+        store.create_playlist("Seed", &[]).expect("playlist create")
+    }
+
+    /// A fresh store has no pending marker and no pass to run.
+    #[test]
+    fn a_fresh_store_never_carries_the_verbatim_normalization_marker() {
+        let (_dir, _db_path, store, _changes_rx) = open_store_with_path();
+        assert!(
+            !pending_marker(&store),
+            "a fresh store must not be told to run the normalization pass"
+        );
+    }
+
+    /// An upgrading store holding prefixed rows gets the marker from migration
+    /// 036, and the open pass rewrites every convertible spelling to plain
+    /// while leaving `\\?\Volume{GUID}\...` rows verbatim.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one test seeds every path-keyed table and asserts each rewrite and each preservation"
+    )]
+    fn mixed_verbatim_store_is_normalized_once_and_volume_rows_stay_verbatim() {
+        let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
+        let playlist_id = seed_playlist(&mut store);
+
+        let prefixed_track = r"\\?\C:\Music\a.flac";
+        let volume_track = r"\\?\Volume{4A2F-11C0}\Music\a.flac";
+        let prefixed_record = r"\\?\C:\Music";
+        let volume_record = r"\\?\Volume{4A2F-11C0}\Music";
+        seed_all_tables(
+            &mut store,
+            &[prefixed_track, volume_track],
+            &[("lp-music", prefixed_record), ("lp-vol", volume_record)],
+            &[prefixed_record, volume_record],
+            &[prefixed_track, volume_track],
+            &[(prefixed_track, volume_track)],
+            &[(prefixed_track, volume_track)],
+        );
+        drop(store);
+
+        // Roll migration 036 back so the upgrade path runs: the marker must be
+        // set by the upgrade, not by the pass that follows it.
+        {
+            let conn = rusqlite::Connection::open(&db_path).expect("open raw store");
+            conn.execute_batch("DELETE FROM schema_migrations WHERE version = 36;")
+                .expect("rolling back migration 36 works");
+        }
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let upgraded = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening an upgrading store applies migration 036 and normalizes");
+
+        // Every convertible spelling is plain now.
+        assert_eq!(
+            stored_paths(&upgraded, "tracks", "path"),
+            vec![r"C:\Music\a.flac".to_string(), volume_track.to_string()],
+            "the convertible Track path is plain; the Volume-GUID Track stays verbatim"
+        );
+        assert_eq!(
+            stored_paths(&upgraded, "library_path_records", "last_mount_path"),
+            vec![r"C:\Music".to_string(), volume_record.to_string()],
+            "the record path is rewritten; the Volume-GUID record stays verbatim"
+        );
+        assert_eq!(
+            stored_paths(&upgraded, "library_paths", "path"),
+            vec![r"C:\Music".to_string(), volume_record.to_string()],
+            "the legacy path row is rewritten; the Volume-GUID row stays verbatim"
+        );
+        assert_eq!(
+            stored_paths(&upgraded, "watch_states", "path"),
+            vec![r"C:\Music".to_string(), volume_record.to_string()],
+            "the watch state is rewritten; the Volume-GUID state stays verbatim"
+        );
+        for table in [
+            "track_fingerprints",
+            "track_fidelity",
+            "track_source_tags",
+            "track_tag_edits",
+        ] {
+            assert_eq!(
+                stored_paths(&upgraded, table, "path"),
+                vec![r"C:\Music\a.flac".to_string(), volume_track.to_string()],
+                "{table} follows its Track: convertible path plain, Volume-GUID path verbatim"
+            );
+        }
+        assert_eq!(
+            stored_paths(&upgraded, "playlist_entries", "track_id"),
+            vec![r"C:\Music\a.flac".to_string(), volume_track.to_string()],
+            "the playlist entry follows its Track"
+        );
+        let edges: Vec<(String, String)> = upgraded
+            .with_connection(|conn| {
+                let mut stmt =
+                    conn.prepare("SELECT track_a, track_b FROM duplicate_edges ORDER BY track_a")?;
+                let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                rows.collect()
+            })
+            .expect("reading duplicate_edges works");
+        assert_eq!(
+            edges,
+            vec![(r"C:\Music\a.flac".to_string(), volume_track.to_string())],
+            "the duplicate edge keeps its canonical order with the rewritten endpoint"
+        );
+        let ignores: Vec<(String, String)> = upgraded
+            .with_connection(|conn| {
+                let mut stmt = conn
+                    .prepare("SELECT track_a, track_b FROM duplicate_ignores ORDER BY track_a")?;
+                let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                rows.collect()
+            })
+            .expect("reading duplicate_ignores works");
+        assert_eq!(
+            ignores,
+            vec![(r"C:\Music\a.flac".to_string(), volume_track.to_string())],
+            "the ignored pair keeps its canonical order with the rewritten endpoint"
+        );
+
+        // The key is recomputed from the plain raw path, never left as the
+        // pre-fix `/?/c:/music/...`.
+        let plain_key = stored_key(&upgraded, r"C:\Music\a.flac");
+        assert_eq!(plain_key, "c:/music/a.flac", "the rewritten key is plain");
+        assert!(
+            !plain_key.starts_with("/?/"),
+            "the rewritten key must never carry the verbatim marker"
+        );
+        assert_eq!(
+            stored_key(&upgraded, volume_track),
+            "/?/volume{4a2f-11c0}/music/a.flac",
+            "the Volume-GUID key is untouched: it keeps the pre-fix verbatim marker"
+        );
+
+        // The marker is cleared once the pass has run.
+        assert!(
+            !pending_marker(&upgraded),
+            "the pass clears the pending marker in the same transaction"
+        );
+        assert!(
+            !stored_paths(&upgraded, "tracks", "path")
+                .iter()
+                .any(|path| path.starts_with(r"\\?\C:")),
+            "no convertible prefixed spelling survives the pass"
+        );
+        let _ = playlist_id;
+    }
+
+    /// A second open with no marker does nothing: a prefixed row reintroduced
+    /// after the pass stays untouched.
+    #[test]
+    fn a_second_open_without_the_marker_is_a_noop() {
+        let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
+        seed_playlist(&mut store);
+        let prefixed_track = r"\\?\C:\Music\a.flac";
+        seed_all_tables(
+            &mut store,
+            &[prefixed_track],
+            &[("lp-music", r"\\?\C:\Music")],
+            &[],
+            &[prefixed_track],
+            &[],
+            &[],
+        );
+        // Mark the store as already normalized, then reopen: the prefixed row
+        // must survive because the pass must not run without the marker.
+        store
+            .with_connection(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO store_metadata(key, value)
+                     VALUES ('verbatim_path_normalization_pending', '1');
+                     DELETE FROM store_metadata WHERE key = 'verbatim_path_normalization_pending';",
+                )
+            })
+            .expect("clearing the marker works");
+        drop(store);
+
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let reopened = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening works");
+        assert_eq!(
+            stored_paths(&reopened, "tracks", "path"),
+            vec![prefixed_track.to_string()],
+            "with no marker the pass does not run: the prefixed row stays untouched"
+        );
+    }
+
+    /// A plain row already occupying a converted spelling wins: the prefixed
+    /// row stays verbatim, its dependent rows stay consistent, and the plain
+    /// row is preserved.
+    #[test]
+    fn a_colliding_plain_row_is_preserved_and_the_prefixed_row_stays_verbatim() {
+        let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
+        seed_playlist(&mut store);
+        let prefixed_track = r"\\?\C:\Music\dup.flac";
+        let plain_track = r"C:\Music\dup.flac";
+        let other_track = r"\\?\C:\Music\b.flac";
+        seed_all_tables(
+            &mut store,
+            &[prefixed_track, plain_track, other_track],
+            &[("lp-music", r"C:\Music")],
+            &[],
+            &[prefixed_track, plain_track, other_track],
+            &[],
+            &[],
+        );
+        store
+            .with_connection(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO store_metadata(key, value)
+                     VALUES ('verbatim_path_normalization_pending', '1');",
+                )
+            })
+            .expect("setting the marker works");
+        drop(store);
+
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let reopened = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening runs the pass");
+
+        assert_eq!(
+            stored_paths(&reopened, "tracks", "path"),
+            vec![
+                r"C:\Music\b.flac".to_string(),
+                plain_track.to_string(),
+                prefixed_track.to_string(),
+            ],
+            "the plain row is preserved, the colliding prefixed row stays verbatim, and the other convertible row is rewritten"
+        );
+        assert_eq!(
+            stored_paths(&reopened, "playlist_entries", "track_id"),
+            vec![
+                r"C:\Music\b.flac".to_string(),
+                plain_track.to_string(),
+                prefixed_track.to_string(),
+            ],
+            "the colliding prefixed row's playlist entry stays verbatim with its Track"
+        );
+        assert_eq!(
+            stored_paths(&reopened, "track_fingerprints", "path"),
+            vec![
+                r"C:\Music\b.flac".to_string(),
+                plain_track.to_string(),
+                prefixed_track.to_string(),
+            ],
+            "the colliding prefixed row's children stay verbatim with its Track"
+        );
+    }
+
+    /// A store whose migration 036 newly applies but which holds no prefixed
+    /// path never gets the pending marker.
+    #[test]
+    fn migration_036_sets_no_marker_when_no_path_is_verbatim() {
+        let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
+        seed_playlist(&mut store);
+        seed_all_tables(
+            &mut store,
+            &[r"C:\Music\a.flac"],
+            &[("lp-music", r"C:\Music")],
+            &[r"C:\Music"],
+            &[r"C:\Music\a.flac"],
+            &[],
+            &[],
+        );
+        store
+            .with_connection(|conn| {
+                conn.execute_batch("DELETE FROM schema_migrations WHERE version = 36;")
+            })
+            .expect("rolling back migration 36 works");
+        drop(store);
+
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let upgraded = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening applies migration 036");
+        assert!(
+            !pending_marker(&upgraded),
+            "a store with no prefixed path must not receive the pending marker"
+        );
+        assert_eq!(
+            stored_paths(&upgraded, "tracks", "path"),
+            vec![r"C:\Music\a.flac".to_string()],
+            "a plain store is untouched"
+        );
+    }
+
+    /// A converted record path yields a plain `path_key` under the record's
+    /// policy — the regression this pass exists to fix.
+    #[test]
+    fn a_converted_record_path_keys_as_plain_not_verbatim() {
+        let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
+        seed_playlist(&mut store);
+        let prefixed_record = r"\\?\C:\Music";
+        let prefixed_track = r"\\?\C:\Music\a.flac";
+        seed_all_tables(
+            &mut store,
+            &[prefixed_track],
+            &[("lp-music", prefixed_record)],
+            &[],
+            &[],
+            &[],
+            &[],
+        );
+        // The pre-fix key is the verbatim marker the Diagnostics used to show.
+        assert_eq!(
+            stored_key(&store, prefixed_track),
+            "/?/c:/music/a.flac",
+            "the fixture must carry the pre-fix verbatim key"
+        );
+        store
+            .with_connection(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO store_metadata(key, value)
+                     VALUES ('verbatim_path_normalization_pending', '1');",
+                )
+            })
+            .expect("setting the marker works");
+        drop(store);
+
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let reopened = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening runs the pass");
+        assert_eq!(
+            stored_key(&reopened, r"C:\Music\a.flac"),
+            "c:/music/a.flac",
+            "the converted path keys as plain `c:/music/a.flac`, not `/?/c:/music/a.flac`"
+        );
+        assert!(
+            stored_paths(&reopened, "tracks", "path")
+                .iter()
+                .all(|path| !path.starts_with("/?/")),
+            "no Track carries the verbatim marker in its path"
+        );
+    }
+
+    /// A converted record changes the policy that covers its plain Tracks: a
+    /// plain Track whose key was resolved through the platform default
+    /// (because the record root was still verbatim) gets its key rebuilt
+    /// under the record's own policy in the same transaction.
+    #[test]
+    fn a_converted_record_rebuilds_the_key_of_every_plain_track_under_it() {
+        let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
+        seed_playlist(&mut store);
+        let prefixed_record = r"\\?\C:\Music";
+        let plain_track = r"C:\Music\b.flac";
+        seed_all_tables(
+            &mut store,
+            &[plain_track],
+            &[("lp-music", prefixed_record)],
+            &[],
+            &[],
+            &[],
+            &[],
+        );
+        // The plain Track's key was resolved under the platform default (the
+        // verbatim record root did not match `C:\Music`), so it carries a
+        // stale/wrong-case spelling. This is host-independent: the key is set
+        // explicitly, not left to the host policy.
+        store
+            .with_connection(|conn| {
+                conn.execute(
+                    "UPDATE tracks SET path_key = ?1 WHERE path = ?2",
+                    [r"c:\music\b.flac", plain_track],
+                )
+            })
+            .expect("setting the stale key works");
+        assert_eq!(
+            stored_key(&store, plain_track),
+            r"c:\music\b.flac",
+            "the fixture must carry a stale key"
+        );
+        store
+            .with_connection(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO store_metadata(key, value)
+                     VALUES ('verbatim_path_normalization_pending', '1');",
+                )
+            })
+            .expect("setting the marker works");
+        drop(store);
+
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let reopened = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening runs the pass");
+
+        assert_eq!(
+            stored_paths(&reopened, "library_path_records", "last_mount_path"),
+            vec![r"C:\Music".to_string()],
+            "the record path is rewritten to its plain form"
+        );
+        assert_eq!(
+            stored_paths(&reopened, "tracks", "path"),
+            vec![plain_track.to_string()],
+            "the plain Track path is unchanged"
+        );
+        assert_eq!(
+            stored_key(&reopened, plain_track),
+            "c:/music/b.flac",
+            "the Track's key is rebuilt under the post-rewrite record policy"
+        );
+    }
+
+    /// A colliding prefixed Track's playlist entry stays verbatim: the entry
+    /// follows the Track it names, not the plain row that happens to share
+    /// its spelling.
+    #[test]
+    fn a_colliding_prefixed_tracks_playlist_entry_stays_verbatim() {
+        let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
+        seed_playlist(&mut store);
+        let prefixed_track = r"\\?\C:\Music\dup.flac";
+        let plain_track = r"C:\Music\dup.flac";
+        seed_all_tables(
+            &mut store,
+            &[prefixed_track, plain_track],
+            &[("lp-music", r"C:\Music")],
+            &[],
+            // Only the colliding prefixed Track has a playlist entry; the
+            // plain row's entry is never created, so the prefixed entry is
+            // the only candidate.
+            &[prefixed_track],
+            &[],
+            &[],
+        );
+        store
+            .with_connection(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO store_metadata(key, value)
+                     VALUES ('verbatim_path_normalization_pending', '1');",
+                )
+            })
+            .expect("setting the marker works");
+        drop(store);
+
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let reopened = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening runs the pass");
+
+        assert_eq!(
+            stored_paths(&reopened, "tracks", "path"),
+            vec![plain_track.to_string(), prefixed_track.to_string()],
+            "the colliding prefixed Track stays verbatim beside the plain row"
+        );
+        assert_eq!(
+            stored_paths(&reopened, "playlist_entries", "track_id"),
+            vec![prefixed_track.to_string()],
+            "the colliding prefixed Track's entry stays verbatim with its Track"
+        );
+    }
+
+    /// A dangling playlist entry (no Track row names it) still converts: a
+    /// dangling reference is valid product behavior and has no Track to
+    /// follow.
+    #[test]
+    fn a_dangling_convertible_playlist_entry_is_rewritten() {
+        let (_dir, db_path, mut store, _changes_rx) = open_store_with_path();
+        let playlist_id = seed_playlist(&mut store);
+        let orphan_entry = r"\\?\C:\Music\gone.flac";
+        store
+            .with_connection(|conn| {
+                conn.execute(
+                    "INSERT INTO playlist_entries(playlist_id, position, track_id)
+                     VALUES (?1, 0, ?2)",
+                    rusqlite::params![playlist_id.0.as_str(), orphan_entry],
+                )
+            })
+            .expect("seeding the dangling entry works");
+        store
+            .with_connection(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO store_metadata(key, value)
+                     VALUES ('verbatim_path_normalization_pending', '1');",
+                )
+            })
+            .expect("setting the marker works");
+        drop(store);
+
+        let (changes_tx, _changes_rx) =
+            crossbeam_channel::unbounded::<riff_persistence::store::StoreChanged>();
+        let reopened = riff_infra::store::SqliteStore::open_and_migrate(&db_path, changes_tx)
+            .expect("reopening runs the pass");
+
+        assert_eq!(
+            stored_paths(&reopened, "playlist_entries", "track_id"),
+            vec![r"C:\Music\gone.flac".to_string()],
+            "a dangling convertible playlist entry is rewritten to its plain form"
+        );
+    }
 }

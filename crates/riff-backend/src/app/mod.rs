@@ -78,6 +78,12 @@ pub use riff_playback::app::{
 /// the integration suite, which import the trait from here.
 pub use riff_persistence::sync::MutexExt;
 
+/// The one Windows verbatim-prefix display wrapper and its peel helper,
+/// defined in `riff-persistence` beside `MutexExt` as a shared `std`-only
+/// utility. Re-exported at this historical path for the frontend, the
+/// console and the integration suite.
+pub use riff_persistence::path_identity::{display_path, peel_verbatim_prefix};
+
 /// The Thumbnail cache stub from `riff-persistence`'s test-support module,
 /// re-exported for the test crate's shell composer, which builds the App
 /// Runtime bundle over mock ports and must fill the one bundle member the app

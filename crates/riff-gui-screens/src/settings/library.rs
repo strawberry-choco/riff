@@ -27,6 +27,7 @@ use riff_gui_model::i18n::{error_text, tr, tr_args};
 use riff_gui_model::intent::PlatformIntent;
 use riff_gui_model::{LibraryPathView, LocateCandidateView, RelocationDraftView};
 use riff_gui_theme::Palette;
+use riff_gui_theme::icons::{Icon, icon};
 use riff_gui_theme::motion::MotionWash;
 use riff_gui_theme::tokens;
 use riff_gui_theme::type_roles::TypeRole;
@@ -111,6 +112,8 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
             ShellKey::SidebarLibraryFolders,
             folder_rows,
         ))
+        .child(dynamic(move || relocation_pending_line(state)))
+        .child(dynamic(move || locate_band(model, state)))
         .child(load_card(model, state))
         .child(section(
             state,
@@ -151,8 +154,6 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         ))
         .child(duplicates_card(model, state))
         .child(dynamic(move || clear_band(model, state)))
-        .child(dynamic(move || relocation_pending_line(state)))
-        .child(dynamic(move || locate_band(model, state)))
         .child(status_line(
             state.palette,
             state.settings_status.get(),
@@ -698,9 +699,9 @@ fn kind_control(
     segments
 }
 
-/// The inline Diagnostics block: observed volume identity, the record's
-/// identity source/value, the computed path key, the policy in words, the
-/// advisory Path Type suggestion, the Network identity editor for Network
+/// The inline Diagnostics block: the verdict first, the Registered and
+/// Observed identity pair, the technical details (path key and policy)
+/// collapsed behind a disclosure, the Network identity editor for Network
 /// rows, and the Collection marker opt-in for Removable rows.
 fn diagnostics_block(
     model: Stored<UiModel>,
@@ -711,24 +712,12 @@ fn diagnostics_block(
         return view().into_element();
     }
     let palette = state.palette;
-    let observed = entry
-        .observed_identity
-        .clone()
-        .unwrap_or_else(|| tr(SettingsKey::LibraryNoVolumeObserved));
-    let identity = match &entry.identity_value {
-        Some(value) => tr_args(
-            SettingsKey::LibraryIdentityWithValue,
-            &[
-                ("source", entry.identity_source.clone()),
-                ("value", value.clone()),
-            ],
-        ),
-        None => tr_args(
-            SettingsKey::LibraryIdentityNone,
-            &[("source", entry.identity_source.clone())],
-        ),
-    };
-    let suggested = tr(LibraryPathView::kind_label(entry.suggested_kind));
+    let registered = LibraryPathView::registered_identity_line(
+        entry.identity_source,
+        entry.identity_value.as_deref(),
+    );
+    let observed = LibraryPathView::observed_identity_line(entry.observed_identity.as_ref());
+    let verdict = LibraryPathView::verdict_line(entry.availability.as_ref());
     let mut block = view()
         .flex_col()
         .gap(px(tokens::SPACE_XS))
@@ -756,58 +745,174 @@ fn diagnostics_block(
                     SettingsKey::LibraryCloseDiagnostics,
                     move || state.library_diagnostics.set(None),
                 )),
-        )
-        .child(
-            text(tr_args(
-                SettingsKey::LibraryObservedVolume,
-                &[("observed", observed)],
-            ))
-            .role_label()
-            .text_color(move || palette.get().ink_3)
-            .test_id("library-diagnostics-observed"),
-        )
-        .child(
-            text(tr_args(
-                SettingsKey::LibraryIdentitySource,
-                &[("identity", identity)],
-            ))
-            .role_label()
-            .text_color(move || palette.get().ink_3)
-            .test_id("library-diagnostics-identity"),
-        )
-        .child(
-            text(tr_args(
-                SettingsKey::LibraryPathKey,
-                &[("key", entry.path_key.clone())],
-            ))
-            .role_label()
-            .text_color(move || palette.get().ink_3)
-            .test_id("library-diagnostics-path-key"),
-        )
-        .child(
-            text(tr_args(
-                SettingsKey::LibraryPathPolicy,
-                &[("policy", entry.path_policy.clone())],
-            ))
-            .role_label()
-            .text_color(move || palette.get().ink_3)
-            .test_id("library-diagnostics-path-policy"),
-        )
-        .child(
-            text(tr_args(
-                SettingsKey::LibrarySuggestedPathType,
-                &[("suggested", suggested)],
-            ))
-            .role_label()
-            .text_color(move || palette.get().ink_3)
-            .test_id("library-diagnostics-suggested"),
         );
+    if !verdict.is_empty() {
+        block = block.child(diagnostics_verdict(model, state, entry, verdict));
+    }
+    block = block
+        .child(diagnostics_fact_row(
+            palette,
+            SettingsKey::LibraryDiagnosticsRegistered,
+            registered,
+            "library-diagnostics-registered",
+        ))
+        .child(diagnostics_fact_row(
+            palette,
+            SettingsKey::LibraryDiagnosticsObserved,
+            observed,
+            "library-diagnostics-observed",
+        ))
+        .child(diagnostics_technical_details(state, palette, entry));
 
     if entry.kind == LibraryPathKind::Network {
         block = block.child(network_identity_row(model, state, entry, palette));
     }
     block = block.child(marker_row(model, state, entry, palette));
     block.into_element()
+}
+
+/// The Diagnostics verdict row: the next step for a missing or conflicting
+/// volume, the relocation preview for a moved volume, and identity
+/// confirmation for an available one. The action reuses the row's Locate
+/// handler or opens the existing relocation preview directly.
+fn diagnostics_verdict(
+    model: Stored<UiModel>,
+    state: UiState,
+    entry: &LibraryPathView,
+    verdict: String,
+) -> impl IntoElement {
+    let palette = state.palette;
+    let row = view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_MD))
+        .test_id("library-diagnostics-verdict-row")
+        .child(
+            text(verdict)
+                .flex_1()
+                .role_body()
+                .text_color(move || palette.get().ink)
+                .test_id("library-diagnostics-verdict"),
+        );
+    match &entry.availability {
+        Some(Availability::Unavailable | Availability::Conflict { .. }) => {
+            let locate_entry = entry.clone();
+            row.child(action_row(
+                state,
+                "library-diagnostics-locate",
+                SettingsKey::LibraryLocate,
+                move || open_locate(model, state, &locate_entry),
+            ))
+        }
+        Some(Availability::RelocationPending { candidate_path, .. }) => {
+            let relocation_id = entry.id.clone();
+            let candidate_path = candidate_path.clone();
+            row.child(action_row(
+                state,
+                "library-diagnostics-open-relocation",
+                SettingsKey::LibraryOpenRelocationPreview,
+                move || {
+                    open_relocation_preview(model, state, &relocation_id, candidate_path.clone());
+                },
+            ))
+        }
+        _ => row,
+    }
+}
+
+/// One Diagnostics identity fact: the row label in muted ink and the composed
+/// identity value beside it. `id` names the value's text node.
+fn diagnostics_fact_row(
+    palette: Signal<Palette>,
+    label: SettingsKey,
+    value: String,
+    id: &'static str,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .gap(px(tokens::SPACE_MD))
+        .child(
+            text(tr(label))
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        )
+        .child(
+            text(value)
+                .role_label()
+                .text_color(move || palette.get().ink_2)
+                .test_id(id),
+        )
+}
+
+/// The Diagnostics technical details: the computed path key and the policy
+/// phrase behind a disclosure that starts collapsed on every Diagnostics
+/// open.
+fn diagnostics_technical_details(
+    state: UiState,
+    palette: Signal<Palette>,
+    entry: &LibraryPathView,
+) -> impl IntoElement {
+    let expanded = move || state.library_diagnostics_technical.get();
+    let toggle = view()
+        .on_press(move || {
+            state
+                .library_diagnostics_technical
+                .update(|open| *open = !*open);
+        })
+        .test_id("library-diagnostics-technical-toggle")
+        .label(move || tr(SettingsKey::LibraryDiagnosticsTechnicalDetails))
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::SPACE_XS))
+        .hover_wash()
+        .hover(|s| s.bg(move || palette.get().row_hover))
+        .child(dynamic(move || {
+            let glyph = if expanded() {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            };
+            icon(glyph, tokens::ICON_INLINE, move || palette.get().ink_3).into_element()
+        }))
+        .child(
+            text(tr(SettingsKey::LibraryDiagnosticsTechnicalDetails))
+                .role_label()
+                .text_color(move || palette.get().ink_3),
+        );
+    let toggle = riff_gui_theme::ring::tab_ring(toggle, palette);
+    let path_key = entry.path_key.clone();
+    let path_policy = entry.path_policy.clone();
+    view()
+        .flex_col()
+        .gap(px(tokens::SPACE_XS))
+        .child(toggle)
+        .child(dynamic(move || {
+            if !expanded() {
+                return view().into_element();
+            }
+            view()
+                .flex_col()
+                .gap(px(tokens::SPACE_XS))
+                .child(
+                    text(tr_args(
+                        SettingsKey::LibraryDiagnosticsPathKey,
+                        &[("key", path_key.clone())],
+                    ))
+                    .role_label()
+                    .text_color(move || palette.get().ink_3)
+                    .test_id("library-diagnostics-path-key"),
+                )
+                .child(
+                    text(tr_args(
+                        SettingsKey::LibraryDiagnosticsPolicy,
+                        &[("policy", path_policy.clone())],
+                    ))
+                    .role_label()
+                    .text_color(move || palette.get().ink_3)
+                    .test_id("library-diagnostics-path-policy"),
+                )
+                .into_element()
+        }))
 }
 
 /// The Network identity editor row in Diagnostics: a text input plus Save
@@ -1617,6 +1722,7 @@ fn remove_path_row(model: Stored<UiModel>, state: UiState, entry: LibraryPathVie
 fn clear_row_transients(state: UiState, id: &str) {
     if state.library_diagnostics.get_untracked().as_deref() == Some(id) {
         state.library_diagnostics.set(None);
+        state.library_diagnostics_technical.set(false);
     }
     if state.library_locate_row.get_untracked().as_deref() == Some(id) {
         state.library_locate_row.set(None);
@@ -1648,6 +1754,7 @@ fn toggle_diagnostics(state: UiState, entry: &LibraryPathView) {
         }
         state.library_diagnostics.set(Some(entry.id.clone()));
     }
+    state.library_diagnostics_technical.set(false);
 }
 
 fn open_locate(model: Stored<UiModel>, state: UiState, entry: &LibraryPathView) {
@@ -1670,7 +1777,9 @@ fn open_locate(model: Stored<UiModel>, state: UiState, entry: &LibraryPathView) 
         observed
             .into_iter()
             .map(|volume| {
-                let source = volume.identity.source.as_str();
+                let source = tr(LibraryPathView::identity_source_label(
+                    volume.identity.source,
+                ));
                 let value = volume.identity.value;
                 let label = volume
                     .label
@@ -1682,13 +1791,13 @@ fn open_locate(model: Stored<UiModel>, state: UiState, entry: &LibraryPathView) 
                         ("label", label.clone()),
                         ("path", volume.mount_path.display().to_string()),
                         ("value", value.clone()),
-                        ("source", source.to_owned()),
+                        ("source", source.clone()),
                     ],
                 );
                 LocateCandidateView {
                     path: volume.mount_path,
                     label,
-                    identity: format!("{source}: {value}"),
+                    identity: format!("{source} \u{b7} {value}"),
                     line,
                 }
             })

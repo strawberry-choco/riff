@@ -21,6 +21,14 @@
   "model.field.title": "标题",
   "model.field.unanswered": "未填写",
   "model.field.year": "年份",
+  "model.identity.not_set": "%{source} · 未设置",
+  "model.identity.observed_none": "— 未挂载任何卷",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "文件夹标记（.riff-library）",
+  "model.identity_source.local_path": "仅路径",
+  "model.identity_source.network_identity": "已配置的网络标识",
+  "model.identity_source.removable_label": "驱动器标签",
+  "model.identity_source.stable_volume_id": "Windows 卷 ID",
   "model.metadata.unknown": "未知",
   "model.metadata.unknown_album": "未知专辑",
   "model.metadata.unknown_artist": "未知艺术家",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "曲目增益",
   "model.tag.track_number": "曲目编号",
   "model.tag.track_peak": "曲目峰值",
-  "model.tag.year": "年份"
+  "model.tag.year": "年份",
+  "model.verdict.available": "已连接 — 标识已确认。",
+  "model.verdict.conflict": "此路径上有另一个卷。请使用定位选择正确的卷。",
+  "model.verdict.relocation_pending": "此卷挂载于 %{path}。打开迁移预览以确认移动。",
+  "model.verdict.unavailable": "未连接 — 驱动器未挂载。请重新连接，如果已移动请使用定位。"
 }

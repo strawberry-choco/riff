@@ -493,12 +493,15 @@ const SCAN_FILES: usize = 120;
 const SCAN_FILES_MORE: usize = 240;
 const WATCH_FILES: usize = 7;
 
-/// An existing directory the picker accepts, canonicalized the way
-/// `accept_paths` registers it.
+/// An existing directory the picker accepts, canonicalized and peeled the
+/// way `accept_paths` registers it.
 fn picker_probe_path() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("riff-scan-picker-probe-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
-    std::fs::canonicalize(&dir).unwrap_or(dir)
+    let canonical = std::fs::canonicalize(&dir).unwrap_or(dir);
+    PathBuf::from(riff_backend::app::peel_verbatim_prefix(
+        &canonical.to_string_lossy(),
+    ))
 }
 
 #[component]

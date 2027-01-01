@@ -21,6 +21,14 @@
   "model.field.title": "Titel",
   "model.field.unanswered": "onbeantwoord",
   "model.field.year": "Jaar",
+  "model.identity.not_set": "%{source} · niet ingesteld",
+  "model.identity.observed_none": "— geen volume gemount",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "Mapmarkering (.riff-library)",
+  "model.identity_source.local_path": "Alleen pad",
+  "model.identity_source.network_identity": "Geconfigureerde netwerkidentiteit",
+  "model.identity_source.removable_label": "Stationlabel",
+  "model.identity_source.stable_volume_id": "Windows-volume-ID",
   "model.metadata.unknown": "Onbekend",
   "model.metadata.unknown_album": "Onbekend album",
   "model.metadata.unknown_artist": "Onbekende artiest",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "Trackversterking",
   "model.tag.track_number": "Tracknummer",
   "model.tag.track_peak": "Trackpiek",
-  "model.tag.year": "Jaar"
+  "model.tag.year": "Jaar",
+  "model.verdict.available": "Verbonden — identiteit bevestigd.",
+  "model.verdict.conflict": "Er staat een ander volume op dit pad. Gebruik Terugvinden om het juiste volume te kiezen.",
+  "model.verdict.relocation_pending": "Dit volume is gemount op %{path}. Open het verplaatsingsvoorbeeld om de verplaatsing te bevestigen.",
+  "model.verdict.unavailable": "Niet verbonden — het station is niet gemount. Sluit het opnieuw aan, of gebruik Terugvinden als het is verplaatst."
 }

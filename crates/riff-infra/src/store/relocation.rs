@@ -74,6 +74,11 @@ use riff_persistence::store::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::path_rewrite::{
+    DuplicateCollision, EdgeKind, EdgeRow, IgnoreRow, PathMove, defer_foreign_keys,
+    edge_collision_message, finalize_staged_moves, reinsert_edges, reinsert_ignores, stage_moves,
+    taken_spellings,
+};
 use super::sqlite::{
     RootMembership, SessionGeneration, SqliteStore, load_library_path_records, now_nanos, op_error,
     path_key_for, store_refusal,
@@ -143,29 +148,60 @@ fn commit_relocation_in_tx(
     let old_root_text = request.old_root.to_string_lossy().into_owned();
     let new_root_text = request.new_root.to_string_lossy().into_owned();
     let membership = RootMembership::for_policy(&old_root_text, request.old_policy);
-    let rewrite_pairs: Vec<(String, String)> = plan
+    let moves: Vec<PathMove> = plan
         .rewrites
         .iter()
-        .map(|rewrite| {
-            (
-                rewrite.from.to_string_lossy().into_owned(),
-                rewrite.to.to_string_lossy().into_owned(),
-            )
+        .map(|rewrite| PathMove {
+            from: rewrite.from.to_string_lossy().into_owned(),
+            to: rewrite.to.to_string_lossy().into_owned(),
         })
         .collect();
-    let rewrite_map: HashMap<&str, &str> = rewrite_pairs
-        .iter()
-        .map(|(from, to)| (from.as_str(), to.as_str()))
-        .collect();
 
-    // Defer foreign-key enforcement to COMMIT for this transaction only:
-    // the moving rows reference each other by path with ON DELETE CASCADE
-    // and no ON UPDATE action, and the temporary staging paths below are
-    // only valid in the transaction's final committed state.
-    conn.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
+    // Defer foreign-key enforcement to COMMIT for this transaction only: the
+    // moving rows reference each other by path with ON DELETE CASCADE and no
+    // ON UPDATE action, and the temporary staging spellings are only valid in
+    // the transaction's final committed state.
+    defer_foreign_keys(conn)?;
 
-    let affected_edges = select_relocation_edge_rows(conn, &membership)?;
-    let affected_ignores = select_relocation_ignore_rows(conn, &membership)?;
+    // Capture the affected duplicate rows and remove them before the move;
+    // they are re-inserted below with canonical endpoints.
+    let affected_edges: Vec<EdgeRow> = {
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT track_a, track_b, confidence, overlap_ratio FROM duplicate_edges
+             WHERE track_a IN (SELECT path FROM tracks WHERE {})
+                OR track_b IN (SELECT path FROM tracks WHERE {})
+             ORDER BY track_a, track_b",
+            RootMembership::SQL,
+            RootMembership::SQL
+        ))?;
+        let rows = stmt.query_map(membership.params(), |row| {
+            Ok(EdgeRow {
+                track_a: row.get(0)?,
+                track_b: row.get(1)?,
+                confidence: row.get(2)?,
+                overlap_ratio: row.get(3)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let affected_ignores: Vec<IgnoreRow> = {
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT track_a, track_b, ignored_at_nanos FROM duplicate_ignores
+             WHERE track_a IN (SELECT path FROM tracks WHERE {})
+                OR track_b IN (SELECT path FROM tracks WHERE {})
+             ORDER BY track_a, track_b",
+            RootMembership::SQL,
+            RootMembership::SQL
+        ))?;
+        let rows = stmt.query_map(membership.params(), |row| {
+            Ok(IgnoreRow {
+                track_a: row.get(0)?,
+                track_b: row.get(1)?,
+                ignored_at_nanos: row.get(2)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
     conn.execute(
         &format!(
             "DELETE FROM duplicate_edges
@@ -187,185 +223,35 @@ fn commit_relocation_in_tx(
         membership.params(),
     )?;
 
-    let mut taken_markers: HashSet<String> = HashSet::with_capacity(rewrite_pairs.len() * 3);
-    for (from, to) in &rewrite_pairs {
-        taken_markers.insert(from.clone());
-        taken_markers.insert(to.clone());
-    }
-    let mut temporary_paths: Vec<String> = Vec::with_capacity(rewrite_pairs.len());
-    let mut entry_markers: Vec<String> = Vec::with_capacity(rewrite_pairs.len());
-    for (index, (from, _to)) in rewrite_pairs.iter().enumerate() {
-        let temp = allocate_relocation_marker(
-            conn,
-            "\u{1}riff-relocation-tmp",
-            index,
-            &mut taken_markers,
-            "SELECT EXISTS(SELECT 1 FROM tracks WHERE path = ?1)",
-        )?;
-        let marker = allocate_relocation_marker(
-            conn,
-            "\u{1}riff-relocation-entry",
-            index,
-            &mut taken_markers,
-            "SELECT EXISTS(SELECT 1 FROM playlist_entries WHERE track_id = ?1)",
-        )?;
-        temporary_paths.push(temp.clone());
-        entry_markers.push(marker.clone());
-
-        let tracks_changed = conn.execute(
-            "UPDATE tracks SET path = ?1 WHERE path = ?2",
-            params![temp.as_str(), from.as_str()],
-        )?;
-        if tracks_changed != 1 {
-            return Err(store_refusal(format!(
+    let mut taken_markers = taken_spellings(&moves);
+    let (temporary_paths, entry_markers) = stage_moves(
+        conn,
+        &moves,
+        "\u{1}riff-relocation",
+        &mut taken_markers,
+        |from| {
+            store_refusal(format!(
                 "relocation preview is stale: Track `{from}` was not found while committing relocation from `{old_root_text}` to `{new_root_text}`"
-            )));
-        }
-        conn.execute(
-            "UPDATE track_fingerprints SET path = ?1 WHERE path = ?2",
-            params![temp.as_str(), from.as_str()],
-        )?;
-        conn.execute(
-            "UPDATE track_fidelity SET path = ?1 WHERE path = ?2",
-            params![temp.as_str(), from.as_str()],
-        )?;
-        conn.execute(
-            "UPDATE track_source_tags SET path = ?1 WHERE path = ?2",
-            params![temp.as_str(), from.as_str()],
-        )?;
-        conn.execute(
-            "UPDATE track_tag_edits SET path = ?1 WHERE path = ?2",
-            params![temp.as_str(), from.as_str()],
-        )?;
-        conn.execute(
-            "UPDATE playlist_entries SET track_id = ?1 WHERE track_id = ?2",
-            params![marker.as_str(), from.as_str()],
-        )?;
-    }
+            ))
+        },
+    )?;
+    let counts = finalize_staged_moves(conn, &moves, &temporary_paths, &entry_markers, |to| {
+        path_key_for(to, request.new_policy)
+    })?;
+    let mut result = RelocationResult {
+        tracks: counts.tracks,
+        fingerprints: counts.fingerprints,
+        fidelity: counts.fidelity,
+        playlist_entries: counts.playlist_entries,
+        ..RelocationResult::default()
+    };
 
-    let mut result = RelocationResult::default();
-    for (index, (from, to)) in rewrite_pairs.iter().enumerate() {
-        let temp = &temporary_paths[index];
-        let marker = &entry_markers[index];
-        let new_key = path_key_for(to, request.new_policy);
-        let tracks_changed = conn.execute(
-            "UPDATE tracks SET path = ?1, path_key = ?2 WHERE path = ?3",
-            params![to.as_str(), new_key.as_str(), temp.as_str()],
-        )?;
-        if tracks_changed != 1 {
-            return Err(store_refusal(format!(
-                "Track `{from}` disappeared while committing relocation to `{to}`"
-            )));
-        }
-        result.tracks += tracks_changed;
-        result.fingerprints += conn.execute(
-            "UPDATE track_fingerprints SET path = ?1 WHERE path = ?2",
-            params![to.as_str(), temp.as_str()],
-        )?;
-        result.fidelity += conn.execute(
-            "UPDATE track_fidelity SET path = ?1 WHERE path = ?2",
-            params![to.as_str(), temp.as_str()],
-        )?;
-        conn.execute(
-            "UPDATE track_source_tags SET path = ?1 WHERE path = ?2",
-            params![to.as_str(), temp.as_str()],
-        )?;
-        conn.execute(
-            "UPDATE track_tag_edits SET path = ?1 WHERE path = ?2",
-            params![to.as_str(), temp.as_str()],
-        )?;
-        result.playlist_entries += conn.execute(
-            "UPDATE playlist_entries SET track_id = ?1 WHERE track_id = ?2",
-            params![to.as_str(), marker.as_str()],
-        )?;
-    }
-
-    let mut seen_pairs: HashSet<(String, String)> = HashSet::with_capacity(affected_edges.len());
-    for (track_a, track_b, confidence, overlap_ratio) in affected_edges {
-        let new_a = rewrite_map
-            .get(track_a.as_str())
-            .copied()
-            .unwrap_or(track_a.as_str());
-        let new_b = rewrite_map
-            .get(track_b.as_str())
-            .copied()
-            .unwrap_or(track_b.as_str());
-        if new_a == new_b {
-            return Err(store_refusal(format!(
-                "duplicate edge between `{track_a}` and `{track_b}` collapses onto `{new_a}` during relocation from `{old_root_text}` to `{new_root_text}`"
-            )));
-        }
-        let (first, second) = if new_a <= new_b {
-            (new_a, new_b)
-        } else {
-            (new_b, new_a)
-        };
-        let pair = (first.to_string(), second.to_string());
-        if !seen_pairs.insert(pair) {
-            return Err(store_refusal(format!(
-                "duplicate edges collapse onto the same canonical pair `{first}` < `{second}` during relocation from `{old_root_text}` to `{new_root_text}`"
-            )));
-        }
-        let occupied: i64 = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM duplicate_edges WHERE track_a = ?1 AND track_b = ?2)",
-            params![first, second],
-            |row| row.get(0),
-        )?;
-        if occupied != 0 {
-            return Err(store_refusal(format!(
-                "duplicate edge `{first}` < `{second}` collides with an existing duplicate edge during relocation from `{old_root_text}` to `{new_root_text}`"
-            )));
-        }
-        conn.execute(
-            "INSERT INTO duplicate_edges(track_a, track_b, confidence, overlap_ratio)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![first, second, confidence, overlap_ratio],
-        )?;
-        result.duplicate_edges += 1;
-    }
-
-    let mut seen_ignored: HashSet<(String, String)> =
-        HashSet::with_capacity(affected_ignores.len());
-    for (track_a, track_b, ignored_at_nanos) in affected_ignores {
-        let new_a = rewrite_map
-            .get(track_a.as_str())
-            .copied()
-            .unwrap_or(track_a.as_str());
-        let new_b = rewrite_map
-            .get(track_b.as_str())
-            .copied()
-            .unwrap_or(track_b.as_str());
-        if new_a == new_b {
-            return Err(store_refusal(format!(
-                "ignored duplicate pair between `{track_a}` and `{track_b}` collapses onto `{new_a}` during relocation from `{old_root_text}` to `{new_root_text}`"
-            )));
-        }
-        let (first, second) = if new_a <= new_b {
-            (new_a, new_b)
-        } else {
-            (new_b, new_a)
-        };
-        if !seen_ignored.insert((first.to_string(), second.to_string())) {
-            return Err(store_refusal(format!(
-                "ignored duplicate pairs collapse onto `{first}` < `{second}` during relocation from `{old_root_text}` to `{new_root_text}`"
-            )));
-        }
-        let occupied: i64 = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM duplicate_ignores WHERE track_a = ?1 AND track_b = ?2)",
-            params![first, second],
-            |row| row.get(0),
-        )?;
-        if occupied != 0 {
-            return Err(store_refusal(format!(
-                "ignored duplicate pair `{first}` < `{second}` collides with an existing pair during relocation from `{old_root_text}` to `{new_root_text}`"
-            )));
-        }
-        conn.execute(
-            "INSERT INTO duplicate_ignores(track_a, track_b, ignored_at_nanos)
-             VALUES (?1, ?2, ?3)",
-            params![first, second, ignored_at_nanos],
-        )?;
-    }
+    let relocation_collision = RelocationCollisionRefusal {
+        old_root_text: &old_root_text,
+        new_root_text: &new_root_text,
+    };
+    result.duplicate_edges = reinsert_edges(conn, &affected_edges, &moves, &relocation_collision)?;
+    reinsert_ignores(conn, &affected_ignores, &moves, &relocation_collision)?;
 
     let record_root_text = record.last_mount_path.to_string_lossy().into_owned();
     let old_root_key = path_key_for(&record_root_text, record.path_policy);
@@ -403,6 +289,31 @@ fn commit_relocation_in_tx(
     )?;
 
     Ok(result)
+}
+
+/// The relocation transaction's spelling of a duplicate-row collision: every
+/// refusal names the old and new roots.
+struct RelocationCollisionRefusal<'a> {
+    old_root_text: &'a str,
+    new_root_text: &'a str,
+}
+
+impl DuplicateCollision for RelocationCollisionRefusal<'_> {
+    fn refuse(
+        &self,
+        what: &str,
+        track_a: &str,
+        track_b: &str,
+        kind: EdgeKind,
+        resolved: &str,
+    ) -> rusqlite::Error {
+        store_refusal(format!(
+            "{} during relocation from `{}` to `{}`",
+            edge_collision_message(what, track_a, track_b, kind, resolved),
+            self.old_root_text,
+            self.new_root_text
+        ))
+    }
 }
 
 /// Turn a preview [`StoreError`] into the transaction-error channel's
@@ -630,79 +541,6 @@ fn describe_rewrite_mismatch(expected: &[PathRewrite], live: &[PathRewrite]) -> 
             missing.from.display(),
             missing.to.display()
         )
-    }
-}
-
-fn select_relocation_edge_rows(
-    conn: &Connection,
-    membership: &RootMembership,
-) -> rusqlite::Result<Vec<(String, String, f64, f64)>> {
-    let sql = format!(
-        "SELECT track_a, track_b, confidence, overlap_ratio FROM duplicate_edges
-         WHERE track_a IN (SELECT path FROM tracks WHERE {})
-            OR track_b IN (SELECT path FROM tracks WHERE {})
-         ORDER BY track_a, track_b",
-        RootMembership::SQL,
-        RootMembership::SQL
-    );
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map(membership.params(), |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, f64>(2)?,
-            row.get::<_, f64>(3)?,
-        ))
-    })?;
-    rows.collect()
-}
-
-fn select_relocation_ignore_rows(
-    conn: &Connection,
-    membership: &RootMembership,
-) -> rusqlite::Result<Vec<(String, String, i64)>> {
-    let sql = format!(
-        "SELECT track_a, track_b, ignored_at_nanos FROM duplicate_ignores
-         WHERE track_a IN (SELECT path FROM tracks WHERE {})
-            OR track_b IN (SELECT path FROM tracks WHERE {})
-         ORDER BY track_a, track_b",
-        RootMembership::SQL,
-        RootMembership::SQL
-    );
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map(membership.params(), |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, i64>(2)?,
-        ))
-    })?;
-    rows.collect()
-}
-
-fn allocate_relocation_marker(
-    conn: &Connection,
-    prefix: &str,
-    index: usize,
-    taken: &mut HashSet<String>,
-    exists_sql: &str,
-) -> rusqlite::Result<String> {
-    let mut attempt = 0usize;
-    loop {
-        let candidate = if attempt == 0 {
-            format!("{prefix}-{index}")
-        } else {
-            format!("{prefix}-{index}-{attempt}")
-        };
-        attempt += 1;
-        if taken.contains(&candidate) {
-            continue;
-        }
-        let exists: i64 = conn.query_row(exists_sql, [candidate.as_str()], |row| row.get(0))?;
-        if exists == 0 {
-            taken.insert(candidate.clone());
-            return Ok(candidate);
-        }
     }
 }
 

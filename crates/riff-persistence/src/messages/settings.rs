@@ -206,29 +206,26 @@ key_enum! {
         /// The Path Type segment's accessible label; `kind` is a rendered
         /// Path Type label.
         LibraryPathTypeAria => "settings.library.path_type_aria",
-        /// The Diagnostics observed-volume placeholder when none was observed.
-        LibraryNoVolumeObserved => "settings.library.no_volume_observed",
-        /// A Diagnostics identity value with its value; `source` and `value`
-        /// are arguments.
-        LibraryIdentityWithValue => "settings.library.identity_with_value",
-        /// A Diagnostics identity value without a value; `source` is an
-        /// argument.
-        LibraryIdentityNone => "settings.library.identity_none",
         /// The Diagnostics block heading; `label` names the Library Path.
         LibraryDiagnosticsHeading => "settings.library.diagnostics_heading",
         /// The Close diagnostics action.
         LibraryCloseDiagnostics => "settings.library.close_diagnostics",
-        /// The Diagnostics observed-volume line; `observed` is the identity.
-        LibraryObservedVolume => "settings.library.observed_volume",
-        /// The Diagnostics identity-source line; `identity` is the rendered
-        /// identity value.
-        LibraryIdentitySource => "settings.library.identity_source",
-        /// The Diagnostics path-key line.
-        LibraryPathKey => "settings.library.path_key",
-        /// The Diagnostics and relocation path-policy line.
+        /// The Diagnostics Registered identity row label.
+        LibraryDiagnosticsRegistered => "settings.library.diagnostics_registered",
+        /// The Diagnostics Observed identity row label.
+        LibraryDiagnosticsObserved => "settings.library.diagnostics_observed",
+        /// The Diagnostics technical-details disclosure label.
+        LibraryDiagnosticsTechnicalDetails => "settings.library.diagnostics_technical_details",
+        /// The Diagnostics technical-details path-key line; `key` is the
+        /// normalized path key.
+        LibraryDiagnosticsPathKey => "settings.library.diagnostics_path_key",
+        /// The Diagnostics technical-details policy line; `policy` is the
+        /// rendered policy phrase.
+        LibraryDiagnosticsPolicy => "settings.library.diagnostics_policy",
+        /// The Diagnostics action that opens the relocation preview.
+        LibraryOpenRelocationPreview => "settings.library.open_relocation_preview",
+        /// The relocation preview path-policy line.
         LibraryPathPolicy => "settings.library.path_policy",
-        /// The Diagnostics suggested Path Type line.
-        LibrarySuggestedPathType => "settings.library.suggested_path_type",
         /// The Network identity input label.
         LibraryNetworkIdentity => "settings.library.network_identity",
         /// The Save identity action.

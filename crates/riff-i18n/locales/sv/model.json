@@ -21,6 +21,14 @@
   "model.field.title": "Titel",
   "model.field.unanswered": "obesvarad",
   "model.field.year": "År",
+  "model.identity.not_set": "%{source} · inte angiven",
+  "model.identity.observed_none": "— ingen volym monterad",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "Mappmarkör (.riff-library)",
+  "model.identity_source.local_path": "Endast sökväg",
+  "model.identity_source.network_identity": "Konfigurerad nätverksidentitet",
+  "model.identity_source.removable_label": "Enhetsetikett",
+  "model.identity_source.stable_volume_id": "Windows-volym-ID",
   "model.metadata.unknown": "Okänd",
   "model.metadata.unknown_album": "Okänt album",
   "model.metadata.unknown_artist": "Okänd artist",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "Spårförstärkning",
   "model.tag.track_number": "Spårnummer",
   "model.tag.track_peak": "Spårtopp",
-  "model.tag.year": "År"
+  "model.tag.year": "År",
+  "model.verdict.available": "Ansluten — identitet bekräftad.",
+  "model.verdict.conflict": "En annan volym finns på den här sökvägen. Använd Lokalisera för att välja rätt volym.",
+  "model.verdict.relocation_pending": "Den här volymen är monterad på %{path}. Öppna flyttförhandsvisningen för att bekräfta flytten.",
+  "model.verdict.unavailable": "Inte ansluten — enheten är inte monterad. Anslut den igen eller använd Lokalisera om den har flyttats."
 }

@@ -21,6 +21,14 @@
   "model.field.title": "タイトル",
   "model.field.unanswered": "未回答",
   "model.field.year": "年",
+  "model.identity.not_set": "%{source} · 未設定",
+  "model.identity.observed_none": "— マウントされたボリュームはありません",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "フォルダーマーカー (.riff-library)",
+  "model.identity_source.local_path": "パスのみ",
+  "model.identity_source.network_identity": "設定されたネットワーク識別子",
+  "model.identity_source.removable_label": "ドライブのラベル",
+  "model.identity_source.stable_volume_id": "Windows ボリューム ID",
   "model.metadata.unknown": "不明",
   "model.metadata.unknown_album": "不明なアルバム",
   "model.metadata.unknown_artist": "不明なアーティスト",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "トラックゲイン",
   "model.tag.track_number": "トラック番号",
   "model.tag.track_peak": "トラックピーク",
-  "model.tag.year": "年"
+  "model.tag.year": "年",
+  "model.verdict.available": "接続済み — 識別子を確認しました。",
+  "model.verdict.conflict": "このパスには別のボリュームがあります。場所を特定して正しいボリュームを選択してください。",
+  "model.verdict.relocation_pending": "このボリュームは %{path} にマウントされています。移行プレビューを開いて移動を確認してください。",
+  "model.verdict.unavailable": "未接続 — ドライブがマウントされていません。再接続するか、移動した場合は「場所を特定」を使用してください。"
 }

@@ -25,6 +25,11 @@ pub(crate) type Refusal = DetailMessage;
 /// The shared acceptance judgment: the canonical directory, or the standard
 /// refusal sentence. The candidate path is the refusal's opaque detail —
 /// it is the user's own text, never translated.
+///
+/// The accepted value is the canonicalize-then-peel spelling: `canonicalize`
+/// returns Windows' verbatim form, and the plain form is what riff stores.
+/// `accept_paths` uses this same value for its dedupe, registration and
+/// scan request, so all three agree.
 pub fn judge(path: &Path) -> Result<PathBuf, Refusal> {
     if !path.exists() {
         return Err(DetailMessage::new(
@@ -38,7 +43,10 @@ pub fn judge(path: &Path) -> Result<PathBuf, Refusal> {
             path.display().to_string(),
         ));
     }
-    Ok(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    Ok(PathBuf::from(riff_backend::app::peel_verbatim_prefix(
+        &canonical.to_string_lossy(),
+    )))
 }
 
 /// Register every accepted candidate, deduping against the session, and

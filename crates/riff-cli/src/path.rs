@@ -23,6 +23,7 @@ use riff_backend::app::MutexExt;
 use riff_backend::app::library_paths::{
     Availability, RelocationDraft, RelocationError, describe_relocation_collision,
 };
+use riff_backend::app::peel_verbatim_prefix;
 use riff_backend::app::relocation_service::{RelocationOutcome, RelocationPreviewRequest};
 use riff_backend::app::state::LibraryStatus;
 use riff_backend::app::store::{LibraryPathKind, LibraryPathRecord, RelocationResult, WatchState};
@@ -179,11 +180,21 @@ pub fn match_record<'a>(
     if let Some(record) = records.iter().find(|record| record.last_mount_path == arg) {
         return Some(record);
     }
-    let canonical_arg = std::fs::canonicalize(arg).ok()?;
+    let canonical_arg = plain_canonical(arg)?;
     records.iter().find(|record| {
-        std::fs::canonicalize(&record.last_mount_path)
-            .is_ok_and(|canonical_record| canonical_record == canonical_arg)
+        plain_canonical(&record.last_mount_path).is_some_and(|record| record == canonical_arg)
     })
+}
+
+/// `path`'s canonical form in the plain spelling the store holds: the
+/// canonicalize result with a convertible Windows verbatim prefix peeled
+/// (`\\?\C:\...` becomes `C:\...`), so a stored plain path and a
+/// canonicalized comparison agree. `None` when `path` does not resolve.
+fn plain_canonical(path: &Path) -> Option<PathBuf> {
+    let canonical = std::fs::canonicalize(path).ok()?;
+    Some(PathBuf::from(peel_verbatim_prefix(
+        &canonical.to_string_lossy(),
+    )))
 }
 
 /// Find the active (non-forgotten) Library Path record a CLI path argument

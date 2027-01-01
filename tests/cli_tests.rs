@@ -250,12 +250,11 @@ fn two_track_fixture() -> (TempDir, PathBuf) {
     (dir, music)
 }
 
-/// The canonical form of a fixture path, which is how the store indexes it.
+/// The canonical plain form of a fixture path, which is how the store
+/// indexes it (canonicalize, then the shared verbatim peel).
 fn canonical(path: &Path) -> String {
-    std::fs::canonicalize(path)
-        .expect("the fixture path exists")
-        .display()
-        .to_string()
+    let canonical = std::fs::canonicalize(path).expect("the fixture path exists");
+    riff_backend::app::peel_verbatim_prefix(&canonical.to_string_lossy())
 }
 
 /// Register `music` and scan it, returning the store the caller keeps.

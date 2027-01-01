@@ -19,8 +19,8 @@ use std::time::{Duration, SystemTime};
 
 use crate::{
     MockRuntime, apply_observer, base_record, local_record, local_volume, mock_runtime, mount,
-    network_record, network_volume, removable_record, removable_volume, settings, wait_screen_text,
-    watcher_paths,
+    network_record, network_volume, removable_record, removable_volume, settings, text_of,
+    wait_screen_text, watcher_paths,
 };
 use crossbeam_channel::unbounded;
 use nsh_base::button;
@@ -1168,14 +1168,53 @@ fn settings_rows_show_readiness_label_mount_last_seen_and_watch_for_each_state()
         "Locate is offered for unavailable, conflict, relocation-pending, and forgotten rows only"
     );
 
-    // Diagnostics on the unavailable removable row shows the observed absence,
-    // its configured identity source/value, and the computed path key.
+    // Diagnostics on the unavailable removable row leads with the verdict,
+    // then the Registered/Observed identity pair, with the path key and the
+    // policy collapsed behind Technical details.
     app.press("id:library-diagnostics >> nth=1").unwrap();
     app.wait_for("id:library-diagnostics-block").unwrap();
-    wait_screen_text(&mut app, "Observed volume: none observed");
-    wait_screen_text(&mut app, "Identity source: volume_id (vol-vac)");
-    wait_screen_text(&mut app, "Path key: /mnt/vacation");
-    wait_screen_text(&mut app, "Suggested Path Type: Removable");
+    wait_screen_text(
+        &mut app,
+        "Not connected — the drive isn't mounted. Reconnect it, or use Locate if it moved.",
+    );
+    wait_screen_text(&mut app, "Windows volume ID · vol-vac");
+    wait_screen_text(&mut app, "— no volume mounted");
+    assert_eq!(
+        text_of(&app, "id:library-diagnostics-registered"),
+        "Windows volume ID · vol-vac"
+    );
+    assert_eq!(
+        text_of(&app, "id:library-diagnostics-observed"),
+        "— no volume mounted"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:library-diagnostics-path-key")
+            .unwrap(),
+        0,
+        "technical details start collapsed"
+    );
+    assert_eq!(
+        app.screen().count("id:library-diagnostics-locate").unwrap(),
+        1,
+        "the verdict offers Locate for an unavailable drive"
+    );
+    app.press("id:library-diagnostics-technical-toggle")
+        .unwrap();
+    wait_screen_text(&mut app, "path key: /mnt/vacation");
+    wait_screen_text(&mut app, "policy: case-sensitive, byte-exact unicode");
+    assert!(
+        !screen_text(&app).contains("Suggested Path Type"),
+        "the Diagnostics block no longer repeats the row's Path Type suggestion"
+    );
+    // The verdict's Locate action opens the same candidate chooser the row's
+    // Locate opens.
+    app.press("id:library-diagnostics-locate").unwrap();
+    app.wait_for("id:library-locate-band").unwrap();
+    wait_screen_text(&mut app, "Locate Vacation Drive");
+    app.press("id:library-locate-cancel").unwrap();
+    app.wait_for_gone("id:library-locate-band", Duration::from_secs(2))
+        .unwrap();
     app.press("id:library-diagnostics-close").unwrap();
     app.wait_for_gone("id:library-diagnostics-block", Duration::from_secs(2))
         .unwrap();
@@ -1209,13 +1248,16 @@ fn settings_path_type_override_persists_while_the_suggestion_stays_advisory() {
     );
     wait_screen_text(&mut app, "Studio Drive \u{b7} registered");
 
-    // Diagnostics reflects the Local identity source and computed path key.
+    // Diagnostics reflects the Local identity source, the observed volume,
+    // the verdict, and the computed path key.
     app.press("id:library-diagnostics >> nth=0").unwrap();
     app.wait_for("id:library-diagnostics-block").unwrap();
-    wait_screen_text(&mut app, "Observed volume: volume_id: vol-studio");
-    wait_screen_text(&mut app, "Identity source: local_path (none)");
-    wait_screen_text(&mut app, "Path key: /mnt/studio");
-    wait_screen_text(&mut app, "Suggested Path Type: Removable");
+    wait_screen_text(&mut app, "Connected — identity confirmed.");
+    wait_screen_text(&mut app, "Path only · none set");
+    wait_screen_text(&mut app, "Windows volume ID · vol-studio");
+    app.press("id:library-diagnostics-technical-toggle")
+        .unwrap();
+    wait_screen_text(&mut app, "path key: /mnt/studio");
     app.press("id:library-diagnostics-close").unwrap();
     app.wait_for_gone("id:library-diagnostics-block", Duration::from_secs(2))
         .unwrap();
@@ -1272,6 +1314,78 @@ fn settings_forget_moves_the_row_to_forgotten_and_remove_still_retires_rows() {
     );
 }
 
+/// The laid-out box of the one view `test_id` names, as `(left, top, right,
+/// bottom)`; a missing or ambiguous id fails the test.
+fn card_box(screen: &nsh_testing::Screen, test_id: &str) -> (f32, f32, f32, f32) {
+    let id = screen.id(&format!("id:{test_id}")).unwrap();
+    screen
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == id)
+        .map(|node| {
+            let origin = node.bounds.origin;
+            (
+                origin.x.0,
+                origin.y.0,
+                origin.x.0 + node.bounds.size.width.0,
+                origin.y.0 + node.bounds.size.height.0,
+            )
+        })
+        .expect("the card lays out")
+}
+
+/// The Locate band sits directly under the Folders card — before the
+/// Background load, Library data, and Duplicate detection cards — both on
+/// first open and after a Forget adds a second row to the Forgotten
+/// subsection.
+#[test]
+fn settings_locate_band_sits_right_after_the_folders_section() {
+    let mut app = start_settings();
+    wait_screen_text(&mut app, "Vacation Drive \u{b7} not connected");
+
+    // Locate opens under the Folders card, above every later card.
+    app.press("id:library-locate >> nth=0").unwrap();
+    app.wait_for("id:library-locate-band").unwrap();
+    wait_screen_text(&mut app, "Locate Vacation Drive");
+    let folders = card_box(app.screen(), "settings-library-folders");
+    let band = card_box(app.screen(), "library-locate-band");
+    assert!(
+        band.1 >= folders.3,
+        "the Locate band starts under the Folders card's bottom edge"
+    );
+    for above in [
+        "settings-load-profile",
+        "settings-library-data",
+        "settings-library-duplicates",
+    ] {
+        let card = card_box(app.screen(), above);
+        assert!(
+            band.3 <= card.1,
+            "the Locate band ends above the {above} card's top edge"
+        );
+    }
+
+    // Forgetting the row moves it to the Forgotten subsection with the band
+    // closed, and reopening Locate from that row keeps the band under the
+    // Folders card.
+    app.press("id:library-locate-cancel").unwrap();
+    app.wait_for_gone("id:library-locate-band", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:library-forget >> nth=1").unwrap();
+    wait_screen_text(&mut app, "Vacation Drive \u{b7} Forgotten");
+    wait_until_count(&mut app, "id:library-forgotten-row", 2);
+    app.press("id:library-forgotten-row >> id:library-locate >> nth=0")
+        .unwrap();
+    app.wait_for("id:library-locate-band").unwrap();
+    wait_screen_text(&mut app, "Locate Vacation Drive");
+    let folders = card_box(app.screen(), "settings-library-folders");
+    let band = card_box(app.screen(), "library-locate-band");
+    assert!(
+        band.1 >= folders.3,
+        "after a Forget the Locate band still starts under the Folders card"
+    );
+}
+
 #[test]
 fn settings_locate_pins_relocation_pending_and_reenables_a_forgotten_record() {
     let mut app = start_settings();
@@ -1295,9 +1409,13 @@ fn settings_locate_pins_relocation_pending_and_reenables_a_forgotten_record() {
     wait_screen_text(
         &mut app,
         &format!(
-            "Backup Drive \u{b7} {} \u{b7} vol-backup (volume_id)",
+            "Backup Drive \u{b7} {} \u{b7} vol-backup (Windows volume ID)",
             PathBuf::from(BACKUP_MOVED).display()
         ),
+    );
+    assert!(
+        !screen_text(&app).contains("(volume_id)"),
+        "the Locate candidate line never shows the raw identity-source spelling"
     );
     app.press("id:library-locate-cancel").unwrap();
     app.wait_for_gone("id:library-locate-band", Duration::from_secs(2))
@@ -1341,6 +1459,27 @@ fn settings_locate_pins_relocation_pending_and_reenables_a_forgotten_record() {
             moved.display()
         ),
     );
+
+    // Diagnostics on the relocation-pending row leads with the verdict and
+    // opens the existing relocation preview directly.
+    app.press("id:library-diagnostics >> nth=1").unwrap();
+    app.wait_for("id:library-diagnostics-block").unwrap();
+    wait_screen_text(
+        &mut app,
+        &format!(
+            "This volume is mounted at {}. Open the relocation preview to confirm the move.",
+            moved.display()
+        ),
+    );
+    app.press("id:library-diagnostics-open-relocation").unwrap();
+    app.wait_for("id:library-relocation-preview").unwrap();
+    wait_screen_text(
+        &mut app,
+        &format!("Old root: {}", PathBuf::from(VACATION_ROOT).display()),
+    );
+    app.press("id:library-relocation-cancel").unwrap();
+    app.wait_for_gone("id:library-relocation-preview", Duration::from_secs(2))
+        .unwrap();
 
     // A forgotten record can be located and re-enabled at its chosen root.
     mount_old_archive(&mut app);
@@ -1951,5 +2090,297 @@ fn usb_drive_reported_as_fixed_can_be_made_removable() {
             mount_path: volume_mount.clone()
         }),
         "switching a fixed-reported USB drive to Removable must not make it unavailable"
+    );
+}
+
+// --- End-to-end: a normalized store on the real Diagnostics screen ----------
+
+/// The props of the real-store Diagnostics probe: the Application Store file
+/// the test seeded and upgraded.
+#[derive(Clone, PartialEq, nsh_core::element::Props)]
+pub(crate) struct NormalizedStoreProbeProps {
+    /// The Application Store path the probe opens.
+    pub store_path: String,
+}
+
+/// The headless app behind the end-to-end Diagnostics test: the real
+/// Application Store is the runtime's Settings store and the source of the
+/// Library Path records the Settings Library page lists, so the pump projects
+/// the real hydrated records and the real screen paints them.
+#[component]
+pub(crate) fn NormalizedStoreProbeApp(props: NormalizedStoreProbeProps) -> impl IntoElement {
+    let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+    let (cmd_tx, cmd_rx) = unbounded::<PlaybackCommand>();
+    spawn_command_applier(cmd_rx, Arc::clone(&playback), Vec::new());
+
+    let backend_events = Arc::new(Mutex::new(BackendEvents::default()));
+    let (_change_tx, _notice_tx) = crate::subscribe_backend_events(&backend_events);
+
+    let library = Arc::new(Mutex::new(LibrarySession::default()));
+    let (changes_tx, _changes_rx) = unbounded::<StoreChanged>();
+    let mut store = SqliteStore::open_and_migrate(Path::new(&props.store_path), changes_tx)
+        .expect("the upgraded store opens");
+    let preferences = Preferences::hydrate(
+        &playback,
+        &library,
+        &store,
+        &ChannelTransport::new(unbounded().0),
+    );
+    // No volume is mounted: the removable record with its stable identity is
+    // Unavailable, so Diagnostics leads with the reconnect verdict.
+    {
+        let mut lib = library.lock_or_recover();
+        lib.library_paths
+            .apply_volume_snapshot(&VolumeSnapshot::default(), &mut store);
+    }
+
+    let views = SessionViews::new(
+        Box::new(MockLibraryQueryStore {
+            library_counts: LibraryCounts {
+                tracks: 0,
+                artists: 0,
+                albums: 0,
+                genres: 0,
+            },
+            ..MockLibraryQueryStore::default()
+        }),
+        Box::new(MockPlaylistStore::default()),
+        Box::new(riff_persistence::test_support::StubFingerprintQueryStore::empty()),
+        Box::new(riff_persistence::test_support::StubFidelityStore::empty()),
+    );
+    let runtime = mock_runtime(MockRuntime {
+        playback,
+        library: Arc::clone(&library),
+        backend_events,
+        ui_transport: Box::new(ChannelTransport::new(cmd_tx)),
+        preferences,
+        settings: Box::new(store),
+        relocations: Box::new(crate::mocks::MockRelocations::for_library(Arc::clone(
+            &library,
+        ))),
+        session_views: views,
+        ..Default::default()
+    });
+    let model = stored(UiModel::new(runtime, None));
+    install(model);
+
+    view().flex_1().flex_col().child(riff_gui_shell::install(
+        model,
+        riff_gui::composition::surfaces(),
+    ))
+}
+
+fn normalized_store_desktop(store_path: PathBuf) -> EngineConfig {
+    let mut config = EngineConfig::new(
+        nsh_testing::windowed_root_with::<NormalizedStoreProbeApp>(move || {
+            NormalizedStoreProbeProps {
+                store_path: store_path.to_string_lossy().into_owned(),
+            }
+        })
+        .translations(riff_gui_model::i18n::translations()),
+    );
+    config.environment.os = nsh_core::platform::Os::Windows;
+    config.viewport = size(px(1280.0), px(800.0));
+    config.clock = nsh_core::time::Clock::manual(SystemTime::now());
+    config
+}
+
+/// One Track's stored `path_key`, read through the store's own connection.
+fn stored_track_path_key(store: &SqliteStore, path: &str) -> String {
+    store
+        .with_connection(|conn| {
+            conn.query_row(
+                "SELECT path_key FROM tracks WHERE path = ?1",
+                [path],
+                |row| row.get::<_, String>(0),
+            )
+        })
+        .expect("reading the stored path_key works")
+}
+
+/// Every stored Track path, sorted.
+fn stored_track_paths(store: &SqliteStore) -> Vec<String> {
+    store
+        .with_connection(|conn| {
+            let mut stmt = conn.prepare("SELECT path FROM tracks ORDER BY path")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect()
+        })
+        .expect("reading the stored Track paths works")
+}
+
+/// Whether the one-time verbatim normalization marker is still pending.
+fn verbatim_normalization_pending(store: &SqliteStore) -> bool {
+    store
+        .with_connection(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM store_metadata \
+                 WHERE key = 'verbatim_path_normalization_pending'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+        })
+        .expect("reading the normalization marker works")
+        != 0
+}
+
+/// The top edge of the laid-out node `test_id` names.
+fn node_top(screen: &nsh_testing::Screen, test_id: &str) -> f32 {
+    let id = screen
+        .id(&format!("id:{test_id}"))
+        .unwrap_or_else(|error| panic!("{test_id} is on the screen: {error}"));
+    screen
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == id)
+        .map_or_else(
+            || panic!("{test_id} lays out"),
+            |node| node.bounds.origin.y.0,
+        )
+}
+
+/// The plan's end-to-end Verification: a store written before the
+/// verbatim-path normalization (a Windows `\\?\C:\Music` record and Track)
+/// upgrades on open, and the real Settings → Library Diagnostics screen shows
+/// the record's plain `path key: c:/music` (never `/?/`) under the verdict-first
+/// layout; the Track's own key `c:/music/a.flac` is asserted at the store.
+#[test]
+fn normalized_store_diagnostics_show_the_plain_path_key_and_verdict_layout() {
+    const PREFIXED_ROOT: &str = r"\\?\C:\Music";
+    const PREFIXED_TRACK: &str = r"\\?\C:\Music\a.flac";
+    const PLAIN_ROOT: &str = r"C:\Music";
+    const PLAIN_TRACK: &str = r"C:\Music\a.flac";
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("riff.sqlite3");
+    let (changes_tx, _changes_rx) = unbounded::<StoreChanged>();
+    let mut store = SqliteStore::open_and_migrate(&db_path, changes_tx).unwrap();
+
+    // The pre-fix store: the record and Track carry the verbatim spelling the
+    // old build stored, under a case-insensitive volume policy.
+    let mut record = removable_record("lp-music", "Music", Path::new(PREFIXED_ROOT), "4A2F-11C0");
+    record.path_policy = PathIdentityPolicy {
+        case_insensitive: true,
+        unicode_normalizing: false,
+    };
+    store
+        .save_library_path_records(std::slice::from_ref(&record))
+        .unwrap();
+    let track = Track::fresh_scan(
+        TrackId(PREFIXED_TRACK.to_string()),
+        PathBuf::from(PREFIXED_TRACK),
+        TrackMetadata {
+            title: Some("Track".to_string()),
+            artist: Some("Artist".to_string()),
+            album: Some("Album".to_string()),
+            album_artist: Some("Artist".to_string()),
+            ..TrackMetadata::default()
+        },
+        Some(Duration::from_secs(60)),
+        Some(44_100),
+        Some(2),
+        None,
+    );
+    store.apply_scan_batch(&[track]).unwrap();
+    assert_eq!(
+        stored_track_path_key(&store, PREFIXED_TRACK),
+        "/?/c:/music/a.flac",
+        "the fixture must carry the pre-fix verbatim key"
+    );
+
+    // The upgrade: the store is at schema 36 with the verbatim rows in place;
+    // dropping the migration row makes the next open run migration 036 again,
+    // whose pending marker the open pass then normalizes.
+    store
+        .with_connection(|conn| {
+            conn.execute("DELETE FROM schema_migrations WHERE version = 36", [])
+        })
+        .expect("dropping migration 36's row works");
+    drop(store);
+    let (changes_tx, _changes_rx) = unbounded::<StoreChanged>();
+    let reopened = SqliteStore::open_and_migrate(&db_path, changes_tx).unwrap();
+    assert_eq!(
+        reopened.load_settings().unwrap().library_path_records[0].last_mount_path,
+        PathBuf::from(PLAIN_ROOT),
+        "the record path is rewritten to the plain spelling"
+    );
+    assert_eq!(
+        stored_track_paths(&reopened),
+        vec![PLAIN_TRACK.to_string()],
+        "the Track path is rewritten to the plain spelling"
+    );
+    assert_eq!(
+        stored_track_path_key(&reopened, PLAIN_TRACK),
+        "c:/music/a.flac",
+        "the converted path keys as plain `c:/music/a.flac`, not `/?/c:/music/a.flac`"
+    );
+    assert!(
+        !verbatim_normalization_pending(&reopened),
+        "the pass cleared its pending marker"
+    );
+    drop(reopened);
+
+    // The real screen over the upgraded store.
+    let mut app = Headless::start(normalized_store_desktop(db_path.clone())).unwrap();
+    app.wait_for("id:rail-tab-settings").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-library").unwrap();
+    app.wait_for("id:library-path").unwrap();
+    app.press("id:library-diagnostics >> nth=0").unwrap();
+    app.wait_for("id:library-diagnostics-block").unwrap();
+
+    // Verdict first, then the Registered/Observed identity pair, then the
+    // collapsed technical details.
+    wait_screen_text(
+        &mut app,
+        "Not connected — the drive isn't mounted. Reconnect it, or use Locate if it moved.",
+    );
+    assert_eq!(
+        text_of(&app, "id:library-diagnostics-verdict"),
+        "Not connected — the drive isn't mounted. Reconnect it, or use Locate if it moved."
+    );
+    assert_eq!(
+        text_of(&app, "id:library-diagnostics-registered"),
+        "Windows volume ID · 4A2F-11C0"
+    );
+    assert_eq!(
+        text_of(&app, "id:library-diagnostics-observed"),
+        "— no volume mounted"
+    );
+    let verdict_top = node_top(app.screen(), "library-diagnostics-verdict");
+    let registered_top = node_top(app.screen(), "library-diagnostics-registered");
+    let observed_top = node_top(app.screen(), "library-diagnostics-observed");
+    let technical_top = node_top(app.screen(), "library-diagnostics-technical-toggle");
+    assert!(
+        verdict_top < registered_top
+            && registered_top < observed_top
+            && observed_top < technical_top,
+        "the verdict sits above the identity facts, which sit above the technical details"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:library-diagnostics-path-key")
+            .unwrap(),
+        0,
+        "technical details start collapsed"
+    );
+    app.press("id:library-diagnostics-technical-toggle")
+        .unwrap();
+    // Diagnostics shows the record's own path key: `c:/music` for the
+    // `C:\Music` Library Path root (the plan's "Diagnostics showing `c:/music`
+    // (no `/?/`)"), while the Track's stored key is `c:/music/a.flac`.
+    wait_screen_text(&mut app, "path key: c:/music");
+    assert_eq!(
+        text_of(&app, "id:library-diagnostics-path-key"),
+        "path key: c:/music"
+    );
+    assert_eq!(
+        text_of(&app, "id:library-diagnostics-path-policy"),
+        "policy: case-insensitive, byte-exact unicode"
+    );
+    assert!(
+        !screen_text(&app).contains("/?/"),
+        "the verbatim marker never reaches the screen: {}",
+        screen_text(&app)
     );
 }

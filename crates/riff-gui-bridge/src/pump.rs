@@ -1056,11 +1056,10 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                         };
                         let observed_identity =
                             library.library_paths.observed_volume(path).map(|volume| {
-                                format!(
-                                    "{}: {}",
-                                    volume.identity.source.as_str(),
-                                    volume.identity.value
-                                )
+                                riff_gui_model::VolumeIdentityView {
+                                    source: volume.identity.source,
+                                    value: volume.identity.value.clone(),
+                                }
                             });
                         let path_policy = riff_gui_model::policy_phrase(record.path_policy);
                         riff_gui_model::LibraryPathView {
@@ -1078,7 +1077,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
                             last_seen: record.last_seen,
                             forgotten: record.forgotten,
                             suggested_kind: library.library_paths.suggested_kind(path),
-                            identity_source: record.identity_source.as_str().to_owned(),
+                            identity_source: record.identity_source,
                             identity_value: record.identity_value.clone(),
                             observed_identity,
                             path_key: riff_backend::app::library_paths::path_key_for_record(record),

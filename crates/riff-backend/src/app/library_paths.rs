@@ -48,7 +48,7 @@ use crate::app::traits::{
 };
 use riff_library::domain::path_identity::{is_within, key_is_within, path_key};
 use riff_persistence::errors::StoreError;
-use riff_persistence::path_identity::PathIdentityPolicy;
+use riff_persistence::path_identity::{PathIdentityPolicy, peel_verbatim_prefix};
 use riff_persistence::store::{
     LibraryMutationStore, LibraryPathRecord, RelocationCollision, RelocationPlan,
     RelocationPreview, RelocationPreviewStore, RelocationRequest, library_path_id_for,
@@ -197,19 +197,12 @@ pub struct MarkerWrite {
     pub stable_id: String,
 }
 
-/// `path`'s policy key with a Windows verbatim prefix (`\\?\` or `\\?\UNC\`)
-/// peeled off. `std::fs::canonicalize` returns that spelling on Windows while
-/// the volume observer reports plain mounts, so comparison has to ignore it.
-/// The stored spelling keeps the prefix: Track paths carry it too, and the
-/// indexed `path_key` column is derived from them.
+/// `path`'s policy key with the convertible Windows verbatim forms peeled
+/// off through the shared [`peel_verbatim_prefix`] — a drive-letter or UNC
+/// spelling compares as its plain form, while a volume-GUID or other
+/// identity spelling stays verbatim, so comparison never mangles it.
 fn comparable_key(path: &Path, policy: PathIdentityPolicy) -> String {
-    let raw = path.to_string_lossy();
-    let peeled = raw
-        .strip_prefix(r"\\?\UNC\")
-        .map(|rest| format!(r"\\{rest}"))
-        .or_else(|| raw.strip_prefix(r"\\?\").map(str::to_owned))
-        .unwrap_or_else(|| raw.into_owned());
-    path_key(&peeled, policy)
+    path_key(&peel_verbatim_prefix(&path.to_string_lossy()), policy)
 }
 
 /// Whether `a` and `b` name the same path under `policy` (raw equality fast
@@ -1124,7 +1117,13 @@ impl LibraryPaths {
     /// that accepts a path requests the scan, and following a root is a
     /// separate choice.
     pub fn register(&mut self, path: PathBuf, settings: &mut dyn SettingsStore) {
+        // `std::fs::canonicalize` returns the verbatim spelling on Windows
+        // (`\\?\C:\Music`), and the plain spelling is what riff stores: peel
+        // it at this boundary so the record, its id and its readiness slot
+        // all carry the plain path. A volume-GUID or over-long spelling is
+        // left verbatim by the peel.
         let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+        let canonical = PathBuf::from(peel_verbatim_prefix(&canonical.to_string_lossy()));
         let policy = self.default_policy;
         let canonical_text = canonical.to_string_lossy();
         if let Some(index) = self.records.iter().position(|record| {
@@ -2063,9 +2062,12 @@ impl LibraryPaths {
     }
 
     fn find_library_path(&self, changed_path: &Path) -> Option<PathBuf> {
+        // The same canonicalize-then-peel the registration boundary applies,
+        // so a changed path compares against plain stored roots (comparison
+        // only — the matched root returned is the stored spelling).
         let canonical =
             std::fs::canonicalize(changed_path).unwrap_or_else(|_| changed_path.to_path_buf());
-        let canonical_text = canonical.to_string_lossy();
+        let canonical_text = peel_verbatim_prefix(&canonical.to_string_lossy());
         self.paths
             .iter()
             .find(|root| {
@@ -2701,5 +2703,60 @@ mod tests {
         persist_snapshot_changes(&mut settings, Some(Vec::new()), Some(&watch_states));
         assert_eq!(settings.saved_records.load(Ordering::Relaxed), 1);
         assert_eq!(settings.saved_watch_states.load(Ordering::Relaxed), 1);
+    }
+
+    /// Regression pin for the real pre-fix Diagnostics "Path key:" string.
+    ///
+    /// A record stored with a Windows verbatim spelling — what `register`
+    /// used to persist on Windows, because `canonicalize` returns it — was
+    /// handed to `path_key` unpeeled. `normalize_separators` collapses the
+    /// leading `\\` to one `/`, so `\\?\C:\Music` under a case-insensitive
+    /// policy renders `/?/c:/music`, not the plain `c:/music`.
+    ///
+    /// `path_key_for_record` itself does not peel (the standalone fix was
+    /// dropped); Phase 2 rewrites stored data and Phase 1's ingestion peel
+    /// stops new verbatim rows, so this string is the pre-fix behavior the
+    /// end-to-end Diagnostics check must never see again.
+    #[test]
+    fn prefixed_stored_record_renders_the_pre_fix_diagnostics_key_string() {
+        let mut record = LibraryPathRecord::local(PathBuf::from(r"\\?\C:\Music"));
+        record.path_policy = PathIdentityPolicy {
+            case_insensitive: true,
+            unicode_normalizing: false,
+        };
+        assert_eq!(path_key_for_record(&record), "/?/c:/music");
+    }
+
+    /// The form-aware peel: a volume-GUID root has no plain equivalent, so
+    /// `comparable_key` keeps it verbatim (the old unconditional strip turned
+    /// it into the invalid `Volume{GUID}\Music`).
+    #[test]
+    fn comparable_key_keeps_a_volume_guid_root_verbatim() {
+        let policy = PathIdentityPolicy::DEFAULT;
+        let volume = Path::new(r"\\?\Volume{6f9a7c1e-2b3d-4f5a-9c8e-1a2b3c4d5e6f}\Music");
+        assert_eq!(
+            comparable_key(volume, policy),
+            r"/?/Volume{6f9a7c1e-2b3d-4f5a-9c8e-1a2b3c4d5e6f}/Music"
+        );
+    }
+
+    /// A drive-letter or UNC verbatim spelling still peels for comparison, so
+    /// `\\?\C:\Music` and `C:\Music` share one key.
+    #[test]
+    fn comparable_key_peels_a_convertible_verbatim_spelling() {
+        let policy = PathIdentityPolicy {
+            case_insensitive: true,
+            unicode_normalizing: false,
+        };
+        assert_eq!(
+            comparable_key(Path::new(r"\\?\C:\Music"), policy),
+            "c:/music"
+        );
+        assert_eq!(comparable_key(Path::new(r"C:\Music"), policy), "c:/music");
+        // `normalize_separators` collapses the leading `\\` to one `/`.
+        assert_eq!(
+            comparable_key(Path::new(r"\\?\UNC\server\share\Music"), policy),
+            "/server/share/music"
+        );
     }
 }

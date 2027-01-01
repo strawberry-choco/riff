@@ -21,6 +21,14 @@
   "model.field.title": "Título",
   "model.field.unanswered": "sin respuesta",
   "model.field.year": "Año",
+  "model.identity.not_set": "%{source} · sin configurar",
+  "model.identity.observed_none": "— no hay ningún volumen montado",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "Marcador de carpeta (.riff-library)",
+  "model.identity_source.local_path": "Solo ruta",
+  "model.identity_source.network_identity": "Identidad de red configurada",
+  "model.identity_source.removable_label": "Etiqueta de la unidad",
+  "model.identity_source.stable_volume_id": "ID de volumen de Windows",
   "model.metadata.unknown": "Desconocido",
   "model.metadata.unknown_album": "Álbum desconocido",
   "model.metadata.unknown_artist": "Artista desconocido",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "Ganancia de pista",
   "model.tag.track_number": "Número de pista",
   "model.tag.track_peak": "Pico de pista",
-  "model.tag.year": "Año"
+  "model.tag.year": "Año",
+  "model.verdict.available": "Conectado — identidad confirmada.",
+  "model.verdict.conflict": "Hay otro volumen en esta ruta. Usa Localizar para elegir el volumen correcto.",
+  "model.verdict.relocation_pending": "Este volumen está montado en %{path}. Abre la vista previa de reubicación para confirmar el movimiento.",
+  "model.verdict.unavailable": "Sin conexión — la unidad no está montada. Vuelve a conectarla o usa Localizar si se movió."
 }

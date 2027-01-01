@@ -21,6 +21,14 @@
   "model.field.title": "Название",
   "model.field.unanswered": "без ответа",
   "model.field.year": "Год",
+  "model.identity.not_set": "%{source} · не задано",
+  "model.identity.observed_none": "— том не подключён",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "Маркер папки (.riff-library)",
+  "model.identity_source.local_path": "Только путь",
+  "model.identity_source.network_identity": "Настроенный сетевой идентификатор",
+  "model.identity_source.removable_label": "Метка диска",
+  "model.identity_source.stable_volume_id": "Идентификатор тома Windows",
   "model.metadata.unknown": "Неизвестно",
   "model.metadata.unknown_album": "Неизвестный альбом",
   "model.metadata.unknown_artist": "Неизвестный исполнитель",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "Усиление трека",
   "model.tag.track_number": "Номер трека",
   "model.tag.track_peak": "Пик трека",
-  "model.tag.year": "Год"
+  "model.tag.year": "Год",
+  "model.verdict.available": "Подключено — идентификатор подтверждён.",
+  "model.verdict.conflict": "По этому пути находится другой том. Воспользуйтесь «Найти», чтобы выбрать нужный том.",
+  "model.verdict.relocation_pending": "Этот том подключён в %{path}. Откройте предпросмотр перемещения, чтобы подтвердить перенос.",
+  "model.verdict.unavailable": "Не подключено — диск не подключён. Подключите его снова или воспользуйтесь «Найти», если он был перемещён."
 }

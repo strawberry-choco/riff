@@ -21,6 +21,14 @@
   "model.field.title": "Tytuł",
   "model.field.unanswered": "bez odpowiedzi",
   "model.field.year": "Rok",
+  "model.identity.not_set": "%{source} · nie ustawiono",
+  "model.identity.observed_none": "— nie podłączono żadnego woluminu",
+  "model.identity.with_value": "%{source} · %{value}",
+  "model.identity_source.collection_marker": "Znacznik folderu (.riff-library)",
+  "model.identity_source.local_path": "Tylko ścieżka",
+  "model.identity_source.network_identity": "Skonfigurowana tożsamość sieciowa",
+  "model.identity_source.removable_label": "Etykieta dysku",
+  "model.identity_source.stable_volume_id": "Identyfikator woluminu Windows",
   "model.metadata.unknown": "Nieznany",
   "model.metadata.unknown_album": "Nieznany album",
   "model.metadata.unknown_artist": "Nieznany wykonawca",
@@ -103,5 +111,9 @@
   "model.tag.track_gain": "Wzmocnienie utworu",
   "model.tag.track_number": "Numer utworu",
   "model.tag.track_peak": "Szczyt utworu",
-  "model.tag.year": "Rok"
+  "model.tag.year": "Rok",
+  "model.verdict.available": "Połączono — tożsamość potwierdzona.",
+  "model.verdict.conflict": "Na tej ścieżce jest inny wolumin. Użyj Zlokalizuj, aby wybrać właściwy wolumin.",
+  "model.verdict.relocation_pending": "Ten wolumin jest podłączony w %{path}. Otwórz podgląd przeniesienia, aby potwierdzić przeniesienie.",
+  "model.verdict.unavailable": "Nie połączono — dysk nie jest podłączony. Podłącz go ponownie lub użyj Zlokalizuj, jeśli został przeniesiony."
 }

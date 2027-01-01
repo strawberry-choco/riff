@@ -32,6 +32,7 @@
 //! [`platform_default_policy`] is the adapter's platform default for a Local
 //! Library Path before a volume observation records its observed policy.
 
+mod path_rewrite;
 mod relocation;
 mod rule_sql;
 

@@ -190,9 +190,6 @@ pub const EDITOR_WELL_W: f32 = 200.0;
 pub const EDITOR_NAME_W: f32 = 480.0;
 /// Width of the Properties pane (the former selection panel).
 pub const INSPECTOR_WIDTH: f32 = 300.0;
-/// The Properties cover's edge: 160 px, so the title and facts stay above
-/// the fold instead of starting under a 275 px picture.
-pub const INSPECTOR_COVER: f32 = 160.0;
 /// The enlarged cover popup's card: the 512 px cover inside the modal body's
 /// 16 px inset.
 pub const COVER_POPUP_W: f32 = 560.0;

@@ -718,18 +718,20 @@ fn readout_view(model: Stored<UiModel>, state: UiState, readout: Readout) -> imp
         let key = riff_gui_model::cover_cache_key(&id.0, riff_gui_model::COVER_CARD);
         model.with(|m| m.cover_views.get(&key).is_some())
     });
-    let art_block = view()
-        .w(px(tokens::INSPECTOR_COVER))
-        .test_id("inspector-cover")
-        .child(riff_gui_components::cover::tile_natural(
-            state.palette,
-            move || art.clone().map_or_else(String::new, |id| id.0),
-            riff_gui_model::COVER_CARD,
-            riff_gui_bridge::covers::cover_lookup(model, state.covers),
-        ));
+    let art_block =
+        view()
+            .w_full()
+            .test_id("inspector-cover")
+            .child(riff_gui_components::cover::tile_natural(
+                state.palette,
+                move || art.clone().map_or_else(String::new, |id| id.0),
+                riff_gui_model::COVER_CARD,
+                riff_gui_bridge::covers::cover_lookup(model, state.covers),
+            ));
     let cover: AnyElement = if has_cover {
         tab_ring(
             view()
+                .w_full()
                 .on_press(move || open_cover_popup(model, state))
                 .test_id("inspector-cover-open")
                 .label(tr(ShellKey::InspectorCoverOpen))
@@ -1456,7 +1458,7 @@ pub fn cover_popup(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
     // The popup follows the Properties readout: folding the pane, leaving
     // Properties or a vanished cover closes it rather than stranding an
     // empty modal over the app. While it shows, the hero box is requested so
-    // the enlarged pixels replace the 160 px card copy.
+    // the enlarged pixels replace the pane-width card copy.
     effect(move || {
         if !state.cover_popup.get() {
             return;

@@ -122,8 +122,9 @@ key_enum! {
         VisualSpectrogramClose => "fidelity.visual.spectrogram_close",
         /// The enlarged spectrogram popup's visible Close button.
         VisualSpectrogramCloseButton => "fidelity.visual.spectrogram_close_button",
-        /// The level legend's word.
-        VisualLevel => "fidelity.visual.level",
+        /// The spectrogram legend's accessible label and tooltip: the ramp's
+        /// dBFS range.
+        VisualLegendAria => "fidelity.visual.legend_aria",
         /// The loudness distribution's visible label.
         VisualDistribution => "fidelity.visual.distribution",
         /// The loudness distribution's accessible label.
@@ -138,6 +139,22 @@ key_enum! {
 
         /// The findings block's line when no finding exists.
         FlagsNone => "fidelity.flags.none",
+
+        /// The summary band's disclosure trigger: `Why these flags?`.
+        SummaryWhyFlags => "fidelity.summary.why_flags",
+
+        /// The measurements disclosure row's title.
+        MeasurementsTitle => "fidelity.measurements.title",
+        /// The measurements disclosure row's counted value: the number of
+        /// measured values behind the disclosure.
+        @plural MeasurementsValues => "fidelity.measurements.values",
+        /// The first measurement group's title: the format, integrity and
+        /// file rows.
+        MeasurementsFile => "fidelity.measurements.file",
+        /// The second measurement group's title: the acoustic rows.
+        MeasurementsAudio => "fidelity.measurements.audio",
+        /// The measurements disclosure row's calibration tooltip.
+        MeasurementsCalibration => "fidelity.measurements.calibration",
 
         /// The clipped finding's line; `samples` and `runs` are the
         /// clipping counts.
@@ -196,12 +213,6 @@ key_enum! {
         FindingKindPossibleInflatedBitDepth => "fidelity.finding.kind.possible_inflated_bit_depth",
         /// The flagged list's unreadable finding kind word.
         FindingKindUnreadable => "fidelity.finding.kind.unreadable",
-
-        /// The footer under every resolved Track report.
-        FooterCopy => "fidelity.footer.copy",
-        /// The footer's calibration line: what the rule thresholds were
-        /// calibrated against and what that corpus omits.
-        FooterCalibration => "fidelity.footer.calibration",
 
         /// The inspector answered for a Track other than the one requested.
         ErrorDifferentTrack => "fidelity.error.different_track",

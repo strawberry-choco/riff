@@ -347,13 +347,12 @@ fn wait_analyzing(app: &mut Headless) {
     app.wait_for("id:fidelity-analyzing").unwrap();
 }
 
+/// Wait for a Ready report's facts to land. The default view paints the
+/// `Measurements` disclosure row with its count; the measured rows sit
+/// behind it.
 fn wait_ready_row(app: &mut Headless) {
-    app.wait_for("id:fidelity-row").unwrap();
-    let selector = format!(
-        "id:fidelity-row >> nth=0 >> text:{}",
-        "FLAC \u{b7} 24-bit \u{b7} 96 kHz \u{b7} stereo"
-    );
-    app.wait_for(&selector).unwrap();
+    app.wait_for("id:fidelity-measurements-toggle").unwrap();
+    wait_text(app, "id:fidelity-measurements-count", "10 values");
 }
 
 fn fidelity_row_count(app: &Headless) -> usize {

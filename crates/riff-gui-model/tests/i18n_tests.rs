@@ -214,16 +214,16 @@ fn english_menus_and_fidelity_text_is_unchanged() {
             "Track is no longer in the library.",
         ),
         (ShellKey::InspectorFormat.into(), "Format"),
-        (ShellKey::InspectorLoudness.into(), "Loudness"),
-        (FidelityKey::RowTruePeak.into(), "True peak"),
-        (FidelityKey::RowLoudnessRange.into(), "Loudness range"),
-        (FidelityKey::RowPeakToLoudness.into(), "Peak to loudness"),
-        (FidelityKey::RowClipping.into(), "Clipping"),
-        (ShellKey::InspectorBandwidth.into(), "Bandwidth"),
+        (ShellKey::InspectorLoudness.into(), "Volume"),
+        (FidelityKey::RowTruePeak.into(), "Peak level"),
+        (FidelityKey::RowLoudnessRange.into(), "Loudness variation"),
+        (FidelityKey::RowPeakToLoudness.into(), "Peak headroom"),
+        (FidelityKey::RowClipping.into(), "Clipped samples"),
         (
-            FidelityKey::RowEffectiveBitDepth.into(),
-            "Effective bit depth",
+            ShellKey::InspectorBandwidth.into(),
+            "Highest audible frequency",
         ),
+        (FidelityKey::RowEffectiveBitDepth.into(), "Actual bit depth"),
         (ShellKey::InspectorIntegrity.into(), "Integrity"),
         (FidelityKey::RowFile.into(), "File size and duration"),
         (
@@ -276,7 +276,7 @@ fn english_menus_and_fidelity_text_is_unchanged() {
         );
     }
 
-    let states: [(Key, &str); 14] = [
+    let states: [(Key, &str); 19] = [
         (ShellKey::InspectorNotMeasured.into(), "Not measured"),
         (FidelityKey::ValueNotApplicable.into(), "Not applicable"),
         (
@@ -310,14 +310,22 @@ fn english_menus_and_fidelity_text_is_unchanged() {
             "Visual parts unavailable",
         ),
         (
-            FidelityKey::FooterCopy.into(),
-            "Measurements describe this file's audio. riff never changes your files.",
-        ),
-        (
             FidelityKey::VisualHistogramCaption.into(),
             "3 s short-term loudness, 100 ms grid; values below -60 LUFS in the first bin",
         ),
         (FidelityKey::ChannelsMono.into(), "mono"),
+        (FidelityKey::SummaryWhyFlags.into(), "Why these flags?"),
+        (FidelityKey::MeasurementsTitle.into(), "Measurements"),
+        (FidelityKey::MeasurementsFile.into(), "File"),
+        (FidelityKey::MeasurementsAudio.into(), "Audio"),
+        (
+            FidelityKey::MeasurementsCalibration.into(),
+            "Finding thresholds were calibrated against a small corpus of synthetic reference files, which contains no real-world transcodes.",
+        ),
+        (
+            FidelityKey::VisualLegendAria.into(),
+            "Spectrogram level legend from -90 dBFS to 0 dBFS.",
+        ),
     ];
     for (key, text) in states {
         assert_eq!(
@@ -341,6 +349,10 @@ fn english_menus_and_fidelity_text_is_unchanged() {
     assert_eq!(runs, "2 runs");
     let channels = riff_i18n::plural_in("en", FidelityKey::CountChannels.as_str(), 6, &[]);
     assert_eq!(channels, "6 channels");
+    let values = riff_i18n::plural_in("en", FidelityKey::MeasurementsValues.as_str(), 10, &[]);
+    assert_eq!(values, "10 values");
+    let values = riff_i18n::plural_in("en", FidelityKey::MeasurementsValues.as_str(), 1, &[]);
+    assert_eq!(values, "1 value");
     let bitrate = translations.translate(
         "en",
         FidelityKey::ValueKbps.as_str(),
@@ -658,17 +670,35 @@ fn polish_translations_render_menus_and_fidelity() {
             "Utwór nie znajduje się już w bibliotece.",
         ),
         (FidelityKey::ActionAnalyzeShort.as_str(), "Analizuj"),
-        (FidelityKey::RowTruePeak.as_str(), "Prawdziwy pik"),
-        (FidelityKey::RowLoudnessRange.as_str(), "Zakres głośności"),
-        (FidelityKey::RowPeakToLoudness.as_str(), "Pik do głośności"),
-        (FidelityKey::RowClipping.as_str(), "Przycinanie"),
+        (FidelityKey::RowTruePeak.as_str(), "Poziom szczytowy"),
+        (
+            FidelityKey::RowLoudnessRange.as_str(),
+            "Zmienność głośności",
+        ),
+        (FidelityKey::RowPeakToLoudness.as_str(), "Zapas szczytowy"),
+        (FidelityKey::RowClipping.as_str(), "Przycięte próbki"),
         (
             FidelityKey::RowEffectiveBitDepth.as_str(),
-            "Efektywna głębia bitowa",
+            "Rzeczywista głębia bitowa",
         ),
         (
             FidelityKey::RowFile.as_str(),
             "Rozmiar pliku i czas trwania",
+        ),
+        (
+            FidelityKey::SummaryWhyFlags.as_str(),
+            "Skąd te ostrzeżenia?",
+        ),
+        (FidelityKey::MeasurementsTitle.as_str(), "Pomiary"),
+        (FidelityKey::MeasurementsFile.as_str(), "Plik"),
+        (FidelityKey::MeasurementsAudio.as_str(), "Dźwięk"),
+        (
+            FidelityKey::MeasurementsCalibration.as_str(),
+            "Progi ostrzeżeń skalibrowano na małym zestawie syntetycznych plików referencyjnych, który nie zawiera rzeczywistych transkodacji.",
+        ),
+        (
+            FidelityKey::VisualLegendAria.as_str(),
+            "Legenda poziomu spektrogramu od -90 dBFS do 0 dBFS.",
         ),
         (
             FidelityKey::DefinitionClipping.as_str(),
@@ -696,10 +726,6 @@ fn polish_translations_render_menus_and_fidelity() {
         (
             ShellKey::InspectorNoFlagsNote.as_str(),
             "Czyste spektrum nie jest certyfikatem bezstratnego pochodzenia.",
-        ),
-        (
-            FidelityKey::FooterCopy.as_str(),
-            "Pomiary opisują dźwięk tego pliku. riff nigdy nie zmienia Twoich plików.",
         ),
         (
             FidelityKey::VisualHistogramCaption.as_str(),
@@ -777,6 +803,14 @@ fn polish_translations_render_menus_and_fidelity() {
     assert_eq!(
         riff_i18n::plural_in("pl", FidelityKey::CountChannels.as_str(), 6, &[]),
         "6 kanałów"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", FidelityKey::MeasurementsValues.as_str(), 1, &[]),
+        "1 wartość"
+    );
+    assert_eq!(
+        riff_i18n::plural_in("pl", FidelityKey::MeasurementsValues.as_str(), 10, &[]),
+        "10 wartości"
     );
 
     // The argument-carrying sentences render with their facts in place.

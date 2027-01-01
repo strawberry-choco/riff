@@ -537,7 +537,13 @@ fn unanalyzed_track_shows_scanned_format_facts_between_tags_and_details() {
     assert_eq!(row_count(&app), 1);
     wait_label(&mut app, 0, "Format");
     wait_value(&mut app, 0, "44.1 kHz \u{b7} stereo \u{b7} not analyzed");
-    for absent in ["Loudness", "True peak", "Bandwidth", "Integrity", "Flags"] {
+    for absent in [
+        "Volume",
+        "Peak level",
+        "Highest audible frequency",
+        "Integrity",
+        "Flags",
+    ] {
         assert!(
             !has_label(&app, absent),
             "{absent} is absent when unanalyzed"
@@ -585,11 +591,11 @@ fn ready_lossless_row_renders_every_signal_and_integrity_fact() {
         0,
         "FLAC \u{b7} 24-bit \u{b7} 96 kHz \u{b7} stereo",
     );
-    wait_label(&mut app, 1, "Loudness");
+    wait_label(&mut app, 1, "Volume");
     wait_value(&mut app, 1, "-14.2 LUFS");
-    wait_label(&mut app, 2, "True peak");
+    wait_label(&mut app, 2, "Peak level");
     wait_value(&mut app, 2, "-0.4 dBTP");
-    wait_label(&mut app, 3, "Bandwidth");
+    wait_label(&mut app, 3, "Highest audible frequency");
     wait_value(&mut app, 3, "21.4 kHz");
     wait_label(&mut app, 4, "Integrity");
     wait_value(&mut app, 4, "Checksum verified");
@@ -625,11 +631,11 @@ fn ready_lossy_row_omits_lossless_parts_and_reads_not_measured_and_not_applicabl
         0,
         "MP3 \u{b7} 192 kbps \u{b7} 44.1 kHz \u{b7} stereo",
     );
-    wait_label(&mut app, 1, "Loudness");
+    wait_label(&mut app, 1, "Volume");
     wait_value(&mut app, 1, "-9.5 LUFS");
-    wait_label(&mut app, 2, "True peak");
+    wait_label(&mut app, 2, "Peak level");
     wait_value(&mut app, 2, "Not measured");
-    wait_label(&mut app, 3, "Bandwidth");
+    wait_label(&mut app, 3, "Highest audible frequency");
     wait_value(&mut app, 3, "Not measured");
     wait_label(&mut app, 4, "Integrity");
     wait_value(&mut app, 4, "Not applicable");
@@ -782,7 +788,7 @@ fn silent_row_keeps_format_and_integrity_and_drops_numeric_rows() {
     wait_value(&mut app, 1, "No checksum");
     wait_label(&mut app, 2, "Flags");
     wait_value(&mut app, 2, "None");
-    for absent in ["Loudness", "True peak", "Bandwidth"] {
+    for absent in ["Volume", "Peak level", "Highest audible frequency"] {
         assert!(!has_label(&app, absent), "silent row omits {absent}");
     }
 }
@@ -803,9 +809,9 @@ fn failed_row_shows_could_not_analyze_with_the_stored_error_in_a_tooltip() {
     wait_value(&mut app, 0, "Could not analyze");
     for absent in [
         "Format",
-        "Loudness",
-        "True peak",
-        "Bandwidth",
+        "Volume",
+        "Peak level",
+        "Highest audible frequency",
         "Integrity",
         "Flags",
     ] {

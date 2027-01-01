@@ -24,7 +24,7 @@
   "shell.inspector.and_more.other": "a ještě %{count}",
   "shell.inspector.and_more.two": "a ještě %{count}",
   "shell.inspector.and_more.zero": "a ještě %{count}",
-  "shell.inspector.bandwidth": "Šířka pásma",
+  "shell.inspector.bandwidth": "Nejvyšší slyšitelná frekvence",
   "shell.inspector.close_fidelity": "Zavřít Věrnost",
   "shell.inspector.close_properties": "Zavřít Vlastnosti",
   "shell.inspector.could_not_analyze": "Nepodařilo se analyzovat",

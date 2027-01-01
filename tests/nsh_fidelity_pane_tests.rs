@@ -47,9 +47,14 @@ const ALPHA: &str = "/music/probe/alpha.flac";
 const BETA: &str = "/music/probe/beta.mp3";
 const REMOVED: &str = "/music/probe/removed.wav";
 const ARTIST: &str = "Probe Artist";
-const FOOTER: &str = "Measurements describe this file's audio. riff never changes your files.";
+/// The loudness distribution's caption, now a tooltip on the chart rather
+/// than a visible line.
 const CAPTION: &str =
     "3 s short-term loudness, 100 ms grid; values below -60 LUFS in the first bin";
+/// The calibration line, now the tooltip on the `Measurements` row.
+const CALIBRATION: &str = "Finding thresholds were calibrated against a small corpus of synthetic reference files, which contains no real-world transcodes.";
+/// The spectrogram legend's accessible label and tooltip.
+const LEGEND_ARIA: &str = "Spectrogram level legend from -90 dBFS to 0 dBFS.";
 
 pub(crate) fn probe_track(name: &str, id: &str, number: u32) -> Track {
     Track::fresh_scan(
@@ -728,6 +733,32 @@ fn open_fidelity(app: &mut Headless) {
     }
 }
 
+/// Open the `Measurements` disclosure. Every measured row and the loudness
+/// distribution live behind it; the default report shows only its toggle row.
+fn expand_measurements(app: &mut Headless) {
+    if !app
+        .screen()
+        .matches("id:fidelity-measurements")
+        .unwrap_or(false)
+    {
+        app.press("id:fidelity-measurements-toggle").unwrap();
+        app.wait_for("id:fidelity-measurements").unwrap();
+    }
+}
+
+/// Open the `Why these flags?` disclosure: the per-finding sentences, their
+/// detail lines, rule lines and band-limited notes.
+fn expand_findings(app: &mut Headless) {
+    if !app
+        .screen()
+        .matches("id:fidelity-findings-expanded")
+        .unwrap_or(false)
+    {
+        app.press("id:fidelity-findings-toggle").unwrap();
+        app.wait_for("id:fidelity-findings-expanded").unwrap();
+    }
+}
+
 fn wait_value(app: &mut Headless, row: usize, value: &str) {
     let selector = format!("id:fidelity-row >> nth={row} >> text:{value}");
     app.wait_for(&selector)
@@ -740,6 +771,8 @@ fn wait_label(app: &mut Headless, row: usize, label: &str) {
         .unwrap_or_else(|_| panic!("expected Fidelity row {row} to be labelled {label:?}"));
 }
 
+/// The measured rows' count in the open `Measurements` band. A collapsed
+/// report has no row at all.
 fn row_count(app: &Headless) -> usize {
     app.screen().count("id:fidelity-row").unwrap_or(0)
 }
@@ -748,6 +781,12 @@ fn has_label(app: &Headless, label: &str) -> bool {
     app.screen()
         .matches(&format!("id:fidelity-rows >> text:{label}"))
         .unwrap_or(false)
+}
+
+/// Whether the report currently paints any measured row: the toggle row's
+/// count is the always-visible proof, the rows themselves sit behind it.
+fn measurements_collapsed(app: &Headless) -> bool {
+    app.screen().count("id:fidelity-measurements").unwrap_or(0) == 0
 }
 
 #[test]
@@ -760,18 +799,33 @@ fn ready_report_shows_every_measured_row_with_definition_tooltips() {
     wait_text(&mut app, "id:fidelity-track-title", "Probe Alpha");
     wait_text(&mut app, "id:fidelity-track-artist", "Probe Artist");
 
+    // The default view is the summary band plus the disclosure row: the ten
+    // measured rows wait behind `Measurements`, whose row carries the count.
+    assert_eq!(
+        row_count(&app),
+        0,
+        "the default report paints no measured row"
+    );
+    assert!(measurements_collapsed(&app));
+    wait_text(&mut app, "id:fidelity-measurements-count", "10 values");
+    app.wait_for("id:fidelity-measurements-toggle >> text:Measurements")
+        .unwrap();
+
+    expand_measurements(&mut app);
     assert_eq!(row_count(&app), 10, "Ready shows all ten measured rows");
+    // The expanded rows are grouped: the file facts first (Format, Integrity,
+    // File size and duration), then the audio facts in their original order.
     let expected = [
         ("Format", "FLAC \u{b7} 24-bit \u{b7} 96 kHz \u{b7} stereo"),
-        ("Loudness", "-14.2 LUFS"),
-        ("True peak", "-0.4 dBTP"),
-        ("Loudness range", "6.1 LU"),
-        ("Peak to loudness", "13.8 LU"),
-        ("Clipping", "12 samples, 2 runs"),
-        ("Bandwidth", "21.4 kHz"),
-        ("Effective bit depth", "24-bit"),
         ("Integrity", "Checksum verified"),
         ("File size and duration", "50.0 MB \u{b7} 3:00"),
+        ("Volume", "-14.2 LUFS"),
+        ("Peak level", "-0.4 dBTP"),
+        ("Loudness variation", "6.1 LU"),
+        ("Peak headroom", "13.8 LU"),
+        ("Clipped samples", "12 samples, 2 runs"),
+        ("Highest audible frequency", "21.4 kHz"),
+        ("Actual bit depth", "24-bit"),
     ];
     for (index, (label, value)) in expected.iter().enumerate() {
         wait_label(&mut app, index, label);
@@ -779,8 +833,12 @@ fn ready_report_shows_every_measured_row_with_definition_tooltips() {
     }
 
     // Every row carries its short definition in the shared tooltip visuals.
+    // The definition tooltips follow the grouped row order: the file group's
+    // three definitions first, then the audio group's.
     let definitions = [
         "Codec, declared bit depth, lossy bitrate, sample rate and channels.",
+        "Container checksum result for the decoded audio.",
+        "Source file size and decoded audio length.",
         "Integrated loudness (BS.1770-4 gated) in LUFS.",
         "Maximum true peak across channels in dBTP.",
         "Loudness range in LU; not dynamic range or crest factor.",
@@ -788,8 +846,6 @@ fn ready_report_shows_every_measured_row_with_definition_tooltips() {
         "Samples at or above full scale and runs of three or more clipped samples; lossless codecs only.",
         "Highest frequency within 60 dB of the average spectrum peak.",
         "Bit depth the decoded samples actually use.",
-        "Container checksum result for the decoded audio.",
-        "Source file size and decoded audio length.",
     ];
     for (index, definition) in definitions.iter().enumerate() {
         let value = format!("id:fidelity-row >> nth={index} >> id:fidelity-row-value");
@@ -800,7 +856,33 @@ fn ready_report_shows_every_measured_row_with_definition_tooltips() {
     // Leave the pointer off the rows so later assertions read clean state.
     app.press("id:probe-select-alpha").unwrap();
 
-    wait_text(&mut app, "id:fidelity-footer", FOOTER);
+    // The footer is gone: neither its copy line nor its calibration line
+    // renders. The calibration note is the tooltip on the `Measurements`
+    // row, reachable by hovering it.
+    assert_eq!(
+        app.screen().count("id:fidelity-footer").unwrap_or(0),
+        0,
+        "the report carries no footer"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-calibration").unwrap_or(0),
+        0,
+        "the calibration line is no longer a visible text"
+    );
+    assert!(
+        !app.screen()
+            .texts()
+            .iter()
+            .any(|text| text.trim() == CALIBRATION),
+        "the calibration line is not visible copy"
+    );
+    app.hover("id:fidelity-measurements-toggle").unwrap();
+    app.wait_for(&format!(
+        "id:fidelity-measurements-tooltip >> text:{CALIBRATION}"
+    ))
+    .unwrap_or_else(|_| panic!("the measurements row's tooltip carries the calibration line"));
+    app.press("id:probe-select-alpha").unwrap();
+
     app.wait_for("id:fidelity-inspector-loading").unwrap();
     read_log(
         &mut app,
@@ -816,28 +898,31 @@ fn lossy_ready_reads_not_measured_and_clipping_not_applicable() {
     app.press("id:probe-select-alpha").unwrap();
     open_fidelity(&mut app);
     app.wait_for("id:fidelity-report").unwrap();
+    expand_measurements(&mut app);
 
     wait_value(
         &mut app,
         0,
         "MP3 \u{b7} 192 kbps \u{b7} 44.1 kHz \u{b7} stereo",
     );
-    wait_label(&mut app, 1, "Loudness");
-    wait_value(&mut app, 1, "-9.5 LUFS");
-    wait_label(&mut app, 2, "True peak");
-    wait_value(&mut app, 2, "Not measured");
-    wait_label(&mut app, 3, "Loudness range");
-    wait_value(&mut app, 3, "4.2 LU");
-    wait_label(&mut app, 4, "Peak to loudness");
+    // The expanded rows are grouped: the file facts first (Format, Integrity,
+    // File size and duration), then the audio facts in their original order.
+    wait_label(&mut app, 1, "Integrity");
+    wait_value(&mut app, 1, "Not applicable");
+    wait_label(&mut app, 3, "Volume");
+    wait_value(&mut app, 3, "-9.5 LUFS");
+    wait_label(&mut app, 4, "Peak level");
     wait_value(&mut app, 4, "Not measured");
-    wait_label(&mut app, 5, "Clipping");
-    wait_value(&mut app, 5, "Not applicable");
-    wait_label(&mut app, 6, "Bandwidth");
+    wait_label(&mut app, 5, "Loudness variation");
+    wait_value(&mut app, 5, "4.2 LU");
+    wait_label(&mut app, 6, "Peak headroom");
     wait_value(&mut app, 6, "Not measured");
-    wait_label(&mut app, 7, "Effective bit depth");
-    wait_value(&mut app, 7, "Not measured");
-    wait_label(&mut app, 8, "Integrity");
-    wait_value(&mut app, 8, "Not applicable");
+    wait_label(&mut app, 7, "Clipped samples");
+    wait_value(&mut app, 7, "Not applicable");
+    wait_label(&mut app, 8, "Highest audible frequency");
+    wait_value(&mut app, 8, "Not measured");
+    wait_label(&mut app, 9, "Actual bit depth");
+    wait_value(&mut app, 9, "Not measured");
     // Never a zero or -Infinity for an undefined measurement. The scan is
     // scoped to the report so the probe's own button ids stay out of it.
     let texts = app
@@ -859,6 +944,10 @@ fn silent_report_keeps_file_rows_and_zeroed_visuals_without_signal_rows() {
     app.press("id:probe-serve-silent-alpha").unwrap();
     app.wait_for("id:fidelity-spectrogram-image").unwrap();
 
+    // The silent report's disclosure row carries its count; the three file
+    // rows wait behind it.
+    wait_text(&mut app, "id:fidelity-measurements-count", "3 values");
+    expand_measurements(&mut app);
     assert_eq!(
         row_count(&app),
         3,
@@ -875,13 +964,13 @@ fn silent_report_keeps_file_rows_and_zeroed_visuals_without_signal_rows() {
     wait_label(&mut app, 2, "File size and duration");
     wait_value(&mut app, 2, "4.0 KB \u{b7} 3:00");
     for absent in [
-        "Loudness",
-        "True peak",
-        "Loudness range",
-        "Peak to loudness",
-        "Clipping",
-        "Bandwidth",
-        "Effective bit depth",
+        "Volume",
+        "Peak level",
+        "Loudness variation",
+        "Peak headroom",
+        "Clipped samples",
+        "Highest audible frequency",
+        "Actual bit depth",
     ] {
         assert!(!has_label(&app, absent), "Silent omits {absent}");
     }
@@ -902,7 +991,18 @@ fn silent_report_keeps_file_rows_and_zeroed_visuals_without_signal_rows() {
         empty_bin.background_color, None,
         "an empty loudness bin paints no bar"
     );
-    wait_text(&mut app, "id:fidelity-histogram-caption", CAPTION);
+    // The caption is no longer a visible line: it rides on the chart as a
+    // tooltip, and the chart only exists inside the open disclosure.
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-histogram-caption")
+            .unwrap_or(0),
+        0,
+        "the caption is not a visible text"
+    );
+    app.hover("id:fidelity-histogram").unwrap();
+    app.wait_for(&format!("id:fidelity-histogram-caption >> text:{CAPTION}"))
+        .unwrap_or_else(|_| panic!("the histogram tooltip carries its caption"));
 }
 
 #[test]
@@ -949,7 +1049,7 @@ fn failed_row_shows_the_stored_reason_without_automatic_retry_and_retry_submits(
 }
 
 #[test]
-fn findings_block_sits_after_rows_and_keeps_rows_visible() {
+fn summary_band_leads_the_report_and_discloses_the_finding_evidence() {
     let mut app = start_probe();
     app.press("id:probe-seed-ready-alpha").unwrap();
     app.press("id:probe-select-alpha").unwrap();
@@ -958,31 +1058,83 @@ fn findings_block_sits_after_rows_and_keeps_rows_visible() {
 
     // The one finding the fixture's facts support, in the shared formatter's
     // exact wording — the Properties Flags row's sentence.
+    wait_text(&mut app, "id:fidelity-flags-count", "1 flag");
+    wait_text(
+        &mut app,
+        "id:fidelity-summary-line",
+        "Clipped: 12 samples in 2 runs.",
+    );
+    // The per-finding evidence sits behind `Why these flags?`.
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-line").unwrap_or(0),
+        0,
+        "the finding line is not visible while collapsed"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-rule").unwrap_or(0),
+        0,
+        "no rule line is visible while collapsed"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-note").unwrap_or(0),
+        0,
+        "no alternative-cause note is visible while collapsed"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-marker").unwrap_or(0),
+        1,
+        "the summary count carries the one alert marker"
+    );
+    app.wait_for("id:fidelity-findings-toggle").unwrap();
+
+    // Expanding the disclosure reveals the finding's own line and its marker.
+    expand_findings(&mut app);
     wait_text(
         &mut app,
         "id:fidelity-flag-line",
         "Clipped: 12 samples in 2 runs.",
     );
-    wait_text(&mut app, "id:fidelity-flags-count", "1 flag");
     assert_eq!(
         app.screen().count("id:fidelity-flag-marker").unwrap_or(0),
         1,
         "the finding line carries its alert marker"
     );
 
-    // The block sits below the measured rows under the Track identity: the
-    // rows lead, the findings interpret them, and all ten stay visible.
+    // The bands read top to bottom: identity, summary, spectrogram, then the
+    // measurements disclosure. The measured rows live only inside the open
+    // measurements band.
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
     let identity = bounds_of(&app, app.screen().id("id:fidelity-identity").unwrap());
-    let rows = bounds_of(&app, app.screen().id("id:fidelity-rows").unwrap());
-    let flags = bounds_of(&app, app.screen().id("id:fidelity-flags").unwrap());
+    let summary = bounds_of(&app, app.screen().id("id:fidelity-flags").unwrap());
+    let spectrum = bounds_of(&app, app.screen().id("id:fidelity-spectrogram").unwrap());
+    let toggle = bounds_of(
+        &app,
+        app.screen().id("id:fidelity-measurements-toggle").unwrap(),
+    );
     assert!(
-        identity.3 <= rows.1 && rows.3 <= flags.1,
-        "identity {identity:?}, rows {rows:?}, flags {flags:?}"
+        identity.3 <= summary.1 && summary.3 <= spectrum.1 && spectrum.3 <= toggle.1,
+        "identity {identity:?}, summary {summary:?}, spectrum {spectrum:?}, toggle {toggle:?}"
     );
     assert_eq!(
         row_count(&app),
+        0,
+        "the measured rows sit behind the closed measurements disclosure"
+    );
+    expand_measurements(&mut app);
+    assert_eq!(
+        row_count(&app),
         10,
-        "the measured rows above the finding stay visible"
+        "the open measurements band shows all ten rows"
+    );
+    // No duplicate finding marker: the expanded rows render clean, and the
+    // summary band owns the emphasis.
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-measurements >> id:fidelity-flag-marker")
+            .unwrap_or(0),
+        0,
+        "flagged rows render clean inside the measurements band"
     );
     assert_eq!(
         app.screen().count("id:fidelity-flags-none").unwrap_or(0),
@@ -1010,7 +1162,28 @@ fn no_findings_read_no_flags_found_with_the_no_certificate_note() {
         0,
         "a clean read invents no finding line"
     );
-    // The silent report's three measured rows stay visible under the block.
+    // A clean summary carries no count, no alert marker and no disclosure
+    // trigger: only the no-flags line and its one caveat.
+    assert_eq!(
+        app.screen().count("id:fidelity-flags-count").unwrap_or(0),
+        0,
+        "a clean summary has no finding count"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-marker").unwrap_or(0),
+        0,
+        "a clean summary carries no alert marker"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-findings-toggle")
+            .unwrap_or(0),
+        0,
+        "a clean summary carries no Why-these-flags trigger"
+    );
+    // The silent report's three measured rows wait behind the disclosure.
+    wait_text(&mut app, "id:fidelity-measurements-count", "3 values");
+    expand_measurements(&mut app);
     assert_eq!(row_count(&app), 3);
     wait_label(&mut app, 0, "Format");
     wait_label(&mut app, 2, "File size and duration");
@@ -1024,16 +1197,36 @@ fn multiple_findings_read_one_line_each_from_the_shared_formatter() {
     open_fidelity(&mut app);
     app.wait_for("id:fidelity-report").unwrap();
 
+    // The summary band leads: the count and the first finding's sentence.
+    wait_text(&mut app, "id:fidelity-flags-count", "2 flags");
+    wait_text(
+        &mut app,
+        "id:fidelity-summary-line",
+        "Clipped: 12 samples in 2 runs.",
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-line").unwrap_or(0),
+        0,
+        "the finding lines are not visible while collapsed"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-marker").unwrap_or(0),
+        1,
+        "the summary count carries one alert marker"
+    );
+
+    // Expanding reveals one line per finding; the summary band's one marker
+    // is never doubled by the expanded lines.
+    expand_findings(&mut app);
     assert_eq!(
         app.screen().count("id:fidelity-flag-line").unwrap(),
         2,
         "one line per finding"
     );
-    wait_text(&mut app, "id:fidelity-flags-count", "2 flags");
     assert_eq!(
         app.screen().count("id:fidelity-flag-marker").unwrap(),
-        2,
-        "each finding carries its alert marker"
+        1,
+        "the summary count owns the only alert marker"
     );
     wait_text(
         &mut app,
@@ -1050,11 +1243,21 @@ fn multiple_findings_read_one_line_each_from_the_shared_formatter() {
         "id:fidelity-flag-detail",
         "The audio does not match the checksum the encoder wrote.",
     );
-    // The measured rows behind the findings stay visible, Integrity included:
-    // the block adds interpretation without hiding evidence.
+    // The measured rows behind the findings stay available, Integrity
+    // included: the block adds interpretation without hiding evidence. The
+    // expanded rows render clean, so no marker is painted twice.
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-measurements >> id:fidelity-flag-marker")
+            .unwrap_or(0),
+        0,
+        "flagged rows render clean inside the measurements band"
+    );
+    wait_text(&mut app, "id:fidelity-measurements-count", "10 values");
+    expand_measurements(&mut app);
     assert_eq!(row_count(&app), 10);
-    wait_label(&mut app, 8, "Integrity");
-    wait_value(&mut app, 8, "Checksum mismatch");
+    wait_label(&mut app, 1, "Integrity");
+    wait_value(&mut app, 1, "Checksum mismatch");
 }
 
 /// The transcode rule line in the en dictionary, with the thresholds read
@@ -1063,7 +1266,6 @@ const TRANSCODE_RULE: &str = "Rule: the spectrum stops below 19.5 kHz, the edge 
 const UPSCALE_RULE: &str = "Rule: bandwidth at or below 30 kHz and below 90% of Nyquist, dead-zone share at or above 70%. Measured: 28.0 kHz in a 96 kHz file, dead-zone share 75%.";
 const INFLATED_RULE: &str = "Rule: declared bits above 16-bit and effective bits at or below 16-bit. Measured: 24-bit declared, 16-bit effective.";
 const BAND_LIMITED_NOTE: &str = "A genuinely band-limited master \u{2014} a dark acoustic recording or a vintage source \u{2014} can look the same. This is evidence, not proof.";
-const CALIBRATION: &str = "Finding thresholds were calibrated against a small corpus of synthetic reference files, which contains no real-world transcodes.";
 
 #[test]
 fn transcode_finding_reads_sentence_rule_and_note_in_order() {
@@ -1074,6 +1276,18 @@ fn transcode_finding_reads_sentence_rule_and_note_in_order() {
     app.wait_for("id:fidelity-report").unwrap();
 
     wait_text(&mut app, "id:fidelity-flags-count", "1 flag");
+    // The rule line and the band-limited note sit behind the disclosure.
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-rule").unwrap_or(0),
+        0,
+        "the rule line is not visible while collapsed"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-note").unwrap_or(0),
+        0,
+        "the alternative-cause note is not visible while collapsed"
+    );
+    expand_findings(&mut app);
     wait_text(
         &mut app,
         "id:fidelity-flag-line",
@@ -1106,6 +1320,12 @@ fn upscale_finding_reads_sentence_rule_and_note_in_order() {
     app.wait_for("id:fidelity-report").unwrap();
 
     wait_text(&mut app, "id:fidelity-flags-count", "1 flag");
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-rule").unwrap_or(0),
+        0,
+        "the rule line is not visible while collapsed"
+    );
+    expand_findings(&mut app);
     wait_text(
         &mut app,
         "id:fidelity-flag-line",
@@ -1136,6 +1356,12 @@ fn inflated_bit_depth_finding_reads_its_rule_and_no_band_limited_note() {
     open_fidelity(&mut app);
     app.wait_for("id:fidelity-report").unwrap();
 
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-rule").unwrap_or(0),
+        0,
+        "the rule line is not visible while collapsed"
+    );
+    expand_findings(&mut app);
     wait_text(
         &mut app,
         "id:fidelity-flag-line",
@@ -1170,12 +1396,18 @@ fn clean_and_direct_findings_carry_no_rule_line_and_no_alternative_cause_note() 
     );
 
     // A direct measurement (clipped + checksum mismatch): evidence without a
-    // rule or an alternative-cause note.
+    // rule or an alternative-cause note. Both lines sit behind the disclosure.
     let mut app = start_probe();
     app.press("id:probe-seed-clipped-mismatch-alpha").unwrap();
     app.press("id:probe-select-alpha").unwrap();
     open_fidelity(&mut app);
     app.wait_for("id:fidelity-report").unwrap();
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-line").unwrap_or(0),
+        0,
+        "a direct measurement's lines are not visible while collapsed"
+    );
+    expand_findings(&mut app);
     assert_eq!(app.screen().count("id:fidelity-flag-line").unwrap(), 2);
     assert_eq!(
         app.screen().count("id:fidelity-flag-rule").unwrap_or(0),
@@ -1190,11 +1422,22 @@ fn clean_and_direct_findings_carry_no_rule_line_and_no_alternative_cause_note() 
 }
 
 #[test]
-fn footer_calibration_line_renders_on_ready_silent_and_failed_reports() {
-    for (seed, wait) in [
-        ("id:probe-seed-ready-alpha", "id:fidelity-flag-line"),
-        ("id:probe-seed-silent-alpha", "id:fidelity-flags-none"),
-        ("id:probe-seed-failed-alpha", "id:fidelity-failed"),
+fn no_report_state_carries_a_footer_and_calibration_rides_the_measurements_row() {
+    // Every report state paints no footer and no visible calibration line:
+    // the calibration note is the tooltip on the `Measurements` row, which
+    // exists only when the report has measured facts.
+    for (seed, wait, has_measurements) in [
+        (
+            "id:probe-seed-ready-alpha",
+            "id:fidelity-measurements-toggle",
+            true,
+        ),
+        (
+            "id:probe-seed-silent-alpha",
+            "id:fidelity-measurements-toggle",
+            true,
+        ),
+        ("id:probe-seed-failed-alpha", "id:fidelity-failed", false),
     ] {
         let mut app = start_probe();
         app.press(seed).unwrap();
@@ -1202,8 +1445,40 @@ fn footer_calibration_line_renders_on_ready_silent_and_failed_reports() {
         open_fidelity(&mut app);
         app.wait_for("id:fidelity-report").unwrap();
         app.wait_for(wait).unwrap();
-        wait_text(&mut app, "id:fidelity-calibration", CALIBRATION);
-        wait_text(&mut app, "id:fidelity-footer", FOOTER);
+        assert_eq!(
+            app.screen().count("id:fidelity-footer").unwrap_or(0),
+            0,
+            "no report state carries a footer"
+        );
+        assert_eq!(
+            app.screen().count("id:fidelity-calibration").unwrap_or(0),
+            0,
+            "no report state paints the calibration line as a visible text"
+        );
+        assert!(
+            !app.screen()
+                .texts()
+                .iter()
+                .any(|text| text.trim() == CALIBRATION),
+            "the calibration line is never visible copy"
+        );
+        if has_measurements {
+            app.hover("id:fidelity-measurements-toggle").unwrap();
+            app.wait_for(&format!(
+                "id:fidelity-measurements-tooltip >> text:{CALIBRATION}"
+            ))
+            .unwrap_or_else(|_| {
+                panic!("the measurements row's tooltip carries the calibration line")
+            });
+        } else {
+            assert_eq!(
+                app.screen()
+                    .count("id:fidelity-measurements-toggle")
+                    .unwrap_or(0),
+                0,
+                "a failed report carries no measurements row"
+            );
+        }
     }
 }
 
@@ -1262,10 +1537,12 @@ fn unanalyzed_followed_selection_does_not_submit_and_explicit_open_analyzes() {
     read_log(&mut app, "probe-read-submitted", "submitted:alpha.flac");
     read_log(&mut app, "probe-read-requests", "requests:none");
 
-    // The row lands on the new fidelity revision: facts show and the pane
-    // requests inspector data.
+    // The row lands on the new fidelity revision: the disclosure row shows
+    // its count and the pane requests inspector data.
     app.press("id:probe-seed-ready-alpha").unwrap();
-    app.wait_for("id:fidelity-row").unwrap();
+    app.wait_for("id:fidelity-measurements-toggle").unwrap();
+    wait_text(&mut app, "id:fidelity-measurements-count", "10 values");
+    expand_measurements(&mut app);
     wait_value(
         &mut app,
         0,
@@ -1295,6 +1572,7 @@ fn explicit_inspect_shows_current_passport_immediately_and_requests_inspector() 
         app.screen().selected("id:rail-tab-fidelity").unwrap(),
         "explicit open activates the Fidelity tab"
     );
+    expand_measurements(&mut app);
     wait_value(
         &mut app,
         0,
@@ -1362,7 +1640,7 @@ fn analyze_submits_unconditionally_and_shows_analyzing_until_the_new_row_lands()
 
     // The new row lands on a newer fidelity revision.
     app.press("id:probe-seed-ready-alpha").unwrap();
-    app.wait_for("id:fidelity-row").unwrap();
+    app.wait_for("id:fidelity-measurements-toggle").unwrap();
     read_log(&mut app, "probe-read-requests", "requests:alpha.flac");
 }
 
@@ -1389,7 +1667,7 @@ fn fidelity_header_analyze_button_shows_only_for_a_selected_track_and_analyzes_i
         "the press stays on the Fidelity tab"
     );
     app.press("id:probe-seed-ready-alpha").unwrap();
-    app.wait_for("id:fidelity-row").unwrap();
+    app.wait_for("id:fidelity-measurements-toggle").unwrap();
 
     // Following the selection retargets the action at the new Track.
     app.press("id:probe-select-beta").unwrap();
@@ -1541,7 +1819,8 @@ fn an_earlier_tracks_row_landing_does_not_settle_a_later_track() {
 
     // Beta's own row landing settles Beta and shows its new facts.
     app.press("id:probe-seed-ready-beta").unwrap();
-    app.wait_for("id:fidelity-row").unwrap();
+    app.wait_for("id:fidelity-measurements-toggle").unwrap();
+    expand_measurements(&mut app);
     wait_value(
         &mut app,
         0,
@@ -1680,14 +1959,23 @@ fn removed_track_shows_the_empty_state_and_its_close_folds_the_pane() {
 }
 
 #[test]
-fn footer_is_read_only_and_carries_no_library_wide_coverage_or_flagged_shortcut() {
+fn fidelity_pane_is_per_track_and_carries_no_library_wide_controls() {
     let mut app = start_probe();
     app.press("id:probe-seed-ready-alpha").unwrap();
     app.press("id:probe-select-alpha").unwrap();
     open_fidelity(&mut app);
     app.wait_for("id:fidelity-report").unwrap();
-    wait_text(&mut app, "id:fidelity-footer", FOOTER);
-    wait_text(&mut app, "id:fidelity-calibration", CALIBRATION);
+    // The footer is gone: the report ends at the measurements disclosure.
+    assert_eq!(
+        app.screen().count("id:fidelity-footer").unwrap_or(0),
+        0,
+        "the report carries no footer"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-calibration").unwrap_or(0),
+        0,
+        "the report carries no visible calibration line"
+    );
     // The Fidelity tab reports one Track's audio: the library-wide coverage
     // counts and the Flagged Tracks shortcut live on the Flagged Tracks pane.
     assert_eq!(
@@ -1695,12 +1983,12 @@ fn footer_is_read_only_and_carries_no_library_wide_coverage_or_flagged_shortcut(
             .count("id:fidelity-coverage-summary")
             .unwrap_or(0),
         0,
-        "the Fidelity footer carries no library-wide coverage summary"
+        "the Fidelity pane carries no library-wide coverage summary"
     );
     assert_eq!(
         app.screen().count("id:fidelity-open-flagged").unwrap_or(0),
         0,
-        "the Fidelity footer carries no Flagged Tracks shortcut"
+        "the Fidelity pane carries no Flagged Tracks shortcut"
     );
     // The pane stays on its tab and submits nothing.
     assert!(app.screen().selected("id:rail-tab-fidelity").unwrap());
@@ -1716,12 +2004,23 @@ fn spectrogram_axes_legend_scale_and_distribution_follow_the_spec() {
     app.press("id:probe-serve-alpha").unwrap();
     app.wait_for("id:fidelity-spectrogram-image").unwrap();
 
-    // Readable axes and legend.
+    // Readable axes and legend. The pane keeps only the axis endpoints: the
+    // max and min frequency labels and the time endpoints. The mid labels
+    // stay in the enlarged popup.
     wait_text(&mut app, "id:fidelity-freq-max", "24 kHz");
-    wait_text(&mut app, "id:fidelity-freq-mid", "12 kHz");
     wait_text(&mut app, "id:fidelity-freq-min", "0 kHz");
     wait_text(&mut app, "id:fidelity-time-min", "0:00");
     wait_text(&mut app, "id:fidelity-time-max", "3:00");
+    assert_eq!(
+        app.screen().count("id:fidelity-freq-mid").unwrap_or(0),
+        0,
+        "the pane drops the mid frequency label"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-time-mid").unwrap_or(0),
+        0,
+        "the pane drops the mid time label"
+    );
     wait_text(&mut app, "id:fidelity-legend-min", "-90 dBFS");
     wait_text(&mut app, "id:fidelity-legend-max", "0 dBFS");
     assert_eq!(
@@ -1729,6 +2028,25 @@ fn spectrogram_axes_legend_scale_and_distribution_follow_the_spec() {
         8,
         "the legend draws the ramp's eight stops"
     );
+    // The legend no longer leads with the word Level: the ramp gains the
+    // width, and the dBFS range is its accessible label and tooltip.
+    assert!(
+        !app.screen()
+            .texts()
+            .iter()
+            .any(|text| text.trim() == "Level"),
+        "the pane legend no longer leads with the word Level"
+    );
+    assert!(
+        app.screen()
+            .matches(&format!("label:{LEGEND_ARIA}"))
+            .unwrap_or(false),
+        "the legend carries its accessible label"
+    );
+    app.hover("id:fidelity-spectrogram-legend").unwrap();
+    app.wait_for(&format!("id:fidelity-legend-tooltip >> text:{LEGEND_ARIA}"))
+        .unwrap_or_else(|_| panic!("the legend's tooltip carries its dBFS range"));
+    app.press("id:probe-select-alpha").unwrap();
 
     // The image is monochrome and scaled to the pane's inner width at a fixed
     // height; the pane frame stays 300 px.
@@ -1763,15 +2081,32 @@ fn spectrogram_axes_legend_scale_and_distribution_follow_the_spec() {
         "the image fills the chart's remaining width"
     );
 
-    // The loudness distribution has 120 ordinary-view bars across -60..0,
-    // its exact caption, and no LRA wording or bracket.
+    // The loudness distribution lives inside the open measurements band:
+    // 120 ordinary-view bars across -60..0, its caption on the chart's
+    // tooltip, and no LRA wording or bracket.
+    assert_eq!(
+        app.screen().count("id:fidelity-histogram-bar").unwrap_or(0),
+        0,
+        "the default report paints no histogram"
+    );
+    expand_measurements(&mut app);
     assert_eq!(
         app.screen().count("id:fidelity-histogram-bar").unwrap(),
         120
     );
-    wait_text(&mut app, "id:fidelity-histogram-caption", CAPTION);
     wait_text(&mut app, "id:fidelity-histogram-min", "-60 LUFS");
     wait_text(&mut app, "id:fidelity-histogram-max", "0 LUFS");
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-histogram-caption")
+            .unwrap_or(0),
+        0,
+        "the caption is not a visible line"
+    );
+    app.hover("id:fidelity-histogram").unwrap();
+    app.wait_for(&format!("id:fidelity-histogram-caption >> text:{CAPTION}"))
+        .unwrap_or_else(|_| panic!("the histogram tooltip carries its caption"));
+    app.press("id:probe-select-alpha").unwrap();
     let texts = app.screen().texts().join("\n");
     assert!(
         !texts.contains("LRA"),
@@ -1797,9 +2132,8 @@ fn spectrogram_axes_legend_scale_and_distribution_follow_the_spec() {
         "the first bar reflects its count"
     );
 
-    wait_text(&mut app, "id:fidelity-footer", FOOTER);
     // The File row reads the Track's duration, not the inspection grid's.
-    wait_value(&mut app, 9, "50.0 MB \u{b7} 3:00");
+    wait_value(&mut app, 2, "50.0 MB \u{b7} 3:00");
 }
 
 #[test]
@@ -1810,6 +2144,8 @@ fn the_data_area_stays_monochrome_in_every_palette_mode() {
     open_fidelity(&mut app);
     app.press("id:probe-serve-alpha").unwrap();
     app.wait_for("id:fidelity-spectrogram-image").unwrap();
+    // The histogram bars live inside the open measurements band.
+    expand_measurements(&mut app);
 
     let modes: [(&str, &str, Palette); 4] = [
         ("probe-palette-dark", "dark", Palette::dark()),
@@ -1877,8 +2213,15 @@ fn inspector_loading_failure_and_result_states_keep_the_facts_visible() {
     app.press("id:probe-seed-ready-alpha").unwrap();
     app.press("id:probe-select-alpha").unwrap();
     open_fidelity(&mut app);
-    app.wait_for("id:fidelity-row").unwrap();
+    app.wait_for("id:fidelity-measurements-toggle").unwrap();
+    wait_text(&mut app, "id:fidelity-measurements-count", "10 values");
     app.wait_for("id:fidelity-inspector-loading").unwrap();
+    assert_eq!(
+        row_count(&app),
+        0,
+        "the facts sit behind the disclosure, whose count proves they landed"
+    );
+    expand_measurements(&mut app);
     assert_eq!(row_count(&app), 10, "facts stay visible while loading");
 
     app.press("id:probe-serve-fail-alpha").unwrap();
@@ -2009,9 +2352,12 @@ fn folding_leaving_fidelity_or_changing_track_drops_the_pair_and_re_requests() {
         0
     );
 
-    // Changing the selected Track drops the old pair at once.
+    // Changing the selected Track drops the old pair at once and closes the
+    // measurements disclosure, so the rows wait behind the toggle again.
     app.press("id:probe-select-beta").unwrap();
     wait_text(&mut app, "id:fidelity-track-title", "Probe Beta");
+    app.wait_for("id:fidelity-measurements-toggle").unwrap();
+    expand_measurements(&mut app);
     wait_value(
         &mut app,
         0,
@@ -2258,4 +2604,182 @@ fn the_spectrogram_popup_closes_on_escape_and_close_and_stands_down_global_keys(
     app.wait_for_gone("id:spectrogram-popup", Duration::from_secs(2))
         .expect("the Close control closes the spectrogram popup");
     app.wait_for("id:fidelity-spectrogram-image").unwrap();
+}
+
+// --- Progressive disclosure: the summary band and the measurements band ----
+
+#[test]
+fn both_disclosures_start_collapsed_and_toggle_open_and_closed() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+
+    // The default report: the summary band and the measurements row, with
+    // neither disclosure open.
+    wait_text(&mut app, "id:fidelity-flags-count", "1 flag");
+    wait_text(
+        &mut app,
+        "id:fidelity-summary-line",
+        "Clipped: 12 samples in 2 runs.",
+    );
+    assert!(measurements_collapsed(&app));
+    assert_eq!(row_count(&app), 0, "no measured row is painted");
+    assert_eq!(
+        app.screen().count("id:fidelity-histogram-bar").unwrap_or(0),
+        0,
+        "the default report paints no histogram"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-findings-expanded")
+            .unwrap_or(0),
+        0,
+        "the findings disclosure starts collapsed"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-line").unwrap_or(0),
+        0,
+        "no finding line is visible while collapsed"
+    );
+
+    // Opening the findings disclosure reveals the evidence; pressing again
+    // closes it.
+    app.press("id:fidelity-findings-toggle").unwrap();
+    app.wait_for("id:fidelity-findings-expanded").unwrap();
+    wait_text(
+        &mut app,
+        "id:fidelity-flag-line",
+        "Clipped: 12 samples in 2 runs.",
+    );
+    app.press("id:fidelity-findings-toggle").unwrap();
+    app.wait_for_gone("id:fidelity-findings-expanded", Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-line").unwrap_or(0),
+        0,
+        "collapsing the findings disclosure hides its lines"
+    );
+
+    // Opening the measurements disclosure reveals the rows and histogram;
+    // pressing again closes it. The histogram rides on the inspector scene,
+    // so serve one first — a new inspection closes the disclosures, so the
+    // toggle press comes after.
+    app.press("id:probe-serve-alpha").unwrap();
+    app.wait_for("id:fidelity-spectrogram-image").unwrap();
+    app.press("id:fidelity-measurements-toggle").unwrap();
+    app.wait_for("id:fidelity-measurements").unwrap();
+    assert_eq!(row_count(&app), 10, "the open band shows all ten rows");
+    assert_eq!(
+        app.screen().count("id:fidelity-histogram-bar").unwrap(),
+        120,
+        "the histogram sits in the open measurements band"
+    );
+    app.press("id:fidelity-measurements-toggle").unwrap();
+    app.wait_for_gone("id:fidelity-measurements", Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(row_count(&app), 0, "collapsing hides the measured rows");
+    assert_eq!(
+        app.screen().count("id:fidelity-histogram-bar").unwrap_or(0),
+        0,
+        "collapsing hides the histogram"
+    );
+    wait_text(&mut app, "id:fidelity-measurements-count", "10 values");
+}
+
+#[test]
+fn disclosure_state_resets_on_track_change_tab_leave_and_pane_fold() {
+    let mut app = start_probe();
+    app.press("id:probe-seed-ready-alpha").unwrap();
+    app.press("id:probe-seed-ready-beta").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+
+    // Expand both disclosures on Alpha.
+    expand_measurements(&mut app);
+    expand_findings(&mut app);
+    assert_eq!(row_count(&app), 10);
+
+    // A Track change closes both. The track row goes through the real
+    // selection path, which drops the held visuals and closes the
+    // disclosures.
+    app.press("id:track-row >> nth=1").unwrap();
+    wait_text(&mut app, "id:fidelity-track-title", "Probe Beta");
+    app.wait_for("id:fidelity-measurements-toggle").unwrap();
+    assert!(
+        measurements_collapsed(&app),
+        "the disclosure resets on a track change"
+    );
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-findings-expanded")
+            .unwrap_or(0),
+        0,
+        "the findings disclosure resets on a track change"
+    );
+
+    // Expanding on Beta and leaving the tab closes both on return.
+    expand_measurements(&mut app);
+    app.press("id:rail-tab-properties").unwrap();
+    app.wait_for("id:inspector").unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.wait_for("id:fidelity-measurements-toggle").unwrap();
+    assert!(
+        measurements_collapsed(&app),
+        "the disclosure resets on a tab leave"
+    );
+
+    // Expanding and folding the pane closes both on reopen.
+    expand_measurements(&mut app);
+    app.press("id:fidelity-close").unwrap();
+    app.wait_for_gone("id:fidelity-pane", Duration::from_secs(2))
+        .unwrap();
+    app.press("id:rail-tab-fidelity").unwrap();
+    app.wait_for("id:fidelity-pane").unwrap();
+    app.wait_for("id:fidelity-measurements-toggle").unwrap();
+    assert!(
+        measurements_collapsed(&app),
+        "the disclosure resets on a pane fold"
+    );
+    assert_eq!(row_count(&app), 0);
+}
+
+#[test]
+fn the_summary_sentence_matches_the_shared_formatter_and_measurements_stay_clean() {
+    // Two findings: the summary band leads with the first sentence, the
+    // same sentence the Properties Flags row reads, and the expanded rows
+    // render clean so no alert is painted twice.
+    let mut app = start_probe();
+    app.press("id:probe-seed-clipped-mismatch-alpha").unwrap();
+    app.press("id:probe-select-alpha").unwrap();
+    open_fidelity(&mut app);
+    app.wait_for("id:fidelity-report").unwrap();
+    wait_text(
+        &mut app,
+        "id:fidelity-summary-line",
+        "Clipped: 12 samples in 2 runs.",
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-marker").unwrap_or(0),
+        1,
+        "the summary band owns the only alert marker"
+    );
+
+    // The expanded measurements band renders every flagged row clean.
+    expand_measurements(&mut app);
+    assert_eq!(
+        app.screen()
+            .count("id:fidelity-measurements >> id:fidelity-flag-marker")
+            .unwrap_or(0),
+        0,
+        "flagged rows render clean inside the measurements band"
+    );
+    assert_eq!(
+        app.screen().count("id:fidelity-flag-marker").unwrap_or(0),
+        1,
+        "the summary band owns the only alert marker in the whole report"
+    );
 }

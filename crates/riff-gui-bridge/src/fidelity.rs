@@ -392,12 +392,16 @@ fn bump_visual_revision(state: UiState) {
 }
 
 /// Drop the pane's held grid and RGBA frame immediately (pane fold, tab
-/// leave, or a new inspection replacing the pair).
+/// leave, or a new inspection replacing the pair), and close the pane's two
+/// disclosures — the `Why these flags?` list and `Measurements` — so a new
+/// Track never opens with another Track's expansion state.
 pub fn drop_visuals(model: Stored<UiModel>, state: UiState) {
     let dropped = model.with(|m| m.fidelity_visuals.clear());
     if dropped {
         bump_visual_revision(state);
     }
+    state.fidelity_findings_expanded.set(false);
+    state.fidelity_measurements_expanded.set(false);
 }
 
 /// Submit a targeted analysis for one Track and show the analyzing state

@@ -27,7 +27,7 @@ use riff_gui_model::{
     AppearanceMode, CustomListRow, DuplicateSort, DuplicateView, FlaggedView, LeftTab,
     LibraryMemory, LibraryPathView, NavView, PlaybackView, PlaylistDetail, RelocationDraftView,
     RightTab, SettingsPage, SettingsSnapshot, SidebarView, SmartListDetail, SmartListSelection,
-    StageKind, StageRows, TagDraft, TagEditTarget,
+    StageKind, StageRows, TagDraft, TagEditTarget, UpdateCheckState,
 };
 use riff_gui_theme::Palette;
 
@@ -605,6 +605,10 @@ pub struct UiState {
     /// The `ReplayGain` pass's force switch (session state, like the egui
     /// Settings surface's).
     pub pass_force: Signal<bool>,
+    /// The page-local state of the manual update check on Settings → About.
+    /// Written by the trigger (to `Checking`) and the pump (to the settled
+    /// result), never by a worker thread; cleared by `settings::entered`.
+    pub update_check: Signal<UpdateCheckState>,
 }
 
 /// One cursor move a handler asks for when its own write is a stage switch —
@@ -764,6 +768,7 @@ impl UiState {
             flagged: signal(FlaggedView::default()),
             flagged_revision: signal(0),
             pass_force: signal(false),
+            update_check: signal(UpdateCheckState::default()),
         }
     }
 

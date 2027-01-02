@@ -41,6 +41,7 @@ use riff_backend::app::state::{
     BrowseMode, BrowserSelection, LibrarySection, LibrarySession, LoadPrefs, PlaybackState,
     RepeatMode, ReplayGainMode, ScanPrefs, TrackSort, UiFlags, ViewMode,
 };
+
 use riff_backend::app::store::{
     FidelityCoverage, LibraryPathKind, RelocationCollision, SortDirection,
 };
@@ -59,6 +60,26 @@ pub mod date_picker;
 pub mod i18n;
 pub mod intent;
 pub mod rules;
+
+/// The page-local state of the manual update check on Settings → About.
+///
+/// One pure data enum carried by `UiState::update_check`: the trigger sets
+/// `Checking`, and the pump lands the worker's settled result outside the
+/// `stored` borrow. No notification or persisted state is attached to it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum UpdateCheckState {
+    /// No check has been requested during this Settings visit.
+    #[default]
+    Idle,
+    /// A check is in flight; a second press is ignored.
+    Checking,
+    /// The fetched version is not newer than this build.
+    UpToDate,
+    /// A newer release version is available, normalized without a leading `v`.
+    Available { version: String },
+    /// The check could not be completed (offline, timeout, invalid payload).
+    Unavailable,
+}
 
 /// One playback snapshot, exactly the plan's lines 200-213.
 ///

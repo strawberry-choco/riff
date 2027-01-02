@@ -40,6 +40,7 @@ use riff_backend::app::relocation_service::RelocationOutcome;
 use riff_backend::app::state::{
     LibraryStatus, PlaybackSession, PlaybackState, RepeatMode, TrackSort, ViewMode, WatchState,
 };
+use riff_backend::app::update_check::UpdateCheckOutcome;
 use riff_backend::app::views::{
     DuplicateCoverage, DuplicateFailureView, DuplicateGroupView, DuplicateScope,
 };
@@ -56,8 +57,8 @@ use crate::toasts::{ToastBody, ToastEvent};
 use riff_gui_model::i18n::{tr, tr_args, tr_plural};
 use riff_gui_model::{
     CoverViews, DuplicateView, EntityView, LeftTab, ListWindow, PlaybackView, PlaylistRow,
-    SettingsSnapshot, SidebarView, StageKind, StageRows, TagEditTarget, album_rows, entity_rows,
-    stage_plan_parts,
+    SettingsSnapshot, SidebarView, StageKind, StageRows, TagEditTarget, UpdateCheckState,
+    album_rows, entity_rows, stage_plan_parts,
 };
 
 /// How far ahead of the current track the projection's Up Next window is
@@ -138,6 +139,9 @@ struct TickOutcome {
     tag_close: Option<(u64, TagEditTarget)>,
     track_sort: Option<TrackSort>,
     entity_desc: Option<(bool, bool)>,
+    /// The settled manual update-check outcome for the About page, drained
+    /// from the worker channel every tick and written outside the borrow.
+    update_check: Option<UpdateCheckState>,
 }
 
 /// The content identity a stage rebuild is keyed against: the column plan,
@@ -572,6 +576,9 @@ pub fn install(model: Stored<UiModel>) {
             // moves when covers landed (P0 correction 9).
             sigs.covers.update(|revision| *revision += 1);
         }
+        if let Some(state) = outcome.update_check {
+            sigs.update_check.set(state);
+        }
     });
 }
 
@@ -778,6 +785,7 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
         tag_close: None,
         track_sort: None,
         entity_desc: None,
+        update_check: None,
     };
     let mut sidebar_dirty = cache.primed;
 
@@ -1791,6 +1799,20 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     outcome.fidelity_inspect = fidelity.inspect;
     outcome.fidelity_analysis = fidelity.analysis;
     outcome.fidelity_visuals_changed = fidelity.visuals_changed;
+
+    // 8f. The manual update check: drain settled outcomes every tick and map
+    //     them onto the page-local signal outside the `stored` borrow (P0
+    //     correction 20). No toast or OS notification is emitted.
+    while let Some(result) = rt.update_checks.poll() {
+        outcome.update_check = Some(match result {
+            UpdateCheckOutcome::UpToDate => UpdateCheckState::UpToDate,
+            UpdateCheckOutcome::Available { version } => UpdateCheckState::Available { version },
+            UpdateCheckOutcome::Unavailable => {
+                tracing::debug!("Manual update check settled as unavailable");
+                UpdateCheckState::Unavailable
+            }
+        });
+    }
 
     // 9. The settings round-trip: the pump is this frontend's frame end.
     //    Both session locks, acquired in `hydrate`'s order (playback, then

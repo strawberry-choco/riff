@@ -34,8 +34,9 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
-  # No --share=network: riff is offline-only by design. The sandbox enforces
-  # that the shipped binary cannot open a socket.
+  # --share=network permits the one explicit, user-triggered update check in
+  # Settings → About; nothing else opens a socket.
+  - --share=network
   #
   # Audio: cpal on Linux is ALSA-only (Cargo.lock has `alsa`, no PulseAudio/
   # PipeWire/Jack backend). The PulseAudio socket reaches PipeWire/PulseAudio

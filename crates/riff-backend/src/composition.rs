@@ -2,9 +2,9 @@
 //! adapters. [`AppRuntime::spawn`] opens the Application Store, constructs
 //! every real adapter from `riff-infra`, wires them into the slice-defined
 //! ports, and spawns the worker threads (audio engine, playback coordinator,
-//! scan worker, watcher forwarder, tag-edit, cover, `ReplayGain` Pass, and
-//! Fingerprint Pass workers) exactly as the frontend's binary entry point did
-//! before backend-crate-split
+//! scan worker, watcher forwarder, tag-edit, cover, `ReplayGain` Pass,
+//! Fingerprint Pass, and manual update-check workers) exactly as the
+//! frontend's binary entry point did before backend-crate-split
 //! issue 08.
 //!
 //! It returns two halves. [`AppRuntime`] is what the frontend renders with;
@@ -35,7 +35,7 @@ use riff_infra::filesystem::{
 };
 use riff_infra::media::{FileThumbnailCache, ImageCoverLoader, LoftyMetadataReader};
 use riff_infra::store::{SqliteStore, StorePlaybackLibrary};
-use riff_infra::system::{SystemLoadMonitor, SystemThreadQos};
+use riff_infra::system::{HttpsUpdateCheckClient, SystemLoadMonitor, SystemThreadQos};
 use riff_persistence::errors::StoreError;
 use riff_persistence::store::{LibraryMutationStore, PlaylistStore, ScanOptions, SettingsStore};
 use riff_persistence::thumbnail::ThumbnailCache;
@@ -68,7 +68,9 @@ use crate::app::relocation_service::{
 };
 use crate::app::state::{LibrarySession, PlaybackSession};
 use crate::app::tag_edit_service::TagEditService;
+use crate::app::update_check::{UpdateCheck, UpdateCheckOutcome, classify_version};
 use crate::app::views::SessionViews;
+use crate::app::worker_channel::worker_channel;
 
 pub use riff_infra::store::default_store_path;
 
@@ -86,7 +88,7 @@ pub use riff_infra::system::attach_parent_console;
 /// no threads.
 ///
 /// The two session kinds are deliberate: [`AppRuntime::spawn`] costs
-/// thirteen worker threads, an audio host, and a launch volume pass, none of
+/// fourteen worker threads, an audio host, and a launch volume pass, none of
 /// which a read needs. Everything that mutates state or runs background
 /// work uses the full runtime instead, and shuts it down through
 /// [`RuntimeLifecycle::shutdown`] on every exit path.
@@ -206,6 +208,10 @@ pub struct AppRuntime {
     /// of its consumers. The port is `Send + Sync`, so one `Arc` is genuinely one
     /// cache — which a second instance pointing at the same directory would not be.
     pub thumbnail_cache: Arc<dyn ThumbnailCache>,
+    /// The manual update-check service front end: submits one request on an
+    /// explicit About-page press and polls settled outcomes on the pump tick.
+    /// A dedicated worker thread performs the bounded HTTPS request.
+    pub update_checks: Box<dyn crate::app::update_check::UpdateChecks>,
 }
 
 /// The other half of [`AppRuntime::spawn`]: the worker threads the runtime
@@ -257,6 +263,10 @@ pub struct RuntimeLifecycle {
     /// holds no channel and no session lock, so it exits within one short
     /// sleep slice.
     load_monitor: WorkerCell,
+    /// The manual update-check worker thread cell. Holds no session lock and
+    /// no Store handle; its stop lever is raised in shutdown and the worker
+    /// finishes any in-flight bounded request before joining.
+    update_check: WorkerCell,
     /// The root of the cancel-token tree: the scan service token and its
     /// per-root child tokens, the `ReplayGain`, Fingerprint, and Fidelity
     /// service tokens and their per-run children, and the Fidelity inspect
@@ -277,8 +287,9 @@ pub struct RuntimeLifecycle {
 /// shutdown raises to end it, plus its join handle.
 ///
 /// Workers that stop by lever hold a cell with a lever — the audio engine,
-/// the library scan worker, the tag-edit worker, and the cover worker — each
-/// returns at its next poll once the lever is raised. Workers that exit when
+/// the library scan worker, the tag-edit worker, the cover worker, and the
+/// manual update-check worker — each returns at its next poll once the lever
+/// is raised. Workers that exit when
 /// their upstream channel closes hold a cell without one — the playback
 /// coordinator (its update channel disconnects when the audio engine's exit
 /// drops the sender) and the filesystem-event forwarder (clearing the
@@ -335,8 +346,10 @@ impl RuntimeLifecycle {
     /// The sequence matters:
     ///
     /// 1. Raise the stop levers, so each request-channel worker returns at
-    ///    its next poll. The coordinator and the forwarder hold no lever:
-    ///    they exit when their upstream channel closes.
+    ///    its next poll. The update-check worker finishes any bounded
+    ///    request already in flight before it observes the lever. The
+    ///    coordinator and the forwarder hold no lever: they exit when their
+    ///    upstream channel closes.
     /// 2. Cancel the root cancellation token, which cascades into the scan
     ///    service token and every scanning root's child token and into the
     ///    `ReplayGain`, Fingerprint, and Fidelity service tokens and their
@@ -352,9 +365,10 @@ impl RuntimeLifecycle {
     ///    so that loop exits without needing a flag of its own. The clear's
     ///    lock is released before any join.
     /// 5. Join, in dependency order: the audio engine first, because its exit
-    ///    is what disconnects the coordinator's update channel. The load
-    ///    monitor is joined last: it holds no channel and no session lock,
-    ///    and its stop lever ends it within one poll slice.
+    ///    is what disconnects the coordinator's update channel. The manual
+    ///    update-check worker is joined with the other request-channel
+    ///    workers; the load monitor is joined last: it holds no channel and
+    ///    no session lock, and its stop lever ends it within one poll slice.
     ///
     /// A second call is a no-op: every handle has already been taken.
     pub fn shutdown(&mut self) {
@@ -369,6 +383,7 @@ impl RuntimeLifecycle {
         self.volume_poll.raise_stop();
         self.relocation.raise_stop();
         self.load_monitor.raise_stop();
+        self.update_check.raise_stop();
 
         // Cancel the root token: it cascades into the scan service token and
         // every scanning root's child token and into the `ReplayGain`,
@@ -399,6 +414,7 @@ impl RuntimeLifecycle {
         self.fidelity_inspect.join("Fidelity inspect worker");
         self.fs_forwarder.join("filesystem-event forwarder");
         self.relocation.join("relocation worker");
+        self.update_check.join("update-check worker");
         self.load_monitor.join("load monitor worker");
     }
 }
@@ -752,6 +768,22 @@ impl AppRuntime {
                 fidelity: Arc::clone(&relocation_fidelity),
             });
 
+        // The manual update check: one dedicated worker thread over the
+        // HTTPS `latest.json` client, with a front-end handle the bridge
+        // requests on explicit About-page presses and polls each tick. No
+        // network activity happens at startup or on any other event.
+        let (update_checks, update_check_endpoint) = worker_channel::<(), UpdateCheckOutcome>();
+        let update_check_port: Box<dyn UpdateCheck> = Box::new(InfraUpdateCheck::new());
+        let update_check_stop = Arc::new(AtomicBool::new(false));
+        let update_check_stop_worker = Arc::clone(&update_check_stop);
+        let update_check_thread = thread::spawn(move || {
+            crate::app::update_check::run_update_check_worker(
+                update_check_port,
+                update_check_endpoint,
+                &update_check_stop_worker,
+            );
+        });
+
         let quit_flag = Arc::new(AtomicBool::new(false));
         let lifecycle_library = Arc::clone(&library);
 
@@ -778,6 +810,7 @@ impl AppRuntime {
             fidelity_inspect,
             covers: Box::new(covers),
             thumbnail_cache,
+            update_checks: Box::new(update_checks),
         };
 
         let lifecycle = RuntimeLifecycle {
@@ -794,6 +827,7 @@ impl AppRuntime {
             volume_poll: WorkerCell::new(Some(volume_stop), volume_poll),
             relocation: WorkerCell::new(Some(relocation_stop), relocation_thread),
             load_monitor: WorkerCell::new(Some(load_monitor_stop), load_monitor_thread),
+            update_check: WorkerCell::new(Some(update_check_stop), update_check_thread),
             root_cancel,
             library: lifecycle_library,
         };
@@ -1134,4 +1168,33 @@ fn run_engine_thread(
         stop,
     );
     engine.run();
+}
+
+/// The local adapter implementing the backend's `UpdateCheck` port over the
+/// `riff-infra` HTTPS client: classify the fetched `version` with the
+/// backend's semver helper and reduce every failure to `Unavailable`, logging
+/// the reason at `debug!` only (no toast or notification).
+struct InfraUpdateCheck {
+    client: HttpsUpdateCheckClient,
+}
+
+impl InfraUpdateCheck {
+    fn new() -> Self {
+        Self {
+            client: HttpsUpdateCheckClient::new(),
+        }
+    }
+}
+
+impl UpdateCheck for InfraUpdateCheck {
+    fn check(&self) -> UpdateCheckOutcome {
+        match self.client.fetch_latest_version() {
+            Ok(latest) => classify_version(&latest, env!("CARGO_PKG_VERSION"))
+                .unwrap_or(UpdateCheckOutcome::Unavailable),
+            Err(e) => {
+                tracing::debug!("Manual update check unavailable: {e}");
+                UpdateCheckOutcome::Unavailable
+            }
+        }
+    }
 }

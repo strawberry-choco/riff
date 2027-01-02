@@ -6,7 +6,7 @@
 //! out of Settings, and the Settings pane and screen reach for the same ones.
 //! The pages' own elements stay in the View surface.
 
-use riff_gui_model::SettingsPage;
+use riff_gui_model::{SettingsPage, UpdateCheckState};
 use riff_gui_theme::icons::Icon;
 
 use crate::state::UiState;
@@ -26,12 +26,13 @@ pub fn page_icon(page: SettingsPage) -> Icon {
 }
 
 /// Clear the page-local transient state when Settings is entered or left: an
-/// armed Clear library band and a stale status line belong to one visit and
-/// never survive a tab switch. Shared by the rail, the Escape return and the
-/// explicit Settings openers.
+/// armed Clear library band, a stale status line, and the About page's manual
+/// update-check state belong to one visit and never survive a tab switch.
+/// Shared by the rail, the Escape return and the explicit Settings openers.
 pub fn entered(state: UiState) {
     state.clear_confirm.set(false);
     state.settings_status.set(None);
     state.library_relocation.set(None);
     state.library_diagnostics.set(None);
+    state.update_check.set(UpdateCheckState::Idle);
 }

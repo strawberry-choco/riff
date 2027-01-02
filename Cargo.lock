@@ -4142,6 +4142,7 @@ dependencies = [
  "riff-persistence",
  "riff-playback",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
@@ -4290,6 +4291,7 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "tracing",
+ "ureq",
  "walkdir 3.1.1",
  "windows-sys 0.101.0",
 ]

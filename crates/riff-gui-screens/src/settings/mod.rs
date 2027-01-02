@@ -108,7 +108,7 @@ fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
         SettingsPage::Playback => playback::page(model, state),
         SettingsPage::Appearance => appearance::page(model, state),
         SettingsPage::Advanced => advanced::page(model, state),
-        SettingsPage::About => about::page(state),
+        SettingsPage::About => about::page(model, state),
         SettingsPage::Language => language::page(model, state),
     }
 }

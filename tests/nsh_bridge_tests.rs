@@ -282,6 +282,9 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         facts: None,
         computed_at_nanos: 1,
         finding_mask: 1 << 6,
+        deep_outcome: None,
+        deep_version: None,
+        deep_scanned_at_nanos: None,
     };
 
     // The mock stores. The playlist generation handle is shared with the

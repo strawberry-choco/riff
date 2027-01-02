@@ -13,10 +13,10 @@
 use riff_persistence::rule::Comparison;
 use riff_persistence::rule::MatchableField;
 
-/// The sixteen field ids the store's `field_id` CHECK list spells, in the
+/// The seventeen field ids the store's `field_id` CHECK list spells, in the
 /// order the editor lists them. Copied from the spec's DRAFT, not derived from
 /// the catalog — this is the contract a parallel ticket writes SQL against.
-const STORED_FIELD_IDS: [&str; 16] = [
+const STORED_FIELD_IDS: [&str; 17] = [
     "genre",
     "artist",
     "album_artist",
@@ -33,6 +33,7 @@ const STORED_FIELD_IDS: [&str; 16] = [
     "sample_rate",
     "channels",
     "lossless",
+    "content_lossless",
 ];
 
 /// The nine stored comparison ids — nine, because `is_not_missing` is
@@ -50,7 +51,7 @@ const STORED_COMPARISON_IDS: [&str; 9] = [
 ];
 
 #[test]
-fn the_sixteen_matchable_fields_are_enumerated_once_under_their_stored_ids() {
+fn the_seventeen_matchable_fields_are_enumerated_once_under_their_stored_ids() {
     let ids: Vec<&str> = MatchableField::ALL
         .iter()
         .map(|field| field.stored_id())
@@ -58,7 +59,7 @@ fn the_sixteen_matchable_fields_are_enumerated_once_under_their_stored_ids() {
     assert_eq!(
         ids,
         STORED_FIELD_IDS.to_vec(),
-        "the enumerated Matchable Fields are exactly the sixteen stored ids, in order"
+        "the enumerated Matchable Fields are exactly the seventeen stored ids, in order"
     );
 
     for field in MatchableField::ALL {

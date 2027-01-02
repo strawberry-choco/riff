@@ -13,12 +13,20 @@
 //! only clean result is `No flags found` at the display layer; no rule here
 //! ever produces praise for a clean file.
 
-use riff_persistence::fidelity::{FidelityFacts, FidelityStatus, IntegrityOutcome};
+use riff_persistence::fidelity::{
+    DeepFidelityOutcome, FidelityFacts, FidelityStatus, IntegrityOutcome, ResampleFingerprint,
+};
 
 /// The analysis version stamped on every Fidelity Passport row this build
 /// produces. A stored row at another version is treated as unanalyzed; bump
 /// this whenever a measurement rule, a finding rule, or a threshold changes.
-pub const FIDELITY_ANALYSIS_VERSION: u32 = 2;
+pub const FIDELITY_ANALYSIS_VERSION: u32 = 3;
+
+/// The version stamped on every stored deep verification outcome. A stored
+/// deep outcome at another version is treated as stale and re-scanned by the
+/// next deep phase; bump this when the deep mapping or choon's own version
+/// changes.
+pub const DEEP_FIDELITY_VERSION: u32 = 1;
 
 // --- Gate 0 calibrated thresholds -------------------------------------------
 //
@@ -35,8 +43,41 @@ pub const FIDELITY_ANALYSIS_VERSION: u32 = 2;
 /// it never fires. Calibration: every corpus transcode that shows a cutoff
 /// (MP3 128/192, VBR V2, AAC 128) stops at or below 19.2 kHz, while every
 /// genuine 44.1 kHz corpus file except the deliberate 18 kHz brickwall
-/// carries content to Nyquist (22.05 kHz).
+/// carries content to Nyquist (22.05 kHz). The cutoff is the version-3
+/// peak-relative −65 dB cutoff (`FidelityFacts::cutoff_hz`), not the
+/// −60 dB average-spectrum bandwidth.
 pub const TRANSCODE_CUTOFF_HZ: f64 = 19_500.0;
+
+/// Upper edge of the 19.5–20.7 kHz ambiguity band: a genuine 20 kHz brickwall
+/// and a 320 kbps MP3 are not reliably distinguishable there, so a cutoff in
+/// this band produces `PossibleNarrowBand`, never `PossibleTranscode`.
+pub const NARROW_BAND_AMBIGUITY_TOP_HZ: f64 = 20_700.0;
+
+/// Below this cutoff a spectrum is "narrowed" enough to be reviewed as
+/// `PossibleNarrowBand` when it does not meet the steep-and-stable transcode
+/// conditions. A genuine narrow-band recording below [`NARROW_BAND_FLOOR_HZ`]
+/// is abstained from instead.
+pub const NARROW_BAND_FLOOR_HZ: f64 = 8_000.0;
+
+/// Minimum share of non-silent frames whose highest hot bin falls in the modal
+/// 0.5 kHz bucket for `PossibleTranscode`: a steady cutoff across frames is
+/// encoder evidence. At or above fires. Calibration: the corpus transcodes
+/// that show a cutoff measure 0.80–0.97 (MP3 128 is the lowest); the genuine
+/// dark-acoustic master, whose gentle roll-off would otherwise look like a
+/// wall, measures 0.34.
+pub const TRANSCODE_MIN_STABILITY_SHARE: f64 = 0.75;
+
+/// Minimum dead-zone share for `PossibleNarrowBand`'s
+/// `NarrowedWithoutStableSteepWall` reason below [`TRANSCODE_CUTOFF_HZ`]: a
+/// spectrum that is actually narrowed has a dead zone above its cutoff; a
+/// gentle roll-off (the dark acoustic master, 0.0) is not narrowing. The
+/// ambiguity band fires regardless of this share.
+pub const NARROW_BAND_MIN_DEAD_ZONE_SHARE: f64 = 0.50;
+
+/// Maximum P10–P90 spread, in kHz, of the per-frame highest hot bin for
+/// `PossibleTranscode`: an encoder lowpass does not wander. At or below is
+/// steady enough; a spread above it fails the stability test.
+pub const TRANSCODE_MAX_SPREAD_KHZ: f64 = 1.0;
 
 /// Minimum spectral-edge steepness (-20 dB to -60 dB, dB per octave) for the
 /// transcode rule: encoder lowpasses are brickwalls, genuine masters roll
@@ -52,6 +93,18 @@ pub const TRANSCODE_MIN_EDGE_DB_PER_OCTAVE: f64 = 60.0;
 /// above fires. Calibration: corpus transcodes with a cutoff measure near
 /// 1.0; genuine masters with a cutoff measure well below.
 pub const TRANSCODE_MIN_DEAD_ZONE_SHARE: f64 = 0.70;
+
+/// Minimum spectral-hole density for the transcode rule's conservative
+/// alternate route: a strong hole signature in 4–16 kHz substitutes for the
+/// steep-edge requirement while the rule still requires a lossless codec, a
+/// sample rate at or above [`TRANSCODE_MIN_SAMPLE_RATE_HZ`], a cutoff below
+/// [`TRANSCODE_CUTOFF_HZ`], a dead-zone share at or above
+/// [`TRANSCODE_MIN_DEAD_ZONE_SHARE`], and a steady cutoff. It never emits a
+/// separate Finding and never overrides the abstention floor. Calibration
+/// gap: all 27 corpus fixtures measure 0.0, so this route is not exercised
+/// by the corpus; the candidate stays conservative pending real/positive
+/// samples (ticket 01 gap).
+pub const TRANSCODE_MIN_HOLE_DENSITY: f64 = 0.50;
 
 /// The transcode rule never reads a file below this rate: a genuine 32 kHz
 /// file ends at 16 kHz because that is Nyquist, which is not a transcode
@@ -69,6 +122,12 @@ pub const UPSCALE_MAX_BANDWIDTH_HZ: f64 = 30_000.0;
 /// transcode rule): resampled files are silent above the copied band on
 /// every frame. At or above fires.
 pub const UPSCALE_MIN_DEAD_ZONE_SHARE: f64 = 0.70;
+
+/// The lower dead-zone share the upscale rule accepts when the resampling
+/// fingerprint matches (the cutoff sits at 1/2 or 1/4 of the sample rate):
+/// the fingerprint is additional evidence inside the same spectrum family,
+/// never a separate finding.
+pub const UPSCALE_FINGERPRINT_MIN_DEAD_ZONE_SHARE: f64 = UPSCALE_MIN_DEAD_ZONE_SHARE - 0.20;
 
 /// An upscale never fires when the measured bandwidth already reaches this
 /// fraction of Nyquist: real hi-res content lives there, and the rule must
@@ -95,7 +154,8 @@ pub const INFLATED_BASELINE_BITS: u16 = 16;
 pub const UNKNOWN_ERROR_REASON: &str = "Unknown error";
 
 /// Everything the finding rules read: the row's status, its measured facts
-/// when the row carries them, and the stored failure reason for failed rows.
+/// when the row carries them, the stored failure reason for failed rows, and
+/// the stored deep verification outcome when one has run.
 ///
 /// [`FidelityStatus::Failed`] rows carry `facts = None` and their reason in
 /// `error`; a `Failed` input that carries facts anyway still yields only
@@ -109,6 +169,9 @@ pub struct FindingInput<'a> {
     pub facts: Option<&'a FidelityFacts>,
     /// Why the analysis failed (`Some` only on `Failed` rows).
     pub error: Option<&'a str>,
+    /// The stored deep verification outcome, when one has run for the row.
+    /// The deep rules derive from it after the spectrum rules.
+    pub deep_outcome: Option<DeepFidelityOutcome>,
 }
 
 /// One evidence-backed Fidelity Passport finding.
@@ -137,12 +200,34 @@ pub enum Finding {
         expected_frames: u64,
     },
     /// The spectrum stops at a lossy-encoder cutoff with encoder-typical
-    /// steepness and a dead zone above it.
+    /// steepness and a dead zone above it, or the deep verification scan
+    /// found evidence of lossy encoding.
+    ///
+    /// A Track yields at most one `PossibleTranscode`; when both the spectrum
+    /// rule and the deep scan fire, the single finding records both sources.
+    /// `cutoff_hz` and `edge_db_per_octave` are present only when the spectrum
+    /// rule produced them.
     PossibleTranscode {
-        /// The measured frequency the spectrum stops at.
+        /// Which evidence sources fired this finding.
+        sources: TranscodeSource,
+        /// The measured frequency the spectrum stops at, `Some` only when the
+        /// spectrum rule produced it.
+        cutoff_hz: Option<f64>,
+        /// The measured -20 dB to -60 dB edge steepness, `Some` only when the
+        /// spectrum rule produced it.
+        edge_db_per_octave: Option<f64>,
+    },
+    /// The deep verification found evidence that part of the audio came from
+    /// a lossy source (mixed lossy and lossless content).
+    PossibleMixedSources,
+    /// The spectrum is narrowed but not proven to be a steep, stable encoder
+    /// wall: either the cutoff sits in the 19.5–20.7 kHz ambiguity band, or it
+    /// is below the transcode cutoff without a steep-and-stable wall.
+    PossibleNarrowBand {
+        /// The measured peak-relative cutoff.
         cutoff_hz: f64,
-        /// The measured -20 dB to -60 dB edge steepness.
-        edge_db_per_octave: f64,
+        /// Which narrowing evidence fired.
+        reason: NarrowBandReason,
     },
     /// A hi-res file whose spectrum fits inside the lossy-copy band with a
     /// dead zone above it — evidence of an upscaled source, with the
@@ -169,6 +254,55 @@ pub enum Finding {
     },
 }
 
+/// Which evidence source fired a `PossibleTranscode` finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranscodeSource {
+    /// The spectrum rule only.
+    Spectrum,
+    /// The deep verification scan only.
+    Deep,
+    /// Both the spectrum rule and the deep verification scan.
+    SpectrumAndDeep,
+}
+
+impl TranscodeSource {
+    /// Whether the spectrum rule contributed.
+    #[must_use]
+    pub fn includes_spectrum(self) -> bool {
+        matches!(self, Self::Spectrum | Self::SpectrumAndDeep)
+    }
+
+    /// Whether the deep verification scan contributed.
+    #[must_use]
+    pub fn includes_deep(self) -> bool {
+        matches!(self, Self::Deep | Self::SpectrumAndDeep)
+    }
+}
+
+/// Why a `PossibleNarrowBand` finding fired.
+/// Why a `PossibleNarrowBand` finding fired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NarrowBandReason {
+    /// The cutoff sits inside the 19.5–20.7 kHz ambiguity band.
+    AmbiguityBand,
+    /// The spectrum is narrowed below the transcode cutoff without a steep,
+    /// stable encoder wall.
+    NarrowedWithoutStableSteepWall,
+}
+
+/// The abstention verdict for a lossless Track whose spectrum stops below the
+/// narrow-band floor: the report derives a plain note from the facts, never a
+/// Finding and never a mask bit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Abstention {
+    /// The measured bandwidth is below the narrow-band floor, so the report
+    /// says nothing was decided rather than guessing.
+    NarrowBand {
+        /// The measured bandwidth that caused abstention.
+        bandwidth_hz: f64,
+    },
+}
+
 impl Finding {
     /// The stable kind name used by the Gate 0 labels and records; the
     /// display wording lives in the frontend's i18n layer.
@@ -182,6 +316,8 @@ impl Finding {
             Self::PossibleUpscale { .. } => "PossibleUpscale",
             Self::PossibleInflatedBitDepth { .. } => "PossibleInflatedBitDepth",
             Self::Unreadable { .. } => "Unreadable",
+            Self::PossibleNarrowBand { .. } => "PossibleNarrowBand",
+            Self::PossibleMixedSources => "PossibleMixedSources",
         }
     }
 
@@ -196,14 +332,33 @@ impl Finding {
             Self::PossibleUpscale { .. } => 1 << 4,
             Self::PossibleInflatedBitDepth { .. } => 1 << 5,
             Self::Unreadable { .. } => 1 << 6,
+            Self::PossibleNarrowBand { .. } => 1 << 7,
+            Self::PossibleMixedSources => 1 << 8,
         }
     }
 }
 
+/// The bits that make a Fidelity Passport carry a **provenance** finding: the
+/// `Possible` kinds that doubt the audio's lossless content rather than
+/// describe a measurement of it.
+///
+/// Bit 3 `PossibleTranscode` (spectrum and/or deep), 4 `PossibleUpscale`, 5
+/// `PossibleInflatedBitDepth`, 7 `PossibleNarrowBand`, 8
+/// `PossibleMixedSources`.
+/// The direct measurements (bit 0 `Clipped`, 1 `IntegrityMismatch`, 2
+/// `Truncated`) and bit 6 `Unreadable` are deliberately **not** in it: a
+/// clipped or truncated lossless file is still lossless content, and
+/// `Unreadable` never reaches a Ready/Silent row.
+///
+/// The one reader is the store rule compiler's Content lossless leaf, which
+/// asks the stored mask for the absence of every bit here; a new provenance
+/// finding kind adds its bit in this one place.
+pub const PROVENANCE_FINDING_BITS: u64 = (1 << 3) | (1 << 4) | (1 << 5) | (1 << 7) | (1 << 8);
+
 /// The mask bit for each finding kind: bit 0 `Clipped`, 1
 /// `IntegrityMismatch`, 2 `Truncated`, 3 `PossibleTranscode`, 4
-/// `PossibleUpscale`, 5 `PossibleInflatedBitDepth`, 6 `Unreadable`; higher
-/// bits stay unused.
+/// `PossibleUpscale`, 5 `PossibleInflatedBitDepth`, 6 `Unreadable`, 7
+/// `PossibleNarrowBand`, 8 `PossibleMixedSources`; higher bits stay unused.
 ///
 /// [`finding_mask`] is exactly the OR of these bits over [`findings`], so the
 /// two cannot drift apart.
@@ -218,8 +373,15 @@ pub fn finding_mask(input: &FindingInput<'_>) -> u64 {
 ///
 /// A `Failed` row yields exactly one [`Finding::Unreadable`] and nothing
 /// else. `Ready` and `Silent` rows apply the measurement rules to their
-/// facts; with no facts, or with facts that carry no evidence, nothing
-/// fires. A missing cutoff produces no finding — and no praise.
+/// facts, then the deep verification rules to the stored deep outcome; with
+/// no facts, or with facts that carry no evidence, nothing fires. A missing
+/// cutoff produces no finding — and no praise.
+///
+/// A Track yields at most one [`Finding::PossibleTranscode`]: when the
+/// spectrum rule and the deep scan both fire, the single finding records
+/// both sources and the spectrum's measurements. `PossibleMixedSources`
+/// (bit 8) comes only from the deep scan. `PossiblyLossy`, `Inconclusive`,
+/// and a clean `Consistent` deep outcome add no Finding.
 #[must_use]
 pub fn findings(input: &FindingInput<'_>) -> Vec<Finding> {
     if input.status == FidelityStatus::Failed {
@@ -232,6 +394,7 @@ pub fn findings(input: &FindingInput<'_>) -> Vec<Finding> {
         return Vec::new();
     };
     let mut out = Vec::new();
+    let mut spectrum_transcode = false;
     if facts.codec.is_lossless() && facts.clipped_samples > 0 {
         out.push(Finding::Clipped {
             samples: facts.clipped_samples,
@@ -249,11 +412,23 @@ pub fn findings(input: &FindingInput<'_>) -> Vec<Finding> {
                 .expect("is_truncated checked expected_frames"),
         });
     }
-    if let Some((cutoff_hz, edge_db_per_octave)) = transcode_evidence(facts) {
-        out.push(Finding::PossibleTranscode {
-            cutoff_hz,
-            edge_db_per_octave,
-        });
+    if let Some(spectrum_finding) = narrow_band_evidence(facts) {
+        match spectrum_finding {
+            SpectrumEvidence::Transcode {
+                cutoff_hz,
+                edge_db_per_octave,
+            } => {
+                spectrum_transcode = true;
+                out.push(Finding::PossibleTranscode {
+                    sources: TranscodeSource::Spectrum,
+                    cutoff_hz: Some(cutoff_hz),
+                    edge_db_per_octave,
+                });
+            }
+            SpectrumEvidence::NarrowBand { cutoff_hz, reason } => {
+                out.push(Finding::PossibleNarrowBand { cutoff_hz, reason });
+            }
+        }
     }
     if let Some(bandwidth_hz) = upscale_evidence(facts) {
         out.push(Finding::PossibleUpscale {
@@ -275,6 +450,38 @@ pub fn findings(input: &FindingInput<'_>) -> Vec<Finding> {
                 .effective_bit_depth
                 .expect("checked effective_bit_depth"),
         });
+    }
+    // The deep verification rules run after the spectrum rules: a deep
+    // `LikelyTranscode` merges into the existing spectrum transcode finding
+    // (recording both sources) or adds a deep-only one, and `MixedSources`
+    // adds `PossibleMixedSources`. `PossiblyLossy`, `Inconclusive`, and a
+    // clean `Consistent` outcome add no Finding.
+    match input.deep_outcome {
+        Some(DeepFidelityOutcome::LikelyTranscode) => {
+            if spectrum_transcode {
+                if let Some(Finding::PossibleTranscode { sources, .. }) = out
+                    .iter_mut()
+                    .find(|finding| matches!(finding, Finding::PossibleTranscode { .. }))
+                {
+                    *sources = TranscodeSource::SpectrumAndDeep;
+                }
+            } else {
+                out.push(Finding::PossibleTranscode {
+                    sources: TranscodeSource::Deep,
+                    cutoff_hz: None,
+                    edge_db_per_octave: None,
+                });
+            }
+        }
+        Some(DeepFidelityOutcome::MixedSources) => {
+            out.push(Finding::PossibleMixedSources);
+        }
+        Some(
+            DeepFidelityOutcome::PossiblyLossy
+            | DeepFidelityOutcome::Inconclusive
+            | DeepFidelityOutcome::Consistent,
+        )
+        | None => {}
     }
     out
 }
@@ -302,30 +509,99 @@ fn is_truncated(facts: &FidelityFacts) -> bool {
         && shortfall_f64 >= TRUNCATION_MIN_SHARE * expected_f64
 }
 
-/// The transcode evidence: a lossless codec at or above
-/// [`TRANSCODE_MIN_SAMPLE_RATE_HZ`] whose measured bandwidth sits below
-/// [`TRANSCODE_CUTOFF_HZ`] with an edge at or above
-/// [`TRANSCODE_MIN_EDGE_DB_PER_OCTAVE`] and a dead-zone share at or above
-/// [`TRANSCODE_MIN_DEAD_ZONE_SHARE`]. Any missing measurement is no
-/// evidence, and a bandwidth at or above the cutoff — including the
-/// 19.5–20.7 kHz ambiguity band — never fires.
-fn transcode_evidence(facts: &FidelityFacts) -> Option<(f64, f64)> {
+/// The spectrum-family evidence: a transcode when a lossless codec at or
+/// above [`TRANSCODE_MIN_SAMPLE_RATE_HZ`] has a peak-relative cutoff below
+/// [`TRANSCODE_CUTOFF_HZ`] with a steep edge (at or above
+/// [`TRANSCODE_MIN_EDGE_DB_PER_OCTAVE`]) or a strong spectral-hole signature
+/// (at or above [`TRANSCODE_MIN_HOLE_DENSITY`]), a dead-zone share at or
+/// above [`TRANSCODE_MIN_DEAD_ZONE_SHARE`], and a steady per-frame cutoff
+/// (stability share at or above [`TRANSCODE_MIN_STABILITY_SHARE`] and spread
+/// at or below [`TRANSCODE_MAX_SPREAD_KHZ`]); otherwise a narrow-band reading
+/// when the cutoff is in the ambiguity band or is narrowed below the cutoff
+/// without a steep, stable wall. A missing cutoff is no evidence. A spectrum
+/// below [`NARROW_BAND_FLOOR_HZ`] abstains and yields nothing.
+fn narrow_band_evidence(facts: &FidelityFacts) -> Option<SpectrumEvidence> {
     if !facts.codec.is_lossless() || facts.sample_rate < TRANSCODE_MIN_SAMPLE_RATE_HZ {
         return None;
     }
-    let cutoff_hz = facts.bandwidth_hz?;
+    let cutoff_hz = facts.cutoff_hz?;
+    if cutoff_hz < NARROW_BAND_FLOOR_HZ {
+        return None;
+    }
+    if (TRANSCODE_CUTOFF_HZ..=NARROW_BAND_AMBIGUITY_TOP_HZ).contains(&cutoff_hz) {
+        return Some(SpectrumEvidence::NarrowBand {
+            cutoff_hz,
+            reason: NarrowBandReason::AmbiguityBand,
+        });
+    }
     if cutoff_hz >= TRANSCODE_CUTOFF_HZ {
         return None;
     }
-    let edge_db_per_octave = facts.edge_db_per_octave?;
-    if edge_db_per_octave < TRANSCODE_MIN_EDGE_DB_PER_OCTAVE {
+    let steep = facts
+        .edge_db_per_octave
+        .is_some_and(|edge| edge >= TRANSCODE_MIN_EDGE_DB_PER_OCTAVE);
+    let holes = facts
+        .spectral_hole_density
+        .is_some_and(|density| density >= TRANSCODE_MIN_HOLE_DENSITY);
+    let dead = facts
+        .dead_zone_share
+        .is_some_and(|share| share >= TRANSCODE_MIN_DEAD_ZONE_SHARE);
+    let steady = facts
+        .cutoff_stability_share
+        .is_some_and(|share| share >= TRANSCODE_MIN_STABILITY_SHARE)
+        && facts
+            .cutoff_spread_khz
+            .is_some_and(|spread| spread <= TRANSCODE_MAX_SPREAD_KHZ);
+    if (steep || holes) && dead && steady {
+        Some(SpectrumEvidence::Transcode {
+            cutoff_hz,
+            edge_db_per_octave: facts.edge_db_per_octave,
+        })
+    } else if facts
+        .dead_zone_share
+        .is_some_and(|share| share >= NARROW_BAND_MIN_DEAD_ZONE_SHARE)
+    {
+        Some(SpectrumEvidence::NarrowBand {
+            cutoff_hz,
+            reason: NarrowBandReason::NarrowedWithoutStableSteepWall,
+        })
+    } else {
+        None
+    }
+}
+
+/// What the spectrum-family rule fired: a transcode with its measured
+/// cutoff and edge, or a narrow-band reading with its reason.
+enum SpectrumEvidence {
+    /// A steep (or hole-signature), stable, dead-zone-walled cutoff below the
+    /// transcode threshold. The edge is `None` when the hole route fired
+    /// without a steep measured edge.
+    Transcode {
+        cutoff_hz: f64,
+        edge_db_per_octave: Option<f64>,
+    },
+    /// A narrowed spectrum: the ambiguity band or narrowing without a steep,
+    /// stable wall.
+    NarrowBand {
+        cutoff_hz: f64,
+        reason: NarrowBandReason,
+    },
+}
+
+/// The abstention verdict: a lossless Track at or above the transcode minimum
+/// sample rate whose measured bandwidth is below the narrow-band floor. The
+/// report derives a plain note from this, never a Finding and never a mask bit.
+#[must_use]
+pub fn abstention(input: &FindingInput<'_>) -> Option<Abstention> {
+    if input.status == FidelityStatus::Failed {
         return None;
     }
-    let dead_zone_share = facts.dead_zone_share?;
-    if dead_zone_share < TRANSCODE_MIN_DEAD_ZONE_SHARE {
+    let facts = input.facts?;
+    if !facts.codec.is_lossless() || facts.sample_rate < TRANSCODE_MIN_SAMPLE_RATE_HZ {
         return None;
     }
-    Some((cutoff_hz, edge_db_per_octave))
+    let bandwidth_hz = facts.bandwidth_hz?;
+    (bandwidth_hz < NARROW_BAND_FLOOR_HZ).then_some(Abstention::NarrowBand { bandwidth_hz })
 }
 
 /// The upscale evidence: a lossless codec above 48 kHz whose measured
@@ -333,6 +609,9 @@ fn transcode_evidence(facts: &FidelityFacts) -> Option<(f64, f64)> {
 /// below [`UPSCALE_MAX_BANDWIDTH_FRACTION_OF_NYQUIST`] of Nyquist, with a
 /// dead-zone share at or above [`UPSCALE_MIN_DEAD_ZONE_SHARE`]. A missing
 /// measurement, real ultrasonic content, or a lossy codec is no evidence.
+/// The resampling fingerprint adds evidence within the same spectrum family:
+/// a cutoff at 1/2 or 1/4 of the sample rate raises the dead-zone share the
+/// rule needs; it is never a separate Finding or an independent cross-check.
 fn upscale_evidence(facts: &FidelityFacts) -> Option<f64> {
     if !facts.codec.is_lossless() || facts.sample_rate <= 48_000 {
         return None;
@@ -345,7 +624,16 @@ fn upscale_evidence(facts: &FidelityFacts) -> Option<f64> {
         return None;
     }
     let dead_zone_share = facts.dead_zone_share?;
-    if dead_zone_share < UPSCALE_MIN_DEAD_ZONE_SHARE {
+    let fingerprint_matches = matches!(
+        facts.resample_fingerprint,
+        Some(ResampleFingerprint::HalfSampleRate | ResampleFingerprint::QuarterSampleRate)
+    );
+    let required = if fingerprint_matches {
+        UPSCALE_FINGERPRINT_MIN_DEAD_ZONE_SHARE
+    } else {
+        UPSCALE_MIN_DEAD_ZONE_SHARE
+    };
+    if dead_zone_share < required {
         return None;
     }
     Some(bandwidth_hz)
@@ -354,7 +642,7 @@ fn upscale_evidence(facts: &FidelityFacts) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riff_persistence::fidelity::AudioCodec;
+    use riff_persistence::fidelity::{AudioCodec, ResampleFingerprint};
 
     /// Full-band genuine 44.1 kHz/16 facts with every optional measurement
     /// present; each test narrows the field it studies.
@@ -375,6 +663,11 @@ mod tests {
             bandwidth_hz: Some(22_050.0),
             edge_db_per_octave: Some(5.0),
             dead_zone_share: Some(0.0),
+            cutoff_hz: Some(22_050.0),
+            cutoff_stability_share: Some(0.95),
+            cutoff_spread_khz: Some(0.4),
+            spectral_hole_density: Some(0.0),
+            resample_fingerprint: None,
             effective_bit_depth: Some(16),
             expected_frames: Some(176_400),
             decoded_frames: 176_400,
@@ -396,6 +689,11 @@ mod tests {
             bandwidth_hz: None,
             edge_db_per_octave: None,
             dead_zone_share: None,
+            cutoff_hz: None,
+            cutoff_stability_share: None,
+            cutoff_spread_khz: None,
+            spectral_hole_density: None,
+            resample_fingerprint: None,
             effective_bit_depth: None,
             ..fullband_facts()
         }
@@ -406,6 +704,7 @@ mod tests {
             status: FidelityStatus::Ready,
             facts: Some(facts),
             error: None,
+            deep_outcome: None,
         }
     }
 
@@ -414,6 +713,7 @@ mod tests {
             status: FidelityStatus::Silent,
             facts: Some(facts),
             error: None,
+            deep_outcome: None,
         }
     }
 
@@ -422,6 +722,20 @@ mod tests {
             status: FidelityStatus::Failed,
             facts: None,
             error,
+            deep_outcome: None,
+        }
+    }
+
+    /// A `Ready` input carrying a stored deep outcome.
+    fn ready_with_deep(
+        facts: &FidelityFacts,
+        deep_outcome: DeepFidelityOutcome,
+    ) -> FindingInput<'_> {
+        FindingInput {
+            status: FidelityStatus::Ready,
+            facts: Some(facts),
+            error: None,
+            deep_outcome: Some(deep_outcome),
         }
     }
 
@@ -560,10 +874,18 @@ mod tests {
 
     /// Sharp full-band-less facts shaped like a lossy encoder lowpass.
     fn transcode_facts() -> FidelityFacts {
+        transcode_facts_with(16_900.0)
+    }
+
+    /// Sharp facts with an explicit peak-relative cutoff.
+    fn transcode_facts_with(cutoff_hz: f64) -> FidelityFacts {
         let mut facts = fullband_facts();
         facts.bandwidth_hz = Some(16_900.0);
         facts.edge_db_per_octave = Some(120.0);
         facts.dead_zone_share = Some(0.97);
+        facts.cutoff_hz = Some(cutoff_hz);
+        facts.cutoff_stability_share = Some(0.97);
+        facts.cutoff_spread_khz = Some(0.3);
         facts
     }
 
@@ -572,11 +894,13 @@ mod tests {
         assert_eq!(kinds(&ready(&transcode_facts())), ["PossibleTranscode"]);
         match &findings(&ready(&transcode_facts()))[0] {
             Finding::PossibleTranscode {
+                sources,
                 cutoff_hz,
                 edge_db_per_octave,
             } => {
-                assert!((cutoff_hz - 16_900.0).abs() < f64::EPSILON);
-                assert!((edge_db_per_octave - 120.0).abs() < f64::EPSILON);
+                assert_eq!(*sources, TranscodeSource::Spectrum);
+                assert!((cutoff_hz.unwrap() - 16_900.0).abs() < f64::EPSILON);
+                assert!((edge_db_per_octave.unwrap() - 120.0).abs() < f64::EPSILON);
             }
             other => panic!("expected PossibleTranscode, got {other:?}"),
         }
@@ -584,14 +908,87 @@ mod tests {
 
     #[test]
     fn transcode_never_fires_at_or_above_the_cutoff() {
-        for bandwidth in [TRANSCODE_CUTOFF_HZ, 20_000.0, 20_700.0, 22_050.0] {
+        for cutoff in [TRANSCODE_CUTOFF_HZ, 20_000.0, 20_700.0, 22_050.0] {
             let mut facts = transcode_facts();
-            facts.bandwidth_hz = Some(bandwidth);
+            facts.cutoff_hz = Some(cutoff);
             assert!(
                 !kinds(&ready(&facts)).contains(&"PossibleTranscode"),
-                "bandwidth {bandwidth} must stay outside the rule"
+                "cutoff {cutoff} must stay outside the rule"
             );
         }
+    }
+
+    #[test]
+    fn transcode_cutoff_boundary_is_strictly_below() {
+        let mut below = transcode_facts();
+        below.cutoff_hz = Some(TRANSCODE_CUTOFF_HZ - 1.0);
+        assert_eq!(kinds(&ready(&below)), ["PossibleTranscode"]);
+
+        let mut at = transcode_facts();
+        at.cutoff_hz = Some(TRANSCODE_CUTOFF_HZ);
+        assert_eq!(
+            kinds(&ready(&at)),
+            ["PossibleNarrowBand"],
+            "the 19.5 kHz boundary belongs to the ambiguity band"
+        );
+    }
+
+    #[test]
+    fn transcode_needs_a_stable_cutoff() {
+        for share in [TRANSCODE_MIN_STABILITY_SHARE, 0.95, 1.0] {
+            let mut facts = transcode_facts();
+            facts.cutoff_stability_share = Some(share);
+            assert!(
+                kinds(&ready(&facts)).contains(&"PossibleTranscode"),
+                "stability {share} must fire"
+            );
+        }
+        let mut unstable = transcode_facts();
+        unstable.cutoff_stability_share = Some(0.74);
+        assert_eq!(kinds(&ready(&unstable)), ["PossibleNarrowBand"]);
+
+        let mut missing = transcode_facts();
+        missing.cutoff_stability_share = None;
+        assert_eq!(kinds(&ready(&missing)), ["PossibleNarrowBand"]);
+    }
+
+    #[test]
+    fn transcode_needs_a_tight_cutoff_spread() {
+        for spread in [0.0, 0.5, TRANSCODE_MAX_SPREAD_KHZ] {
+            let mut facts = transcode_facts();
+            facts.cutoff_spread_khz = Some(spread);
+            assert!(
+                kinds(&ready(&facts)).contains(&"PossibleTranscode"),
+                "spread {spread} must fire"
+            );
+        }
+        let mut wide = transcode_facts();
+        wide.cutoff_spread_khz = Some(1.01);
+        assert_eq!(kinds(&ready(&wide)), ["PossibleNarrowBand"]);
+
+        let mut missing = transcode_facts();
+        missing.cutoff_spread_khz = None;
+        assert_eq!(kinds(&ready(&missing)), ["PossibleNarrowBand"]);
+    }
+
+    #[test]
+    fn transcode_never_fires_for_a_narrow_band_below_the_floor() {
+        let mut facts = transcode_facts();
+        facts.cutoff_hz = Some(NARROW_BAND_FLOOR_HZ - 1.0);
+        assert_eq!(
+            findings(&ready(&facts)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
+    }
+
+    #[test]
+    fn transcode_never_reads_the_old_bandwidth_for_its_cutoff() {
+        // The −60 dB average-spectrum bandwidth keeps its own meaning; a
+        // full-band bandwidth with a low peak-relative cutoff is still narrowed.
+        let mut facts = transcode_facts();
+        facts.bandwidth_hz = Some(22_050.0);
+        facts.cutoff_hz = Some(20_000.0);
+        assert_eq!(kinds(&ready(&facts)), ["PossibleNarrowBand"]);
     }
 
     #[test]
@@ -631,7 +1028,9 @@ mod tests {
         let mut low_rate = transcode_facts();
         low_rate.sample_rate = 32_000;
         low_rate.bandwidth_hz = Some(16_000.0);
+        low_rate.cutoff_hz = Some(16_000.0);
         assert!(!kinds(&ready(&low_rate)).contains(&"PossibleTranscode"));
+        assert!(!kinds(&ready(&low_rate)).contains(&"PossibleNarrowBand"));
 
         let mut at_boundary = transcode_facts();
         at_boundary.sample_rate = TRANSCODE_MIN_SAMPLE_RATE_HZ;
@@ -643,21 +1042,358 @@ mod tests {
         let mut facts = transcode_facts();
         facts.codec = AudioCodec::Aac;
         assert!(!kinds(&ready(&facts)).contains(&"PossibleTranscode"));
+        assert!(!kinds(&ready(&facts)).contains(&"PossibleNarrowBand"));
     }
 
     #[test]
     fn transcode_never_fires_on_a_missing_measurement() {
-        for (field, value) in [("bandwidth", None), ("edge", None), ("dead_zone", None)] {
+        for (field, value) in [
+            ("cutoff", None),
+            ("edge", None),
+            ("dead_zone", None),
+            ("stability", None),
+            ("spread", None),
+        ] {
             let mut facts = transcode_facts();
             match field {
-                "bandwidth" => facts.bandwidth_hz = value,
+                "cutoff" => facts.cutoff_hz = value,
                 "edge" => facts.edge_db_per_octave = value,
-                _ => facts.dead_zone_share = value,
+                "dead_zone" => facts.dead_zone_share = value,
+                "stability" => facts.cutoff_stability_share = value,
+                _ => facts.cutoff_spread_khz = value,
             }
             assert!(
                 !kinds(&ready(&facts)).contains(&"PossibleTranscode"),
                 "a missing {field} is no evidence"
             );
+        }
+    }
+
+    // --- Spectral-hole alternate route ---
+
+    /// A strong hole signature with a gentle edge, a dead zone and a steady
+    /// cutoff: the conservative alternate route to `PossibleTranscode`.
+    fn hole_transcode_facts() -> FidelityFacts {
+        let mut facts = transcode_facts();
+        facts.edge_db_per_octave = Some(36.1);
+        facts.spectral_hole_density = Some(TRANSCODE_MIN_HOLE_DENSITY);
+        facts
+    }
+
+    #[test]
+    fn holes_substitute_for_a_steep_edge_when_the_rest_is_steady() {
+        let facts = hole_transcode_facts();
+        assert_eq!(kinds(&ready(&facts)), ["PossibleTranscode"]);
+        match &findings(&ready(&facts))[0] {
+            Finding::PossibleTranscode {
+                sources,
+                cutoff_hz,
+                edge_db_per_octave,
+            } => {
+                assert_eq!(*sources, TranscodeSource::Spectrum);
+                assert!((cutoff_hz.unwrap() - 16_900.0).abs() < f64::EPSILON);
+                assert!(
+                    (edge_db_per_octave.unwrap() - 36.1).abs() < f64::EPSILON,
+                    "the measured edge is carried even on the hole route"
+                );
+            }
+            other => panic!("expected PossibleTranscode, got {other:?}"),
+        }
+        assert_eq!(finding_mask(&ready(&facts)), 1 << 3);
+    }
+
+    #[test]
+    fn holes_substitute_for_a_missing_edge() {
+        let mut facts = hole_transcode_facts();
+        facts.edge_db_per_octave = None;
+        assert_eq!(kinds(&ready(&facts)), ["PossibleTranscode"]);
+        match &findings(&ready(&facts))[0] {
+            Finding::PossibleTranscode {
+                edge_db_per_octave, ..
+            } => assert!(edge_db_per_octave.is_none()),
+            other => panic!("expected PossibleTranscode, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn holes_below_the_threshold_leave_a_gentle_edge_as_narrow_band() {
+        let mut facts = transcode_facts();
+        facts.edge_db_per_octave = Some(36.1);
+        facts.spectral_hole_density = Some(TRANSCODE_MIN_HOLE_DENSITY - 0.01);
+        assert_eq!(kinds(&ready(&facts)), ["PossibleNarrowBand"]);
+    }
+
+    #[test]
+    fn missing_holes_never_fire_the_substitute_route() {
+        for density in [None, Some(0.0)] {
+            let mut facts = transcode_facts();
+            facts.edge_db_per_octave = Some(36.1);
+            facts.spectral_hole_density = density;
+            assert!(!kinds(&ready(&facts)).contains(&"PossibleTranscode"));
+            assert_eq!(kinds(&ready(&facts)), ["PossibleNarrowBand"]);
+        }
+    }
+
+    #[test]
+    fn holes_never_override_the_abstention_floor() {
+        let mut facts = hole_transcode_facts();
+        facts.cutoff_hz = Some(NARROW_BAND_FLOOR_HZ - 1.0);
+        facts.bandwidth_hz = Some(NARROW_BAND_FLOOR_HZ - 1.0);
+        assert_eq!(
+            findings(&ready(&facts)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
+        assert_eq!(finding_mask(&ready(&facts)), 0);
+        assert!(abstention(&ready(&facts)).is_some());
+    }
+
+    #[test]
+    fn holes_still_need_dead_zone_stability_and_the_rate_floor() {
+        let mut no_dead = hole_transcode_facts();
+        no_dead.dead_zone_share = Some(0.0);
+        assert!(!kinds(&ready(&no_dead)).contains(&"PossibleTranscode"));
+
+        let mut no_stability = hole_transcode_facts();
+        no_stability.cutoff_stability_share = Some(0.5);
+        assert!(!kinds(&ready(&no_stability)).contains(&"PossibleTranscode"));
+
+        let mut low_rate = hole_transcode_facts();
+        low_rate.sample_rate = 32_000;
+        assert!(!kinds(&ready(&low_rate)).contains(&"PossibleTranscode"));
+
+        let mut lossy = hole_transcode_facts();
+        lossy.codec = AudioCodec::Aac;
+        assert!(!kinds(&ready(&lossy)).contains(&"PossibleTranscode"));
+    }
+
+    #[test]
+    fn the_hole_route_keeps_mask_equal_to_the_or_of_the_findings() {
+        let mut stacked = hole_transcode_facts();
+        stacked.bit_depth = Some(24);
+        stacked.effective_bit_depth = Some(16);
+        stacked.clipped_samples = 412;
+        stacked.clipped_runs = 7;
+        stacked.integrity = IntegrityOutcome::Mismatch;
+        for input in [ready(&hole_transcode_facts()), ready(&stacked)] {
+            let expected = findings(&input)
+                .iter()
+                .fold(0_u64, |mask, finding| mask | finding.mask_bit());
+            assert_eq!(finding_mask(&input), expected);
+        }
+    }
+
+    // --- PossibleNarrowBand and abstention ---
+
+    #[test]
+    fn narrow_band_fires_inside_the_ambiguity_band() {
+        for cutoff in [
+            TRANSCODE_CUTOFF_HZ,
+            19_600.0,
+            20_000.0,
+            NARROW_BAND_AMBIGUITY_TOP_HZ,
+        ] {
+            let mut facts = transcode_facts();
+            facts.cutoff_hz = Some(cutoff);
+            assert_eq!(
+                kinds(&ready(&facts)),
+                ["PossibleNarrowBand"],
+                "cutoff {cutoff} is in the ambiguity band"
+            );
+            match &findings(&ready(&facts))[0] {
+                Finding::PossibleNarrowBand { cutoff_hz, reason } => {
+                    assert!((cutoff_hz - cutoff).abs() < f64::EPSILON);
+                    assert_eq!(*reason, NarrowBandReason::AmbiguityBand);
+                }
+                other => panic!("expected PossibleNarrowBand, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_band_stops_above_the_ambiguity_band() {
+        let mut above = transcode_facts();
+        above.cutoff_hz = Some(NARROW_BAND_AMBIGUITY_TOP_HZ + 1.0);
+        assert_eq!(
+            findings(&ready(&above)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
+    }
+
+    #[test]
+    fn narrow_band_fires_for_narrowing_without_a_steep_stable_wall() {
+        for mutate in [
+            |facts: &mut FidelityFacts| facts.edge_db_per_octave = Some(36.1),
+            |facts: &mut FidelityFacts| facts.cutoff_stability_share = Some(0.5),
+            |facts: &mut FidelityFacts| facts.cutoff_spread_khz = Some(3.0),
+            |facts: &mut FidelityFacts| facts.edge_db_per_octave = None,
+            |facts: &mut FidelityFacts| facts.dead_zone_share = Some(0.6),
+        ] {
+            let mut facts = transcode_facts();
+            mutate(&mut facts);
+            assert_eq!(kinds(&ready(&facts)), ["PossibleNarrowBand"]);
+            match &findings(&ready(&facts))[0] {
+                Finding::PossibleNarrowBand { reason, .. } => {
+                    assert_eq!(*reason, NarrowBandReason::NarrowedWithoutStableSteepWall);
+                }
+                other => panic!("expected PossibleNarrowBand, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_gentle_roll_off_without_a_dead_zone_is_not_narrowed_evidence() {
+        // The genuine dark-acoustic master: a low cutoff with a gentle edge
+        // and no dead zone above it. Narrowing needs a dead zone; a roll-off
+        // is not a finding.
+        let mut dark = transcode_facts();
+        dark.cutoff_hz = Some(17_400.0);
+        dark.edge_db_per_octave = Some(36.1);
+        dark.dead_zone_share = Some(0.0);
+        dark.cutoff_stability_share = Some(0.34);
+        dark.cutoff_spread_khz = Some(1.97);
+        assert_eq!(
+            findings(&ready(&dark)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
+        assert_eq!(finding_mask(&ready(&dark)), 0);
+    }
+
+    #[test]
+    fn narrow_band_narrowed_boundary_dead_zone_is_at_or_above() {
+        for share in [NARROW_BAND_MIN_DEAD_ZONE_SHARE, 0.6, 1.0] {
+            let mut facts = transcode_facts();
+            facts.edge_db_per_octave = Some(36.1);
+            facts.dead_zone_share = Some(share);
+            assert_eq!(
+                kinds(&ready(&facts)),
+                ["PossibleNarrowBand"],
+                "dead-zone share {share} fires"
+            );
+        }
+        let mut below = transcode_facts();
+        below.edge_db_per_octave = Some(36.1);
+        below.dead_zone_share = Some(NARROW_BAND_MIN_DEAD_ZONE_SHARE - 0.01);
+        assert_eq!(
+            findings(&ready(&below)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
+    }
+
+    #[test]
+    fn narrow_band_ambiguity_fires_without_a_dead_zone() {
+        // The genuine 20 kHz brickwall has no dead-zone share; the ambiguity
+        // band still surfaces it as PossibleNarrowBand.
+        let mut facts = transcode_facts();
+        facts.cutoff_hz = Some(20_000.0);
+        facts.dead_zone_share = None;
+        facts.edge_db_per_octave = None;
+        assert_eq!(kinds(&ready(&facts)), ["PossibleNarrowBand"]);
+    }
+
+    #[test]
+    fn narrow_band_boundary_at_the_floor_is_still_a_finding() {
+        let mut facts = transcode_facts();
+        facts.cutoff_hz = Some(NARROW_BAND_FLOOR_HZ);
+        facts.edge_db_per_octave = Some(20.0);
+        facts.dead_zone_share = Some(0.9);
+        facts.cutoff_stability_share = Some(0.5);
+        facts.cutoff_spread_khz = Some(3.0);
+        assert_eq!(kinds(&ready(&facts)), ["PossibleNarrowBand"]);
+
+        // At the floor with a steep, stable wall it is transcode evidence.
+        let mut steep = transcode_facts();
+        steep.cutoff_hz = Some(NARROW_BAND_FLOOR_HZ);
+        assert_eq!(kinds(&ready(&steep)), ["PossibleTranscode"]);
+    }
+
+    #[test]
+    fn abstention_fires_below_the_floor_for_a_lossless_file_at_44_1_khz() {
+        let mut facts = transcode_facts();
+        facts.cutoff_hz = Some(NARROW_BAND_FLOOR_HZ - 1.0);
+        facts.bandwidth_hz = Some(NARROW_BAND_FLOOR_HZ - 1.0);
+        assert_eq!(
+            findings(&ready(&facts)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
+        assert_eq!(finding_mask(&ready(&facts)), 0);
+        assert_eq!(
+            abstention(&ready(&facts)),
+            Some(Abstention::NarrowBand {
+                bandwidth_hz: NARROW_BAND_FLOOR_HZ - 1.0
+            })
+        );
+    }
+
+    #[test]
+    fn abstention_is_derived_from_the_bandwidth_not_the_cutoff() {
+        let mut facts = transcode_facts();
+        facts.cutoff_hz = Some(NARROW_BAND_FLOOR_HZ - 1.0);
+        facts.bandwidth_hz = Some(9_000.0);
+        assert_eq!(abstention(&ready(&facts)), None);
+    }
+
+    #[test]
+    fn abstention_never_fires_at_or_above_the_floor() {
+        let mut facts = fullband_facts();
+        facts.bandwidth_hz = Some(NARROW_BAND_FLOOR_HZ);
+        assert_eq!(abstention(&ready(&facts)), None);
+
+        let mut narrow = transcode_facts();
+        narrow.cutoff_hz = Some(NARROW_BAND_FLOOR_HZ - 1.0);
+        narrow.bandwidth_hz = Some(NARROW_BAND_FLOOR_HZ + 1.0);
+        narrow.edge_db_per_octave = Some(20.0);
+        narrow.dead_zone_share = Some(0.9);
+        narrow.cutoff_stability_share = Some(0.5);
+        narrow.cutoff_spread_khz = Some(4.0);
+        assert_eq!(abstention(&ready(&narrow)), None);
+    }
+
+    #[test]
+    fn abstention_needs_a_lossless_file_at_or_above_44_1_khz_and_a_bandwidth() {
+        let mut low_rate = transcode_facts();
+        low_rate.cutoff_hz = Some(NARROW_BAND_FLOOR_HZ - 1.0);
+        low_rate.bandwidth_hz = Some(NARROW_BAND_FLOOR_HZ - 1.0);
+        low_rate.sample_rate = 32_000;
+        assert_eq!(abstention(&ready(&low_rate)), None);
+
+        let mut lossy = transcode_facts();
+        lossy.cutoff_hz = Some(NARROW_BAND_FLOOR_HZ - 1.0);
+        lossy.bandwidth_hz = Some(NARROW_BAND_FLOOR_HZ - 1.0);
+        lossy.codec = AudioCodec::Mp3;
+        assert_eq!(abstention(&ready(&lossy)), None);
+
+        let mut missing = transcode_facts();
+        missing.cutoff_hz = Some(NARROW_BAND_FLOOR_HZ - 1.0);
+        missing.bandwidth_hz = None;
+        assert_eq!(abstention(&ready(&missing)), None);
+
+        let facts = transcode_facts();
+        assert_eq!(abstention(&failed(Some("boom"))), None);
+        assert_eq!(abstention(&silent(&silent_facts())), None);
+        let _ = &facts;
+    }
+
+    #[test]
+    fn the_three_spectrum_levels_are_mutually_exclusive() {
+        let mut narrow = transcode_facts();
+        narrow.cutoff_hz = Some(NARROW_BAND_FLOOR_HZ + 100.0);
+        narrow.edge_db_per_octave = Some(20.0);
+        narrow.dead_zone_share = Some(0.9);
+        narrow.cutoff_stability_share = Some(0.5);
+        narrow.cutoff_spread_khz = Some(3.0);
+
+        for facts in [transcode_facts(), transcode_facts_with(20_000.0), narrow] {
+            let produced = findings(&ready(&facts));
+            let levels = produced
+                .iter()
+                .filter(|finding| {
+                    matches!(
+                        finding,
+                        Finding::PossibleTranscode { .. } | Finding::PossibleNarrowBand { .. }
+                    )
+                })
+                .count();
+            assert_eq!(levels, 1, "exactly one spectrum level fires: {produced:?}");
         }
     }
 
@@ -737,6 +1473,31 @@ mod tests {
         let mut at_limit = upscale_facts();
         at_limit.dead_zone_share = Some(UPSCALE_MIN_DEAD_ZONE_SHARE);
         assert!(kinds(&ready(&at_limit)).contains(&"PossibleUpscale"));
+    }
+
+    #[test]
+    fn upscale_accepts_the_fingerprint_as_spectrum_evidence_without_a_new_finding() {
+        let mut fingerprinted = upscale_facts();
+        fingerprinted.dead_zone_share = Some(UPSCALE_FINGERPRINT_MIN_DEAD_ZONE_SHARE);
+        fingerprinted.resample_fingerprint = Some(ResampleFingerprint::HalfSampleRate);
+        assert_eq!(kinds(&ready(&fingerprinted)), ["PossibleUpscale"]);
+
+        let mut unlabelled = upscale_facts();
+        unlabelled.dead_zone_share = Some(UPSCALE_FINGERPRINT_MIN_DEAD_ZONE_SHARE);
+        assert_eq!(
+            findings(&ready(&unlabelled)),
+            [] as [crate::app::fidelity::Finding; 0]
+        );
+
+        let mut quarter = upscale_facts();
+        quarter.dead_zone_share = Some(UPSCALE_FINGERPRINT_MIN_DEAD_ZONE_SHARE);
+        quarter.resample_fingerprint = Some(ResampleFingerprint::QuarterSampleRate);
+        assert_eq!(kinds(&ready(&quarter)), ["PossibleUpscale"]);
+
+        let mut still_sparse = upscale_facts();
+        still_sparse.dead_zone_share = Some(UPSCALE_FINGERPRINT_MIN_DEAD_ZONE_SHARE - 0.01);
+        still_sparse.resample_fingerprint = Some(ResampleFingerprint::HalfSampleRate);
+        assert!(!kinds(&ready(&still_sparse)).contains(&"PossibleUpscale"));
     }
 
     #[test]
@@ -867,6 +1628,7 @@ mod tests {
             status: FidelityStatus::Failed,
             facts: Some(&facts),
             error: Some("probe failed: unknown"),
+            deep_outcome: None,
         };
         assert_eq!(kinds(&input), ["Unreadable"]);
     }
@@ -880,11 +1642,13 @@ mod tests {
                 status: FidelityStatus::Ready,
                 facts: None,
                 error: Some("not a failure"),
+                deep_outcome: None,
             },
             FindingInput {
                 status: FidelityStatus::Silent,
                 facts: None,
                 error: Some("not a failure"),
+                deep_outcome: None,
             },
         ] {
             assert!(!kinds(&input).contains(&"Unreadable"));
@@ -898,11 +1662,13 @@ mod tests {
                 status: FidelityStatus::Ready,
                 facts: None,
                 error: None,
+                deep_outcome: None,
             },
             FindingInput {
                 status: FidelityStatus::Silent,
                 facts: None,
                 error: None,
+                deep_outcome: None,
             },
         ] {
             assert_eq!(findings(&input), [] as [crate::app::fidelity::Finding; 0]);
@@ -943,8 +1709,9 @@ mod tests {
             ),
             (
                 Finding::PossibleTranscode {
-                    cutoff_hz: 16_900.0,
-                    edge_db_per_octave: 120.0,
+                    sources: TranscodeSource::Spectrum,
+                    cutoff_hz: Some(16_900.0),
+                    edge_db_per_octave: Some(120.0),
                 },
                 1 << 3,
             ),
@@ -968,6 +1735,14 @@ mod tests {
                 },
                 1 << 6,
             ),
+            (
+                Finding::PossibleNarrowBand {
+                    cutoff_hz: 20_000.0,
+                    reason: NarrowBandReason::AmbiguityBand,
+                },
+                1 << 7,
+            ),
+            (Finding::PossibleMixedSources, 1 << 8),
         ] {
             assert_eq!(finding.mask_bit(), bit, "bit for {}", finding.kind());
             let _ = &facts; // facts stay unused; the mapping is per variant
@@ -986,6 +1761,9 @@ mod tests {
         stacked.integrity = IntegrityOutcome::Mismatch;
         stacked.expected_frames = Some(2_205_000);
         stacked.decoded_frames = 2_182_950;
+        // A narrow-band row carries the new bit.
+        let mut narrow = transcode_facts();
+        narrow.cutoff_hz = Some(20_000.0);
 
         // Upscale fires on its own facts shape.
         let upscale = upscale_facts();
@@ -997,12 +1775,14 @@ mod tests {
             silent(&silent_facts()),
             ready(&stacked),
             silent(&stacked),
+            ready(&narrow),
             ready(&upscale),
             failure,
             FindingInput {
                 status: FidelityStatus::Ready,
                 facts: None,
                 error: None,
+                deep_outcome: None,
             },
         ] {
             let expected = findings(&input)
@@ -1011,14 +1791,124 @@ mod tests {
             assert_eq!(finding_mask(&input), expected, "input {:?}", input.status);
         }
         assert_eq!(finding_mask(&ready(&stacked)), 0b010_1111);
+        assert_eq!(finding_mask(&ready(&narrow)), 1 << 7);
         assert_eq!(finding_mask(&ready(&upscale)), 1 << 4);
         assert_eq!(finding_mask(&failure), 1 << 6);
+    }
+
+    // --- Deep verification outcomes ---
+
+    #[test]
+    fn deep_likely_transcode_on_a_clean_spectrum_adds_a_deep_source_transcode() {
+        let facts = fullband_facts();
+        let input = ready_with_deep(&facts, DeepFidelityOutcome::LikelyTranscode);
+        assert_eq!(kinds(&input), ["PossibleTranscode"]);
+        match &findings(&input)[0] {
+            Finding::PossibleTranscode {
+                sources,
+                cutoff_hz,
+                edge_db_per_octave,
+            } => {
+                assert_eq!(*sources, TranscodeSource::Deep);
+                assert_eq!(*cutoff_hz, None, "the spectrum rule did not measure it");
+                assert_eq!(*edge_db_per_octave, None);
+            }
+            other => panic!("expected PossibleTranscode, got {other:?}"),
+        }
+        assert_eq!(finding_mask(&input), 1 << 3);
+    }
+
+    #[test]
+    fn deep_likely_transcode_merges_into_an_existing_spectrum_transcode() {
+        let facts = transcode_facts();
+        let input = ready_with_deep(&facts, DeepFidelityOutcome::LikelyTranscode);
+        assert_eq!(kinds(&input), ["PossibleTranscode"]);
+        match &findings(&input)[0] {
+            Finding::PossibleTranscode {
+                sources,
+                cutoff_hz,
+                edge_db_per_octave,
+            } => {
+                assert_eq!(*sources, TranscodeSource::SpectrumAndDeep);
+                assert!(
+                    cutoff_hz.is_some_and(|cutoff| (cutoff - 16_900.0).abs() < f64::EPSILON),
+                    "the spectrum measurement is kept"
+                );
+                assert!(edge_db_per_octave.is_some_and(|edge| (edge - 120.0).abs() < f64::EPSILON));
+            }
+            other => panic!("expected PossibleTranscode, got {other:?}"),
+        }
+        assert_eq!(finding_mask(&input), 1 << 3);
+        assert_eq!(
+            findings(&input)
+                .iter()
+                .filter(|finding| matches!(finding, Finding::PossibleTranscode { .. }))
+                .count(),
+            1,
+            "at most one PossibleTranscode when both sources fire"
+        );
+    }
+
+    #[test]
+    fn deep_mixed_sources_adds_the_mixed_sources_finding_and_bit() {
+        let facts = fullband_facts();
+        let input = ready_with_deep(&facts, DeepFidelityOutcome::MixedSources);
+        assert_eq!(kinds(&input), ["PossibleMixedSources"]);
+        assert_eq!(finding_mask(&input), 1 << 8);
+        assert_ne!(PROVENANCE_FINDING_BITS & (1 << 8), 0);
+    }
+
+    #[test]
+    fn deep_possibly_lossy_inconclusive_and_consistent_add_no_finding() {
+        let facts = fullband_facts();
+        for outcome in [
+            DeepFidelityOutcome::PossiblyLossy,
+            DeepFidelityOutcome::Inconclusive,
+            DeepFidelityOutcome::Consistent,
+        ] {
+            let input = ready_with_deep(&facts, outcome);
+            assert_eq!(
+                findings(&input),
+                [] as [crate::app::fidelity::Finding; 0],
+                "deep outcome {outcome:?} adds no finding"
+            );
+            assert_eq!(finding_mask(&input), 0);
+        }
+    }
+
+    #[test]
+    fn deep_outcome_is_ignored_on_a_failed_row() {
+        let facts = fullband_facts();
+        let input = FindingInput {
+            status: FidelityStatus::Failed,
+            facts: None,
+            error: Some("boom"),
+            deep_outcome: Some(DeepFidelityOutcome::LikelyTranscode),
+        };
+        assert_eq!(kinds(&input), ["Unreadable"]);
+        assert_eq!(finding_mask(&input), 1 << 6);
+        let _ = &facts;
+    }
+
+    #[test]
+    fn deep_and_spectrum_findings_coexist_and_the_mask_is_the_or() {
+        let facts = transcode_facts();
+        let input = ready_with_deep(&facts, DeepFidelityOutcome::MixedSources);
+        let produced = findings(&input);
+        let kinds: Vec<&str> = produced.iter().map(Finding::kind).collect();
+        assert_eq!(kinds, ["PossibleTranscode", "PossibleMixedSources"]);
+        assert_eq!(finding_mask(&input), (1 << 3) | (1 << 8));
     }
 
     // --- Analysis version ---
 
     #[test]
-    fn analysis_version_is_2_with_the_finding_mask() {
-        assert_eq!(FIDELITY_ANALYSIS_VERSION, 2);
+    fn analysis_version_is_3_with_the_three_level_spectrum_rules() {
+        assert_eq!(FIDELITY_ANALYSIS_VERSION, 3);
+    }
+
+    #[test]
+    fn deep_fidelity_version_starts_at_1() {
+        assert_eq!(DEEP_FIDELITY_VERSION, 1);
     }
 }

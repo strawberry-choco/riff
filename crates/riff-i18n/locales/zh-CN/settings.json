@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "保真度分析",
   "settings.advanced.fidelity_after_scan": "每次扫描后自动分析",
   "settings.advanced.fidelity_after_scan_detail": "在扫描完成后启动全媒体库分析。",
+  "settings.advanced.fidelity_deep_verify": "深度无损校验",
+  "settings.advanced.fidelity_deep_verify_detail": "在分析后对每条符合条件的曲目执行深度无损校验；每音频分钟约需 2–4 秒，建议在后台或夜间运行。",
   "settings.advanced.fidelity_force": "重新分析已分析的曲目",
   "settings.advanced.fidelity_force_detail": "忽略已存储的档案，重新分析全部曲目。",
   "settings.library.load_profile": "后台负载",

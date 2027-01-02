@@ -65,6 +65,7 @@ pub const REGISTRY: &[Key] = &[
     Key::Boolean("replaygain_pass_track"),
     Key::Boolean("replaygain_pass_album"),
     Key::Boolean("fidelity_pass_after_scan"),
+    Key::Boolean("fidelity_deep_verify"),
     Key::Boolean("reduce_motion"),
     Key::Boolean("system_notifications"),
     Key::Appearance,
@@ -167,6 +168,7 @@ impl Key {
             Self::Boolean("replaygain_pass_track") => scalars.replaygain_pass_track,
             Self::Boolean("replaygain_pass_album") => scalars.replaygain_pass_album,
             Self::Boolean("fidelity_pass_after_scan") => scalars.fidelity_pass_after_scan,
+            Self::Boolean("fidelity_deep_verify") => scalars.fidelity_deep_verify,
             Self::Boolean("reduce_motion") => scalars.reduce_motion,
             Self::Boolean("system_notifications") => scalars.system_notifications,
             _ => false,
@@ -210,6 +212,9 @@ impl Key {
                     }
                     Self::Boolean("fidelity_pass_after_scan") => {
                         scalars.fidelity_pass_after_scan = enabled;
+                    }
+                    Self::Boolean("fidelity_deep_verify") => {
+                        scalars.fidelity_deep_verify = enabled;
                     }
                     Self::Boolean("reduce_motion") => scalars.reduce_motion = enabled,
                     Self::Boolean("system_notifications") => {

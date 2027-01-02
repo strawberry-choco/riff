@@ -7932,6 +7932,7 @@ mod preferences_tests {
             replaygain_pass_track: _,
             replaygain_pass_album: _,
             fidelity_pass_after_scan: _,
+            fidelity_deep_verify: _,
             reduce_motion: _,
             system_notifications: _,
             window_x: _,
@@ -10922,13 +10923,8 @@ mod fidelity_reads_tests {
             self.inner.fidelity_stamps(analysis_version)
         }
 
-        fn flagged_page(
-            &self,
-            analysis_version: u32,
-            offset: usize,
-            limit: usize,
-        ) -> Result<Vec<FlaggedTrack>, StoreError> {
-            self.inner.flagged_page(analysis_version, offset, limit)
+        fn flagged_rows(&self, analysis_version: u32) -> Result<Vec<FlaggedTrack>, StoreError> {
+            self.inner.flagged_rows(analysis_version)
         }
 
         fn fidelity_generation(&self) -> StoreGeneration {
@@ -10954,7 +10950,10 @@ mod fidelity_reads_tests {
             source_mtime_nanos: 1_700_000_000_000_000_000,
             status: FidelityStatus::Ready,
             error: None,
-            finding_mask: 1, // Clipped (bit 0): the fixture's facts carry clipping evidence.
+            finding_mask: 1,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None, // Clipped (bit 0): the fixture's facts carry clipping evidence.
             facts: Some(FidelityFacts {
                 codec: AudioCodec::Flac,
                 sample_rate: 96_000,
@@ -10971,6 +10970,11 @@ mod fidelity_reads_tests {
                 bandwidth_hz: Some(21_400.0),
                 edge_db_per_octave: Some(17.5),
                 dead_zone_share: Some(0.0),
+                cutoff_hz: None,
+                cutoff_stability_share: None,
+                cutoff_spread_khz: None,
+                spectral_hole_density: None,
+                resample_fingerprint: None,
                 effective_bit_depth: Some(24),
                 expected_frames: Some(288_000_000),
                 decoded_frames: 288_000_000,
@@ -10989,6 +10993,9 @@ mod fidelity_reads_tests {
             status: FidelityStatus::Silent,
             error: None,
             finding_mask: 0,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
             facts: Some(FidelityFacts {
                 codec: AudioCodec::Pcm,
                 sample_rate: 44_100,
@@ -11005,6 +11012,11 @@ mod fidelity_reads_tests {
                 bandwidth_hz: None,
                 edge_db_per_octave: None,
                 dead_zone_share: None,
+                cutoff_hz: None,
+                cutoff_stability_share: None,
+                cutoff_spread_khz: None,
+                spectral_hole_density: None,
+                resample_fingerprint: None,
                 effective_bit_depth: None,
                 expected_frames: None,
                 decoded_frames: 0,
@@ -11024,7 +11036,10 @@ mod fidelity_reads_tests {
             error: Some(error.to_string()),
             facts: None,
             computed_at_nanos: 2,
-            finding_mask: 1 << 6, // Unreadable (bit 6).
+            finding_mask: 1 << 6,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None, // Unreadable (bit 6).
         }
     }
 
@@ -11037,6 +11052,8 @@ mod fidelity_reads_tests {
                     status: row.status,
                     facts: row.facts.as_ref(),
                     error: row.error.as_deref(),
+
+                    deep_outcome: None,
                 },
             ),
             row: row.clone(),
@@ -11450,18 +11467,21 @@ mod fidelity_reads_tests {
 }
 
 /// Ticket 02: the flagged review list read through the real [`SessionViews`]
-/// seam — rows from the Fidelity port's `flagged_page`, the count from the
+/// seam — rows from the Fidelity port's `flagged_rows`, the count from the
 /// coverage's `flagged` total (the same answer the header and the
 /// Library-pane row draw), both at the current analysis version, both
 /// refetched when a committed Passport batch moves the fidelity generation.
 mod flagged_reads_tests {
     use super::*;
     use crate::mocks::{MockLibraryQueryStore, MockPlaylistStore};
-    use riff_backend::app::store::StoreGeneration;
+    use riff_backend::app::errors::StoreError;
+    use riff_backend::app::store::{
+        FidelityCoverage, FidelityStamp, FidelityStore, StoreGeneration,
+    };
     use riff_backend::app::views::SessionViews;
     use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
     use riff_persistence::fidelity::{
-        AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, TrackFidelity,
+        AudioCodec, FidelityFacts, FidelityStatus, FlaggedTrack, IntegrityOutcome, TrackFidelity,
     };
     use riff_persistence::test_support::{StubFidelityStore, StubFingerprintQueryStore};
 
@@ -11504,6 +11524,11 @@ mod flagged_reads_tests {
             bandwidth_hz: None,
             edge_db_per_octave: None,
             dead_zone_share: None,
+            cutoff_hz: None,
+            cutoff_stability_share: None,
+            cutoff_spread_khz: None,
+            spectral_hole_density: None,
+            resample_fingerprint: None,
             effective_bit_depth: None,
             expected_frames: None,
             decoded_frames: 441_000,
@@ -11521,6 +11546,9 @@ mod flagged_reads_tests {
             status: FidelityStatus::Ready,
             error: None,
             finding_mask: 1,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
             facts: Some(measured_facts()),
             computed_at_nanos: 1,
         }
@@ -11536,6 +11564,9 @@ mod flagged_reads_tests {
             status: FidelityStatus::Ready,
             error: None,
             finding_mask: 0,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
             facts: Some(measured_facts()),
             computed_at_nanos: 1,
         }
@@ -11551,6 +11582,9 @@ mod flagged_reads_tests {
             status: FidelityStatus::Silent,
             error: None,
             finding_mask: 0,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
             facts: Some(measured_facts()),
             computed_at_nanos: 1,
         }
@@ -11565,7 +11599,10 @@ mod flagged_reads_tests {
             source_mtime_nanos: 0,
             status: FidelityStatus::Failed,
             error: Some("decode boom".to_string()),
-            finding_mask: 1 << 6, // Unreadable (bit 6).
+            finding_mask: 1 << 6,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None, // Unreadable (bit 6).
             facts: None,
             computed_at_nanos: 2,
         }
@@ -11703,6 +11740,268 @@ mod flagged_reads_tests {
         assert!(
             views.flagged_window(1).is_none(),
             "the listing ends at the new total"
+        );
+    }
+
+    /// A Fidelity port that serves the flagged list verbatim from a fixed
+    /// vector of rows (with real Track metadata), the flagged coverage count
+    /// independent of the rows, and a failure knob — so the ranking can be
+    /// exercised through the real `SessionViews` seam without a store.
+    struct RankedFidelityStore {
+        generation: StoreGeneration,
+        rows: std::sync::Arc<std::sync::Mutex<Vec<FlaggedTrack>>>,
+        flagged_total: usize,
+        fail_rows: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl FidelityStore for RankedFidelityStore {
+        fn upsert_fidelity_batch(&self, _rows: &[TrackFidelity]) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        fn track_fidelity(&self, _id: &TrackId) -> Result<Option<TrackFidelity>, StoreError> {
+            Ok(None)
+        }
+
+        fn fidelity_coverage(
+            &self,
+            _analysis_version: u32,
+        ) -> Result<FidelityCoverage, StoreError> {
+            Ok(FidelityCoverage {
+                total: self.flagged_total,
+                flagged: self.flagged_total,
+                ..FidelityCoverage::default()
+            })
+        }
+
+        fn fidelity_stamps(
+            &self,
+            _analysis_version: u32,
+        ) -> Result<std::collections::HashMap<TrackId, FidelityStamp>, StoreError> {
+            Ok(std::collections::HashMap::new())
+        }
+
+        fn flagged_rows(&self, _analysis_version: u32) -> Result<Vec<FlaggedTrack>, StoreError> {
+            if self.fail_rows.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(StoreError::InvalidOperation(
+                    "flagged rows boom".to_string(),
+                ));
+            }
+            Ok(self.rows.lock().unwrap().clone())
+        }
+
+        fn fidelity_generation(&self) -> StoreGeneration {
+            self.generation.clone()
+        }
+    }
+
+    /// One flagged row with explicit Album metadata and cutoff evidence.
+    fn ranked_row(
+        path: &str,
+        album_artist: &str,
+        album: &str,
+        finding_mask: u64,
+        cutoff_hz: Option<f64>,
+    ) -> FlaggedTrack {
+        let track = crate::domain::Track::fresh_scan(
+            TrackId(path.to_string()),
+            std::path::PathBuf::from(path),
+            riff_backend::domain::track::TrackMetadata {
+                title: Some(path.to_string()),
+                album_artist: Some(album_artist.to_string()),
+                album: Some(album.to_string()),
+                ..riff_backend::domain::track::TrackMetadata::default()
+            },
+            None,
+            None,
+            None,
+            None,
+        );
+        FlaggedTrack {
+            track,
+            status: FidelityStatus::Ready,
+            error: None,
+            finding_mask,
+            cutoff_hz,
+        }
+    }
+
+    #[test]
+    fn album_consistent_tracks_precede_isolated_flags_across_the_whole_listing() {
+        // Path order puts the isolated flag `f:\aaa.flac` first and the album
+        // pair (`f:\zzz1`, `f:\zzz2`) last; the ranking moves the pair ahead
+        // of it globally, before slicing, so an index past the old 50-row
+        // window still lands on an album-consistent Track.
+        let rows = vec![
+            ranked_row("f:\\aaa.flac", "Solo Artist", "Solo Album", 1, None),
+            ranked_row("f:\\zzz1.flac", "Artist", "Album", 1 << 3, Some(16_000.0)),
+            ranked_row("f:\\zzz2.flac", "Artist", "Album", 1 << 3, Some(16_100.0)),
+        ];
+        let generation = StoreGeneration::new();
+        let store = RankedFidelityStore {
+            generation: generation.clone(),
+            rows: std::sync::Arc::new(std::sync::Mutex::new(rows)),
+            flagged_total: 3,
+            fail_rows: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        let library_generation = StoreGeneration::new();
+        let mut views = SessionViews::new(
+            Box::new(MockLibraryQueryStore {
+                generation: library_generation,
+                ..MockLibraryQueryStore::default()
+            }),
+            Box::new(MockPlaylistStore::default()),
+            Box::new(StubFingerprintQueryStore::empty()),
+            Box::new(store),
+        );
+
+        assert_eq!(views.flagged_coverage().flagged, 3);
+        let served: Vec<String> = (0..3)
+            .map(|index| {
+                views
+                    .flagged_window(index)
+                    .expect("a row inside the coverage total")
+                    .track
+                    .id
+                    .0
+                    .clone()
+            })
+            .collect();
+        assert_eq!(
+            served,
+            vec![
+                "f:\\zzz1.flac".to_string(),
+                "f:\\zzz2.flac".to_string(),
+                "f:\\aaa.flac".to_string(),
+            ],
+            "the album-consistent pair precedes the isolated flag, which sorts earlier by path"
+        );
+        assert!(
+            views.flagged_window(3).is_none(),
+            "the listing ends exactly at the coverage's flagged total"
+        );
+    }
+
+    #[test]
+    fn a_failed_flagged_rows_read_keeps_the_last_good_ranked_snapshot() {
+        let rows = vec![
+            ranked_row("f:\\aaa.flac", "Solo Artist", "Solo Album", 1, None),
+            ranked_row("f:\\zzz1.flac", "Artist", "Album", 1 << 3, Some(16_000.0)),
+            ranked_row("f:\\zzz2.flac", "Artist", "Album", 1 << 3, Some(16_100.0)),
+        ];
+        let generation = StoreGeneration::new();
+        let fail_rows = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let store = RankedFidelityStore {
+            generation: generation.clone(),
+            rows: std::sync::Arc::new(std::sync::Mutex::new(rows)),
+            flagged_total: 3,
+            fail_rows: std::sync::Arc::clone(&fail_rows),
+        };
+        let library_generation = StoreGeneration::new();
+        let mut views = SessionViews::new(
+            Box::new(MockLibraryQueryStore {
+                generation: library_generation,
+                ..MockLibraryQueryStore::default()
+            }),
+            Box::new(MockPlaylistStore::default()),
+            Box::new(StubFingerprintQueryStore::empty()),
+            Box::new(store),
+        );
+
+        let first = views.flagged_window(0).expect("the first ranked row");
+        assert_eq!(first.track.id.0, "f:\\zzz1.flac");
+
+        // A committed batch moves the fidelity generation; the next read fails.
+        generation.bump();
+        fail_rows.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            views
+                .flagged_window(0)
+                .expect("the previous snapshot survives the failed fetch")
+                .track
+                .id
+                .0,
+            "f:\\zzz1.flac",
+            "a failed fetch keeps the last good ranked snapshot"
+        );
+
+        // Recovery reloads the ranked snapshot.
+        fail_rows.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            views
+                .flagged_window(0)
+                .expect("the reloaded snapshot")
+                .track
+                .id
+                .0,
+            "f:\\zzz1.flac"
+        );
+    }
+
+    /// The deep lossless verification preference follows the after-scan
+    /// pattern: off by default, hydrated from the scalar row, committed back
+    /// when it drifts, and restored on the next hydrate.
+    #[test]
+    fn fidelity_deep_verify_preference_defaults_off_hydrates_and_commits_back() {
+        use std::sync::{Arc, Mutex};
+
+        use riff_backend::app::MutexExt;
+        use riff_backend::app::preferences::Preferences;
+        use riff_backend::app::state::{LibrarySession, PlaybackSession};
+
+        use crate::mocks::{MockSettingsStore, MockTransport, SettingsCall};
+
+        let playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let library = Arc::new(Mutex::new(LibrarySession::default()));
+        let mut store = MockSettingsStore::default();
+        let mut prefs = Preferences::hydrate(&playback, &library, &store, &MockTransport::new());
+
+        assert!(
+            !library.lock_or_recover().fidelity_prefs.deep_verify,
+            "the preference defaults off until the listener opts in"
+        );
+
+        library.lock_or_recover().fidelity_prefs.deep_verify = true;
+        let snapshot = playback.lock_or_recover().clone();
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+
+        assert_eq!(store.calls, vec![SettingsCall::Scalars]);
+        assert!(
+            store.state.scalars.fidelity_deep_verify,
+            "the deep verify toggle persists through the one diff commit"
+        );
+
+        store.calls.clear();
+        prefs.commit_if_changed(&snapshot, &library.lock_or_recover(), &mut store);
+        assert!(store.calls.is_empty(), "an unchanged frame saves nothing");
+
+        let replayed_playback = Arc::new(Mutex::new(PlaybackSession::default()));
+        let replayed_library = Arc::new(Mutex::new(LibrarySession::default()));
+        let mut replayed = Preferences::hydrate(
+            &replayed_playback,
+            &replayed_library,
+            &store,
+            &MockTransport::new(),
+        );
+        assert!(
+            replayed_library
+                .lock_or_recover()
+                .fidelity_prefs
+                .deep_verify,
+            "a stored true hydrates back into the session"
+        );
+
+        replayed_library
+            .lock_or_recover()
+            .fidelity_prefs
+            .deep_verify = false;
+        let snapshot = replayed_playback.lock_or_recover().clone();
+        store.calls.clear();
+        replayed.commit_if_changed(&snapshot, &replayed_library.lock_or_recover(), &mut store);
+        assert_eq!(store.calls, vec![SettingsCall::Scalars]);
+        assert!(
+            !store.state.scalars.fidelity_deep_verify,
+            "turning the preference back off commits false"
         );
     }
 }

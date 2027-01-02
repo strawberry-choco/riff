@@ -1632,6 +1632,7 @@ impl SessionViews {
                             status: row.status,
                             facts: row.facts.as_ref(),
                             error: row.error.as_deref(),
+                            deep_outcome: row.deep_outcome,
                         }),
                         row,
                     });
@@ -1720,23 +1721,26 @@ impl SessionViews {
     }
 
     /// Row `index` of the flagged review list — the flagged entry a surface
-    /// is about to draw: the Track beside its Passport status, error, and
-    /// finding mask. `None` when the listing has no row at that index.
+    /// is about to draw: the Track beside its Passport status, error,
+    /// finding mask, and measured cutoff. `None` when the listing has no row
+    /// at that index.
     ///
-    /// The rows come from the Fidelity store port's `flagged_page` (current
-    /// version, the flagged predicate, `path ASC`), through the shared
-    /// bounded-window projection: the first window fetch loads at most one
-    /// window, a row inside the window in hand costs no store read, and a
-    /// failed fetch keeps the previous window — the degrade fallback the
-    /// other listings take, so the screen keeps its last good rows rather
-    /// than blanking. The listing total the projection holds is fed from
-    /// the same cached coverage value [`Self::flagged_coverage`] serves, so
-    /// one coverage read per pair of generations sizes the listing.
+    /// The rows come from the Fidelity store port's `flagged_rows` (current
+    /// version, the flagged predicate, `path ASC`), through the full-list
+    /// flagged projection: the first row read loads every flagged row once,
+    /// the pure album-consistency ranking orders the whole list before
+    /// slicing, and every later index inside the snapshot costs no store
+    /// read. A failed fetch keeps the previous ranked snapshot — the degrade
+    /// fallback the other listings take, so the screen keeps its last good
+    /// rows rather than blanking. The listing total the projection holds is
+    /// fed from the same cached coverage value [`Self::flagged_coverage`]
+    /// serves, so one coverage read per pair of generations sizes the
+    /// listing.
     pub fn flagged_window(&mut self, index: usize) -> Option<Arc<FlaggedTrack>> {
         let key = FlaggedProjectionKey::at(&self.library_generation);
-        let result = self.flagged.row(key.clone(), index, &mut |offset, limit| {
+        let result = self.flagged.row(key.clone(), index, &mut || {
             self.fidelity_queries
-                .flagged_page(FIDELITY_ANALYSIS_VERSION, offset, limit)
+                .flagged_rows(FIDELITY_ANALYSIS_VERSION)
         });
         let total = self.flagged.count(key, &mut || {
             fresh_coverage(

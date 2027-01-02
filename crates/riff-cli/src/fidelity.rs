@@ -86,9 +86,17 @@ fn run_track(runtime: &mut AppRuntime, track_id: &str) -> CommandResult {
     run_pass(runtime, FidelityPassCommand::Track(id))
 }
 
-/// `fidelity library [--force]`: analyze the whole library.
+/// `fidelity library [--force]`: analyze the whole library, honoring the
+/// persisted deep verification preference at submit time.
 fn run_library(runtime: &mut AppRuntime, force: bool) -> CommandResult {
-    run_pass(runtime, FidelityPassCommand::LibraryWide { force })
+    let deep_verify = runtime
+        .settings
+        .load_settings()
+        .is_ok_and(|settings| settings.scalars.fidelity_deep_verify);
+    run_pass(
+        runtime,
+        FidelityPassCommand::LibraryWide { force, deep_verify },
+    )
 }
 
 /// The track id, after checking it names a track in the library.
@@ -126,6 +134,9 @@ fn pass_report(report: &FidelityReport) -> Report {
         "skipped": report.skipped,
         "failed": report.failed,
         "flagged": report.flagged,
+        "deep_analyzed": report.deep_analyzed,
+        "deep_skipped": report.deep_skipped,
+        "deep_failed": report.deep_failed,
         "first_failure": report.first_failure,
         "cancelled": report.cancelled,
     });
@@ -135,6 +146,9 @@ fn pass_report(report: &FidelityReport) -> Report {
     table.push("Skipped", report.skipped.to_string());
     table.push("Failed", report.failed.to_string());
     table.push("Flagged", report.flagged.to_string());
+    table.push("Deep analyzed", report.deep_analyzed.to_string());
+    table.push("Deep skipped", report.deep_skipped.to_string());
+    table.push("Deep failed", report.deep_failed.to_string());
     if let Some(failure) = &report.first_failure {
         table.push("First failure", failure.clone());
     }

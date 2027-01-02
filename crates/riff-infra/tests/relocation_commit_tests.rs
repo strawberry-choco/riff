@@ -141,6 +141,9 @@ fn seed_fidelity(store: &SqliteStore, path: &str) {
         facts: Some(full_fidelity_facts()),
         computed_at_nanos: 999,
         finding_mask: 0,
+        deep_outcome: None,
+        deep_version: None,
+        deep_scanned_at_nanos: None,
     };
     store.upsert_fidelity_batch(&[row]).expect("fidelity seed");
 }

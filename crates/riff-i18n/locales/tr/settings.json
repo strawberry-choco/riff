@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "Kalite geçişi",
   "settings.advanced.fidelity_after_scan": "Her taramadan sonra analiz et",
   "settings.advanced.fidelity_after_scan_detail": "Tamamlanan bir taramadan sonra kütüphane genelinde bir geçiş başlat.",
+  "settings.advanced.fidelity_deep_verify": "Derin kayıpsız doğrulama",
+  "settings.advanced.fidelity_deep_verify_detail": "Geçişten sonra uygun her parça için derin kayıpsız denetim çalıştırır; ses dakikası başına yaklaşık 2–4 saniye sürer, bu yüzden arka planda veya gece boyunca çalıştırın.",
   "settings.advanced.fidelity_force": "Analiz edilmiş parçaları yeniden analiz et",
   "settings.advanced.fidelity_force_detail": "Kayıtlı pasaportları yok say ve her şeyi yeniden analiz et.",
   "settings.library.load_profile": "Arka plan yükü",

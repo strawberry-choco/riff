@@ -258,7 +258,7 @@ fn probe(library_empty: bool) -> impl IntoElement {
             let store = store.clone();
             let change_tx = change_tx.clone();
             move || {
-                store.set_flagged_page_failing(true);
+                store.set_flagged_rows_failing(true);
                 store.bump();
                 let _ = change_tx.send(StoreChanged::Fidelity(store.revision()));
             }

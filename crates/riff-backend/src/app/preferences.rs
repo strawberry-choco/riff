@@ -181,6 +181,7 @@ impl Preferences {
             };
             session.fidelity_prefs = FidelityPrefs {
                 analyze_after_scan: settings.scalars.fidelity_pass_after_scan,
+                deep_verify: settings.scalars.fidelity_deep_verify,
             };
             // An unknown stored code reads as Balanced, the default — a
             // hand-edited store can never put background work in a profile
@@ -297,6 +298,7 @@ fn scalar_settings(
         replaygain_pass_track: library.pass_prefs.track_values,
         replaygain_pass_album: library.pass_prefs.album_values,
         fidelity_pass_after_scan: library.fidelity_prefs.analyze_after_scan,
+        fidelity_deep_verify: library.fidelity_prefs.deep_verify,
         load_profile: library.load_prefs.profile.store_code(),
         window_x: window.x,
         window_y: window.y,

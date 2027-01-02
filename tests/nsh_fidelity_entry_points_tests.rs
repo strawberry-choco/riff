@@ -84,6 +84,11 @@ fn ready_row(id: &str) -> TrackFidelity {
         bandwidth_hz: Some(21_400.0),
         edge_db_per_octave: Some(30.0),
         dead_zone_share: Some(0.5),
+        cutoff_hz: None,
+        cutoff_stability_share: None,
+        cutoff_spread_khz: None,
+        spectral_hole_density: None,
+        resample_fingerprint: None,
         effective_bit_depth: Some(24),
         expected_frames: None,
         decoded_frames: 100,
@@ -98,7 +103,10 @@ fn ready_row(id: &str) -> TrackFidelity {
         error: None,
         facts: Some(facts),
         computed_at_nanos: next_computed_at(),
-        finding_mask: 1, // Clipped: the fixture's facts carry clipping evidence.
+        finding_mask: 1,
+        deep_outcome: None,
+        deep_version: None,
+        deep_scanned_at_nanos: None, // Clipped: the fixture's facts carry clipping evidence.
     }
 }
 
@@ -352,7 +360,7 @@ fn wait_analyzing(app: &mut Headless) {
 /// behind it.
 fn wait_ready_row(app: &mut Headless) {
     app.wait_for("id:fidelity-measurements-toggle").unwrap();
-    wait_text(app, "id:fidelity-measurements-count", "10 values");
+    wait_text(app, "id:fidelity-measurements-count", "12 values");
 }
 
 fn fidelity_row_count(app: &Headless) -> usize {

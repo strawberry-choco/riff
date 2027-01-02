@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "Fidelity-genomgång",
   "settings.advanced.fidelity_after_scan": "Analysera efter varje genomsökning",
   "settings.advanced.fidelity_after_scan_detail": "Starta en biblioteksomfattande genomgång efter en slutförd genomsökning.",
+  "settings.advanced.fidelity_deep_verify": "Djup förlustfri verifiering",
+  "settings.advanced.fidelity_deep_verify_detail": "Kör en djup förlustfri kontroll på varje kvalificerat spår efter genomgången; cirka 2–4 sekunder per ljudminut, så kör den i bakgrunden eller över natten.",
   "settings.advanced.fidelity_force": "Analysera om analyserade spår",
   "settings.advanced.fidelity_force_detail": "Ignorera lagrade pass och analysera allt igen.",
   "settings.library.load_profile": "Bakgrundsbelastning",

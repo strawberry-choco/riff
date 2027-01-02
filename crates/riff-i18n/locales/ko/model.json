@@ -8,6 +8,7 @@
   "model.field.album_artist": "앨범 아티스트",
   "model.field.artist": "아티스트",
   "model.field.channels": "채널 수",
+  "model.field.content_lossless": "무손실 내용",
   "model.field.comment": "코멘트",
   "model.field.composer": "작곡가",
   "model.field.date_added": "추가한 날짜",

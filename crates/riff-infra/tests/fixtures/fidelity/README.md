@@ -36,12 +36,23 @@ no third-party recordings, samples, or datasets are used.
   `required_findings` the class evidence must support and `allowed_findings`
   for documented ambiguities and known limits. Do not move a label to fit a
   measurement; a genuine false positive makes the rule or wording stricter.
-- **Known limits.** A genuine 20 kHz brickwall and an MP3 320 kbps encode sit
-  in the 19.5-20.7 kHz ambiguity band and must not trigger a transcode
-  finding. MP3 V0, high-bitrate MP3 (256/320), AAC 256, Vorbis q5, and Opus
-  may show no cutoff. A deliberate genuine 18 kHz brickwall can resemble a
-  transcode; that documented ambiguity is noted on its label. A genuine dark
-  master can look filtered or upsampled; copy names the alternative cause.
+  When the three-level rule legitimately adds a possible outcome (for example
+  the 19.5-20.7 kHz ambiguity band on the 20 kHz brickwall), the label's
+  `allowed_findings` is expanded and recorded in the calibration record; the
+  required findings and the class label never move.
+- **Known limits (three-level rules, analysis version 3).** The spectrum
+  rules have three outcomes: `PossibleTranscode` for a stable steep cutoff
+  cliff below 19.5 kHz, `PossibleNarrowBand` for a cutoff inside the
+  19.5-20.7 kHz ambiguity band or a narrowed spectrum without a stable steep
+  wall, and abstention (no Finding) below the 8 kHz narrow-band floor. A
+  genuine 20 kHz brickwall and an MP3 320 kbps encode sit in the ambiguity
+  band and must not trigger a transcode finding; they surface as
+  `PossibleNarrowBand`. MP3 V0, high-bitrate MP3 (256/320), AAC 256, Vorbis q5,
+  and Opus may show no cutoff or a cutoff in the ambiguity band. A deliberate
+  genuine 18 kHz brickwall can resemble a transcode; that documented ambiguity
+  is noted on its label. A genuine dark master can look filtered or
+  upsampled; its gentle roll-off has no dead zone and is not a narrow-band
+  Finding, and copy names the alternative cause.
 - **Integrity pinned.** `crates/riff-infra/tests/fidelity_fixtures_tests.rs`
   pins the committed bytes against `manifest.json` (size and SHA-256), checks
   `labels.json` covers every fixture exactly once, and analyzes every
@@ -106,6 +117,53 @@ no third-party recordings, samples, or datasets are used.
 - **ALAC container and codec proof:** an ALAC `.m4a` fixture. The fixture
   test analyzes it without panicking; the observed outcome (decodes and
   reports `AudioCodec::Alac`, or fails) is recorded in the Gate 0 notes.
+
+## Real-music corpus gap
+
+Ticket 01 asked the Gate 0 corpus to gain **real-music** fixtures covering the
+high-bitrate lossy codecs that synthetic signals cannot exercise — MP3 CBR
+256, MP3 CBR 320, MP3 VBR V0, AAC 256, Ogg Vorbis q5, Opus 128 — plus genuine
+narrowband/voice and brickwall masters. Those real-music samples were **not
+added**: no legally redistributable samples with recorded provenance and
+license exist in this repository or in this environment, and no fixture is
+committed without recorded provenance and license. The 27 committed CC0-1.0
+synthetic fixtures remain the regression gate, and the gap is recorded here
+and in `docs/engineering/fidelity-gate0.md`.
+
+**Already covered synthetically** (real encoder output over a deterministic
+numpy source; labels committed before measurement):
+
+| Requested class | Synthetic fixture(s) | Encoder |
+|---|---|---|
+| MP3 CBR 256 | `transcode_mp3_cbr256` | LAME 3.99r5 |
+| MP3 CBR 320 | `transcode_mp3_cbr320` | LAME 3.99r5 |
+| MP3 VBR V0 | `transcode_mp3_vbr_v0` | LAME 3.99r5 |
+| AAC 256 | `transcode_aac_256` | ffmpeg native AAC |
+| Ogg Vorbis q5 | `transcode_vorbis_q5` | libvorbis 1.3.5 |
+| Opus 128 | `transcode_opus_128` | libopus 1.1.2 |
+| Genuine brickwall masters | `genuine_brickwall_18k`, `genuine_brickwall_20k` | FLAC (lossless) |
+| Genuine narrowband/voice | **none** | — |
+
+**Remaining uncalibrated real-world behavior** — what only real music or
+voice would exercise, and what the synthetic corpus therefore does not pin:
+
+- **Real musical transients and harmonics.** The synthetic source is a
+  deterministic harmonic pad over a dominant broadband noise bed; it has no
+  musical transients, no dense mixes, and no real stereo image. High-bitrate
+  encoder behavior on dense music (where the cutoff may not appear at all and
+  the frame-grid scan is the only evidence) is not validated against a real
+  recording.
+- **Real voice formants.** No fixture is narrowband or voice; the generator
+  has no speech model. The narrowed-spectrum rule (`PossibleNarrowBand`) is
+  exercised only by synthetic band-limiting, never by a real recording's
+  formants, pitch contour, or inter-word silence.
+- **High-bitrate cutoff ambiguity.** MP3 V0, high-bitrate MP3 (256/320),
+  AAC 256, Vorbis q5, and Opus may show no cutoff or a cutoff in the
+  19.5-20.7 kHz ambiguity band (version 3's `PossibleNarrowBand`, not
+  `PossibleTranscode`). A synthetic noise bed makes that ambiguity easy to
+  hit but does not prove the rule against real encoder behavior on music.
+  The thresholds therefore stay conservative until a legally redistributable
+  sample exists.
 
 ## Labels
 

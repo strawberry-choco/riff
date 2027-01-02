@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "フィデリティ計測",
   "settings.advanced.fidelity_after_scan": "スキャンごとに解析",
   "settings.advanced.fidelity_after_scan_detail": "スキャンの完了後に、ライブラリ全体の計測を開始します。",
+  "settings.advanced.fidelity_deep_verify": "ロスレス深部検証",
+  "settings.advanced.fidelity_deep_verify_detail": "パス後に、対象となる各トラックへロスレス深部検証を実行します。音声1分あたり約2–4秒かかるため、バックグラウンドや夜間に実行してください。",
   "settings.advanced.fidelity_force": "解析済みのトラックも再解析",
   "settings.advanced.fidelity_force_detail": "保存済みのパスポートを無視して、すべてを解析し直します。",
   "settings.library.load_profile": "バックグラウンドの負荷",

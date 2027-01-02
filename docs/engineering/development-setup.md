@@ -4,13 +4,12 @@ This guide gets a new contributor from a fresh machine to a running build of rif
 
 ## Prerequisites
 
-The only hard requirement is a Rust toolchain. Every crate declares `rust-version = "1.97"` in its manifest, so you want a toolchain at or above that version. Note that this MSRV is informational only; there is no CI job that enforces it, so a slightly older compiler may work but is not supported.
+The only hard requirement is a Rust toolchain. The repository pins the exact version in `rust-toolchain.toml`, the same one CI installs, and rustup reads it inside the tree — so `cargo`, `rustfmt` and `clippy` are the versions CI lints with, with no `+toolchain` argument to remember. Every crate declares `rust-version = "1.97"` in its manifest; that MSRV is the floor, informational only, and no CI job enforces it, so a slightly older compiler may work but is not supported.
 
-Install Rust via [rustup](https://rustup.rs/), which manages the compiler, `cargo`, `rustfmt`, and `clippy`:
+Install Rust via [rustup](https://rustup.rs/), which manages the compiler, `cargo`, `rustfmt`, and `clippy`. The first `cargo` command inside the clone downloads the pinned toolchain automatically:
 
 ```bash
-rustup update stable
-rustc --version
+rustc --version   # run inside the repository: reports the pinned 1.99.0
 ```
 
 ### Platform-specific prerequisites

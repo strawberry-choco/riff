@@ -50,6 +50,7 @@ crates = ["riff-infra"]
 may_depend_on = ["persistence", "library", "playback", "load-balancer"]
 external_allow = [
     "bgrt",
+    "choon",
     "chromaprint-next",
     "cpal",
     "crossbeam-channel",

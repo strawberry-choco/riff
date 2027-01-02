@@ -58,9 +58,9 @@ fn query_strings(store: &SqliteStore, sql: &str) -> Vec<String> {
 /// every shipped version, in order and with no gaps. The inventory here is
 /// deliberately derived, not hand-listed, so a later migration does not have
 /// to touch this file's history fixture again — only the count-style
-/// assertions below move with the shipped set (now through 036).
+/// assertions below move with the shipped set (now through 040).
 fn expected_versions() -> Vec<i64> {
-    (1..=36).collect()
+    (1..=40).collect()
 }
 
 #[test]
@@ -631,7 +631,7 @@ fn test_reopening_a_store_written_by_this_build_reapplies_nothing() {
     );
     assert_eq!(
         count_of(&reopened, "SELECT COUNT(*) FROM schema_migrations"),
-        36,
+        40,
         "no duplicate bookkeeping row"
     );
     assert_eq!(
@@ -665,7 +665,7 @@ fn roll_back_to_019(store: &mut SqliteStore) {
     );
     assert_eq!(
         versions.last(),
-        Some(&36),
+        Some(&40),
         "the rolled-back store forgets only migration 020's row; every other recorded migration stays"
     );
     assert_eq!(

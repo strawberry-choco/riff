@@ -596,7 +596,7 @@ fn check_generated(
     coverage.most_rules_in_one_tree = coverage.most_rules_in_one_tree.max(rule_count(tree));
     survey(tree, coverage);
     assert!(
-        rules_reference::can_read(tree, clock),
+        rules_reference::can_read(tree, clock, &rules_reference::Passports::none()),
         "{text}: a generated tree is built from the catalog's own comparisons, so the \
          independent walk refusing it means the generator and the catalog disagree"
     );
@@ -760,10 +760,16 @@ fn test_generated_trees_page_one_ordered_answer_under_every_sort_and_needle() {
         let tree = generate(&mut rng, levels, None, focus);
         let text = label("paged", PAGED_SEED, index, &tree);
         assert!(
-            rules_reference::can_read(&tree, &clock),
+            rules_reference::can_read(&tree, &clock, &rules_reference::Passports::none()),
             "{text}: the generator built this tree from the catalog's own comparisons"
         );
-        let reference = rules_reference::matches(&tracks, &tree, None, &clock);
+        let reference = rules_reference::matches(
+            &tracks,
+            &tree,
+            None,
+            &clock,
+            &rules_reference::Passports::none(),
+        );
         // The four directions' whole answers, kept so the direction itself can
         // be asserted below: the tiling further down is only self-consistent,
         // and a read that ignored `order` would tile just as consistently.
@@ -843,7 +849,13 @@ fn test_generated_trees_page_one_ordered_answer_under_every_sort_and_needle() {
         // The needle is ANDed with the tree inside the store read — never chosen
         // against it, and never applied after the window is cut.
         for needle_text in PAGED_NEEDLES {
-            let expected = rules_reference::matches(&tracks, &tree, Some(needle_text), &clock);
+            let expected = rules_reference::matches(
+                &tracks,
+                &tree,
+                Some(needle_text),
+                &clock,
+                &rules_reference::Passports::none(),
+            );
             let (rows, total) = page_of(
                 &store,
                 &tree,
@@ -1162,13 +1174,13 @@ fn test_a_generated_tree_that_cannot_be_computed_reports_a_reason_not_an_empty_w
                 kind.hint(),
             );
             assert!(
-                !rules_reference::can_read(&broken, &clock),
+                !rules_reference::can_read(&broken, &clock, &rules_reference::Passports::none()),
                 "{text}: the independent walk refuses the same tree, so the store is not \
                  refusing alone by accident"
             );
         } else {
             assert!(
-                rules_reference::can_read(&broken, &clock),
+                rules_reference::can_read(&broken, &clock, &rules_reference::Passports::none()),
                 "{text}: a value on a test that takes none is the save path's mistake, not a \
                  reason to stop matching"
             );
@@ -1269,7 +1281,7 @@ fn test_the_box_level_fold_is_pinned_by_the_engine_depth_it_spends() {
             render(&leaf)
         );
         assert!(
-            rules_reference::can_read(&deep, &clock),
+            rules_reference::can_read(&deep, &clock, &rules_reference::Passports::none()),
             "{text}: the walk folds a Box of two-valued arms with Rust's own `all` / `any` over \
              `bool`, so there is no third answer for it to lose"
         );

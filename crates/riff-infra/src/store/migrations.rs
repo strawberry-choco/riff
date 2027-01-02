@@ -899,4 +899,96 @@ const MIGRATIONS: &[Migration] = &[
              OR EXISTS(SELECT 1 FROM duplicate_ignores
                         WHERE track_a LIKE '\\\\?\\%' OR track_b LIKE '\\\\?\\%');",
     },
+    Migration {
+        version: 37,
+        name: "037_track_fidelity_spectrum_facts",
+        // The version-3 Fidelity Passport spectrum facts: the peak-relative
+        // −65 dB cutoff, cutoff stability share and spread, spectral-hole
+        // density, and the resampling fingerprint. Every column is nullable
+        // with no default, so a Silent row or an older row keeps NULL rather
+        // than a coerced zero. The fingerprint's CHECK accepts only its two
+        // stable spellings.
+        sql: "ALTER TABLE track_fidelity ADD COLUMN cutoff_hz REAL;
+        ALTER TABLE track_fidelity ADD COLUMN cutoff_stability_share REAL;
+        ALTER TABLE track_fidelity ADD COLUMN cutoff_spread_khz REAL;
+        ALTER TABLE track_fidelity ADD COLUMN spectral_hole_density REAL;
+        ALTER TABLE track_fidelity
+          ADD COLUMN resample_fingerprint TEXT
+            CHECK (resample_fingerprint IN ('half_sample_rate', 'quarter_sample_rate'));",
+    },
+
+
+    Migration {
+        version: 38,
+        name: "038_smart_rules_content_lossless_field",
+        // The Content lossless Matchable Field. SQLite cannot alter a CHECK
+        // constraint, so `smart_rules` is rebuilt with `field_id`'s list
+        // widened by the new id — the same rebuild precedent as migrations
+        // 010/012/023, whose table is the one a CHECK-constrained column
+        // lives on.
+        //
+        // Every existing Rule row carries over byte-for-byte: the id, the box
+        // it belongs to, the field and operator, the negation, the value
+        // (including the `is_missing` NULL) and the sibling position. No
+        // other column of `smart_rules` and no other table moves.
+        //
+        // No table has a foreign key pointing at `smart_rules`, so the drop
+        // leaves nothing dangling; `smart_rules.box_id`'s own reference to
+        // `smart_rule_boxes` is kept by the rebuilt table. `legacy_alter_table`
+        // is on for the rename so SQLite renames the table and does not try
+        // to rewrite any reference to it — there is none to rewrite, and
+        // keeping the pragma local to this batch leaves the connection as it
+        // was found.
+        sql: "PRAGMA legacy_alter_table = ON;
+        CREATE TABLE smart_rules_new (
+          id          TEXT PRIMARY KEY,
+          box_id      TEXT NOT NULL REFERENCES smart_rule_boxes(id) ON DELETE CASCADE,
+          field_id    TEXT NOT NULL CHECK (field_id IN ('genre','artist','album_artist',
+                        'album','title','composer','comment','year','duration','play_count',
+                        'last_played','date_added','favorite','sample_rate','channels','lossless',
+                        'content_lossless')),
+          operator_id TEXT NOT NULL CHECK (operator_id IN ('is','contains','greater_than',
+                        'less_than','equal_to','in_last','before','after','is_missing')),
+          negated     INTEGER NOT NULL DEFAULT 0 CHECK (negated IN (0, 1)),
+          value       TEXT,
+          position    INTEGER NOT NULL
+        );
+        INSERT INTO smart_rules_new (
+          id, box_id, field_id, operator_id, negated, value, position
+        )
+        SELECT
+          id, box_id, field_id, operator_id, negated, value, position
+        FROM smart_rules;
+        DROP TABLE smart_rules;
+        ALTER TABLE smart_rules_new RENAME TO smart_rules;
+        PRAGMA legacy_alter_table = OFF;",
+    },
+    Migration {
+        version: 39,
+        name: "039_track_fidelity_deep_verification",
+        // The deep lossless verification result: the typed outcome, the deep
+        // version that produced it (the freshness gate beside the source
+        // stamp), and when it was recorded. All three are nullable with no
+        // default, so a row that was never deep-scanned (or a stale row) keeps
+        // NULL rather than a coerced value. The outcome's CHECK accepts only
+        // the stable stored spellings; choon's own verdict wording never
+        // becomes riff's.
+        sql: "ALTER TABLE track_fidelity ADD COLUMN deep_outcome TEXT
+          CHECK (deep_outcome IN ('consistent', 'likely_transcode', 'mixed_sources',
+            'possibly_lossy', 'inconclusive'));
+        ALTER TABLE track_fidelity ADD COLUMN deep_version INTEGER;
+        ALTER TABLE track_fidelity ADD COLUMN deep_scanned_at_nanos INTEGER;",
+    },
+    Migration {
+        version: 40,
+        name: "040_fidelity_deep_verify_scalar",
+        // The persisted deep lossless verification toggle: whether a
+        // library-wide Fidelity Pass continues into the deep phase after the
+        // fast phase completes. Defaults off (0); the 0/1 CHECK is the same
+        // boolean vocabulary as migration 028's scalar. An existing row keeps
+        // every earlier value and an upgraded store arrives at the default.
+        sql: "ALTER TABLE app_settings
+          ADD COLUMN fidelity_deep_verify INTEGER NOT NULL DEFAULT 0
+            CHECK (fidelity_deep_verify IN (0, 1));",
+    },
 ];

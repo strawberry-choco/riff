@@ -91,6 +91,11 @@ fn facts() -> FidelityFacts {
         bandwidth_hz: Some(20_000.0),
         edge_db_per_octave: Some(120.0),
         dead_zone_share: Some(0.0),
+        cutoff_hz: Some(22_050.0),
+        cutoff_stability_share: Some(0.95),
+        cutoff_spread_khz: Some(0.4),
+        spectral_hole_density: Some(0.0),
+        resample_fingerprint: None,
         effective_bit_depth: Some(16),
         expected_frames: Some(441_000),
         decoded_frames: 441_000,
@@ -155,11 +160,16 @@ fn a_real_sqlite_library_pass_writes_rows_and_bumps_only_the_fidelity_generation
             fidelity_store: Box::new(store.clone()),
             root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
             work_budget: WorkBudget::with_cores(LoadProfile::Light, 1),
+
+            deep_scanner: None,
         },
         PassServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
     );
     let handle: JoinHandle<()> = thread::spawn(move || worker.run());
-    service.submit(FidelityCommand::LibraryWide { force: false });
+    service.submit(FidelityCommand::LibraryWide {
+        force: false,
+        deep_verify: false,
+    });
     let report = wait_report(&service);
     stop.store(true, Ordering::Relaxed);
     handle.join().expect("worker joins");
@@ -183,6 +193,11 @@ fn a_real_sqlite_library_pass_writes_rows_and_bumps_only_the_fidelity_generation
             analysis_version: FIDELITY_ANALYSIS_VERSION,
             source_len: 100,
             source_mtime_nanos: 200,
+            status: FidelityStatus::Ready,
+            codec_lossless: true,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
         })
     );
     assert_eq!(

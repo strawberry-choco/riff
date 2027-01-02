@@ -13,6 +13,7 @@ pub mod duplicate_detection;
 pub mod errors;
 pub mod fidelity;
 pub mod fidelity_pass;
+pub mod fidelity_ranking;
 pub mod fingerprint_pass;
 pub mod pass_planner;
 pub mod playlist_manager;

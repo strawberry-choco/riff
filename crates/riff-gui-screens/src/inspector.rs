@@ -37,6 +37,7 @@
 //! it without folding the pane.
 
 use nsh_core::prelude::*;
+use riff_backend::app::MutexExt;
 use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::state::BrowserSelection;
 use riff_backend::app::views::{SessionViews, TrackFidelityRead};
@@ -657,7 +658,9 @@ fn placeholder(model: Stored<UiModel>, state: UiState) -> impl IntoElement {
 fn start_fidelity_pass(model: Stored<UiModel>, state: UiState) {
     let force = state.fidelity_force.get_untracked();
     model.with(|m| {
-        m.rt.fidelity.submit(FidelityCommand::LibraryWide { force });
+        let deep_verify = m.rt.library.lock_or_recover().fidelity_prefs.deep_verify;
+        m.rt.fidelity
+            .submit(FidelityCommand::LibraryWide { force, deep_verify });
     });
 }
 
@@ -992,12 +995,15 @@ fn fidelity_rows(read: Option<TrackFidelityRead>, track: &Track) -> Vec<Fidelity
 fn flags_row(view: FlagsView) -> Option<FidelityRow> {
     match view {
         FlagsView::None => None,
-        FlagsView::Clean => Some(FidelityRow {
+        FlagsView::Clean { abstention } => Some(FidelityRow {
             id: FidelityRowId::Status,
             label: ShellKey::InspectorFlags.into(),
             value: tr(ShellKey::InspectorFlagsNone),
             muted: false,
-            tooltip: tr(ShellKey::InspectorNoFlagsNote),
+            tooltip: match abstention {
+                Some(note) => format!("{}\n{note}", tr(ShellKey::InspectorNoFlagsNote)),
+                None => tr(ShellKey::InspectorNoFlagsNote),
+            },
             finding: FindingState::Clean,
         }),
         FlagsView::Findings(lines) => {

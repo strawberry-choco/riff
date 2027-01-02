@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "Passe de fidélité",
   "settings.advanced.fidelity_after_scan": "Analyser après chaque analyse",
   "settings.advanced.fidelity_after_scan_detail": "Lancer une passe sur toute la bibliothèque après une analyse terminée.",
+  "settings.advanced.fidelity_deep_verify": "Vérification approfondie sans perte",
+  "settings.advanced.fidelity_deep_verify_detail": "Effectue une vérification approfondie sans perte sur chaque piste éligible après la passe ; environ 2–4 secondes par minute d'audio, à lancer en arrière-plan ou la nuit.",
   "settings.advanced.fidelity_force": "Réanalyser les pistes analysées",
   "settings.advanced.fidelity_force_detail": "Ignorer les passeports enregistrés et tout analyser à nouveau.",
   "settings.library.load_profile": "Charge en arrière-plan",

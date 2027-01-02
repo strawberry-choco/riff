@@ -7133,6 +7133,52 @@ fn the_about_page_opens_the_license_sheet() {
         .expect("Settings stays after Close");
 }
 
+/// The bundled-components sheet lists deep lossless verification with its
+/// MPL-2.0 license when the build compiled the deep lossless verification
+/// feature in, and omits it otherwise. The row names the feature in user
+/// language, never the bundled library.
+#[test]
+fn the_about_page_lists_deep_lossless_verification_with_its_mpl_license_when_compiled_in() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.press("id:settings-page-about").unwrap();
+    app.wait_for("id:settings-about").unwrap();
+
+    if !riff_backend::composition::deep_fidelity_available() {
+        assert_eq!(
+            app.screen()
+                .count("id:about-notice-deep-loss-verification")
+                .unwrap_or(0),
+            0,
+            "a build without deep-fidelity omits the deep lossless verification notice"
+        );
+        return;
+    }
+
+    app.wait_for("id:about-notice-deep-loss-verification")
+        .expect("the bundled sheet lists deep lossless verification");
+    app.wait_for("id:about-notice-deep-loss-verification >> text:Deep lossless verification")
+        .expect("the row names deep lossless verification, not the library");
+    app.wait_for("id:about-notice-deep-loss-verification >> text:Mozilla Public License 2.0")
+        .expect("the deep lossless verification row names its MPL-2.0 license");
+
+    app.press("id:about-notice-deep-loss-verification-license")
+        .unwrap();
+    app.wait_until(
+        "the deep lossless verification license link opens the MPL-2.0 text",
+        Duration::from_secs(2),
+        |screen| {
+            screen
+                .opened_urls()
+                .iter()
+                .any(|url| url.as_str() == "https://www.mozilla.org/MPL/2.0/")
+        },
+    )
+    .expect("the deep lossless verification license link opens its canonical text");
+}
+
 /// While the license sheet covers the app, a global shortcut (Space) does not
 /// act on the page behind it, and F1/`?` open nothing: only one shell sheet
 /// is ever visible, and the license opener refuses behind the keyboard
@@ -10706,12 +10752,7 @@ impl FidelityStore for CoverageFidelityStore {
         Ok(HashMap::new())
     }
 
-    fn flagged_page(
-        &self,
-        _analysis_version: u32,
-        _offset: usize,
-        _limit: usize,
-    ) -> Result<Vec<FlaggedTrack>, StoreError> {
+    fn flagged_rows(&self, _analysis_version: u32) -> Result<Vec<FlaggedTrack>, StoreError> {
         Ok(Vec::new())
     }
 
@@ -10875,6 +10916,7 @@ fn FidelityPassProbeApp() -> impl IntoElement {
         Arc::new(Mutex::new(Default::default()));
     let shared_calls: Arc<Mutex<Vec<SettingsCall>>> = Arc::new(Mutex::new(Vec::new()));
     let shared_row_read = Arc::clone(&shared_row);
+    let shared_row_read_deep = Arc::clone(&shared_row);
     let shared_calls_read = Arc::clone(&shared_calls);
     let shared_calls_clear = Arc::clone(&shared_calls);
     let settings_store = MockSettingsStore {
@@ -10920,10 +10962,13 @@ fn FidelityPassProbeApp() -> impl IntoElement {
     let failed_fidelity = fidelity.clone();
     let cancelled_fidelity = fidelity.clone();
     let submitted_fidelity = fidelity.clone();
+    let submitted_deep_fidelity = fidelity.clone();
     let cancel_fidelity = fidelity;
     let submitted_line = log;
+    let submitted_deep_line = log;
     let cancel_line = log;
     let settings_line = log;
+    let deep_settings_line = log;
     view()
         .flex_1()
         .flex_col()
@@ -11024,6 +11069,7 @@ fn FidelityPassProbeApp() -> impl IntoElement {
                             }
                             riff_backend::app::fidelity_pass::FidelityCommand::LibraryWide {
                                 force,
+                                deep_verify: _,
                             } => format!("library-wide force={force}"),
                         })
                         .collect::<Vec<_>>()
@@ -11031,6 +11077,41 @@ fn FidelityPassProbeApp() -> impl IntoElement {
                     submitted_line.set(format!("submitted:{line}"));
                 })
                 .child(text("submitted")),
+        )
+        .child(
+            button()
+                .test_id("probe-read-fidelity-submitted-deep")
+                .on_press(move || {
+                    let entries = submitted_deep_fidelity.submitted.lock_or_recover().clone();
+                    let line = entries
+                        .iter()
+                        .map(|command| match command {
+                            riff_backend::app::fidelity_pass::FidelityCommand::Track(id) => {
+                                format!("track {}", id.0)
+                            }
+                            riff_backend::app::fidelity_pass::FidelityCommand::LibraryWide {
+                                force,
+                                deep_verify,
+                            } => format!("library-wide force={force} deep={deep_verify}"),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    submitted_deep_line.set(format!("submitted-deep:{line}"));
+                })
+                .child(text("submitted deep")),
+        )
+        .child(
+            button()
+                .test_id("probe-read-fidelity-deep-settings")
+                .on_press(move || {
+                    let deep = shared_row_read_deep
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .scalars
+                        .fidelity_deep_verify;
+                    deep_settings_line.set(format!("deep-settings:{deep}"));
+                })
+                .child(text("read deep settings")),
         )
         .child(
             button()
@@ -11219,6 +11300,73 @@ fn fidelity_pass_settings_live_in_settings_and_run_controls_in_the_flagged_pane(
     );
 }
 
+/// The deep lossless verification toggle lives in Settings → Advanced's
+/// Fidelity pass card, persists through the scalar row, and the Flagged
+/// Tracks Start action reads it at submit time.
+#[test]
+fn deep_verify_toggle_persists_and_the_start_action_submits_the_deep_phase() {
+    let mut app = start_fidelity_pass_probe();
+    app.press("id:probe-read-fidelity-deep-settings").unwrap();
+    app.press("id:probe-read-fidelity-deep-settings").unwrap();
+    app.press("id:probe-clear-settings-calls").unwrap();
+    wait_probe_log(&mut app, "deep-settings:false");
+
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-page-advanced").unwrap();
+    app.press("id:settings-page-advanced").unwrap();
+    app.wait_for("id:settings-advanced-fidelity").unwrap();
+    app.wait_for("text:/^Deep lossless verification$/")
+        .expect("the deep verify toggle label shows, without the library name");
+    app.wait_for("text:/about 2\u{2013}4 seconds per audio minute/")
+        .expect("the deep verify detail gives the approximate cost");
+
+    let toggle = "id:settings-fidelity-deep-verify-toggle";
+    assert_eq!(
+        app.screen().accessibility_state(toggle).unwrap().checked,
+        Some(Checked::False),
+        "the deep verify switch opens off"
+    );
+
+    app.press(toggle).unwrap();
+    app.wait_until(
+        "the deep verify switch flips on",
+        Duration::from_secs(2),
+        |screen| screen.accessibility_state(toggle).unwrap().checked == Some(Checked::True),
+    )
+    .expect("the switch flips on");
+    app.press("id:probe-read-fidelity-deep-settings").unwrap();
+    app.press("id:probe-read-fidelity-deep-settings").unwrap();
+    wait_probe_log(&mut app, "deep-settings:true");
+
+    // The Flagged Tracks Start action reads the preference at submit time.
+    app.press("id:rail-tab-flagged-tracks").unwrap();
+    app.wait_for("id:flagged-fidelity-start").unwrap();
+    app.press("id:flagged-fidelity-start").unwrap();
+    app.press("id:probe-read-fidelity-submitted-deep").unwrap();
+    wait_probe_log(
+        &mut app,
+        "submitted-deep:library-wide force=false deep=true",
+    );
+
+    // Turning the toggle off stops new deep scans: the next Start submits
+    // without the deep phase.
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings-advanced-fidelity").unwrap();
+    app.press(toggle).unwrap();
+    app.press("id:probe-read-fidelity-deep-settings").unwrap();
+    app.press("id:probe-read-fidelity-deep-settings").unwrap();
+    wait_probe_log(&mut app, "deep-settings:false");
+
+    app.press("id:rail-tab-flagged-tracks").unwrap();
+    app.wait_for("id:flagged-fidelity-start").unwrap();
+    app.press("id:flagged-fidelity-start").unwrap();
+    app.press("id:probe-read-fidelity-submitted-deep").unwrap();
+    wait_probe_log(
+        &mut app,
+        "submitted-deep:library-wide force=false deep=true,library-wide force=false deep=false",
+    );
+}
+
 #[test]
 fn fidelity_pass_card_shows_progress_running_status_toasts_and_quiet_fresh_report() {
     let mut app = start_fidelity_pass_probe();
@@ -11316,6 +11464,8 @@ fn FidelityAfterScanProbeApp() -> impl IntoElement {
     ));
     let pref_on = Arc::clone(&library);
     let pref_off = Arc::clone(&library);
+    let deep_on = Arc::clone(&library);
+    let deep_off = Arc::clone(&library);
     let settings_store = MockSettingsStore::default();
     let preferences = Preferences::hydrate(
         &playback,
@@ -11339,7 +11489,9 @@ fn FidelityAfterScanProbeApp() -> impl IntoElement {
     let running_on = fidelity.clone();
     let running_off = fidelity.clone();
     let fresh_fidelity = fidelity.clone();
+    let deep_fidelity = fidelity.clone();
     let submitted_fidelity = fidelity.clone();
+    let submitted_deep_fidelity = fidelity.clone();
     let runtime = mock_runtime(MockRuntime {
         playback,
         library,
@@ -11359,6 +11511,7 @@ fn FidelityAfterScanProbeApp() -> impl IntoElement {
     let state = model.with(|m| m.signals());
     let log = signal(String::new());
     let submitted_line = log;
+    let submitted_deep_line = log;
     view()
         .flex_1()
         .flex_col()
@@ -11381,6 +11534,22 @@ fn FidelityAfterScanProbeApp() -> impl IntoElement {
                     pref_off.lock_or_recover().fidelity_prefs.analyze_after_scan = false;
                 })
                 .child(text("after-scan off")),
+        )
+        .child(
+            button()
+                .test_id("probe-deep-on")
+                .on_press(move || {
+                    deep_on.lock_or_recover().fidelity_prefs.deep_verify = true;
+                })
+                .child(text("deep on")),
+        )
+        .child(
+            button()
+                .test_id("probe-deep-off")
+                .on_press(move || {
+                    deep_off.lock_or_recover().fidelity_prefs.deep_verify = false;
+                })
+                .child(text("deep off")),
         )
         .child(
             button()
@@ -11468,6 +11637,24 @@ fn FidelityAfterScanProbeApp() -> impl IntoElement {
         )
         .child(
             button()
+                .test_id("probe-fidelity-deep")
+                .on_press(move || {
+                    deep_fidelity.serve_library_report(
+                        riff_backend::app::fidelity_pass::FidelityReport {
+                            analyzed: 2,
+                            skipped: 1,
+                            failed: 0,
+                            deep_analyzed: 3,
+                            deep_skipped: 4,
+                            deep_failed: 1,
+                            ..Default::default()
+                        },
+                    );
+                })
+                .child(text("deep report")),
+        )
+        .child(
+            button()
                 .test_id("probe-read-fidelity-submitted")
                 .on_press(move || {
                     let entries = submitted_fidelity.submitted.lock_or_recover().clone();
@@ -11479,6 +11666,7 @@ fn FidelityAfterScanProbeApp() -> impl IntoElement {
                             }
                             riff_backend::app::fidelity_pass::FidelityCommand::LibraryWide {
                                 force,
+                                deep_verify: _,
                             } => format!("library-wide force={force}"),
                         })
                         .collect::<Vec<_>>()
@@ -11486,6 +11674,28 @@ fn FidelityAfterScanProbeApp() -> impl IntoElement {
                     submitted_line.set(format!("submitted:{line}"));
                 })
                 .child(text("read submitted")),
+        )
+        .child(
+            button()
+                .test_id("probe-read-fidelity-submitted-deep")
+                .on_press(move || {
+                    let entries = submitted_deep_fidelity.submitted.lock_or_recover().clone();
+                    let line = entries
+                        .iter()
+                        .map(|command| match command {
+                            riff_backend::app::fidelity_pass::FidelityCommand::Track(id) => {
+                                format!("track {}", id.0)
+                            }
+                            riff_backend::app::fidelity_pass::FidelityCommand::LibraryWide {
+                                force,
+                                deep_verify,
+                            } => format!("library-wide force={force} deep={deep_verify}"),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    submitted_deep_line.set(format!("submitted-deep:{line}"));
+                })
+                .child(text("read submitted deep")),
         )
         .child(
             text(move || log.get())
@@ -11574,6 +11784,38 @@ fn after_scan_preference_off_never_starts_a_pass() {
     wait_after_scan_log(&mut app, "submitted:");
 }
 
+/// The after-scan submission reads the deep verify preference at submit
+/// time: with it on the completed scan submits a pass with the deep phase,
+/// and with it off the pass carries no deep phase.
+#[test]
+fn after_scan_submission_includes_the_deep_phase_when_the_preference_is_on() {
+    let mut app = start_fidelity_after_scan_probe();
+    app.press("id:probe-after-scan-on").unwrap();
+    app.press("id:probe-deep-on").unwrap();
+
+    app.press("id:probe-scan-complete").unwrap();
+    app.wait_for("label:Success, Scan complete, 1234 tracks in /music")
+        .expect("the completed scan settles its success toast");
+    app.press("id:probe-read-fidelity-submitted-deep").unwrap();
+    app.press("id:probe-read-fidelity-submitted-deep").unwrap();
+    wait_after_scan_log(
+        &mut app,
+        "submitted-deep:library-wide force=false deep=true",
+    );
+
+    // Turning the deep preference off applies to the next pass only.
+    app.press("id:probe-deep-off").unwrap();
+    app.press("id:probe-scan-complete-again").unwrap();
+    app.wait_for("label:Success, Scan complete, 222 tracks in /music")
+        .expect("the second completed scan settles");
+    app.press("id:probe-read-fidelity-submitted-deep").unwrap();
+    app.press("id:probe-read-fidelity-submitted-deep").unwrap();
+    wait_after_scan_log(
+        &mut app,
+        "submitted-deep:library-wide force=false deep=true,library-wide force=false deep=false",
+    );
+}
+
 #[test]
 fn after_scan_does_not_start_a_second_pass_while_one_is_running() {
     let mut app = start_fidelity_after_scan_probe();
@@ -11617,6 +11859,20 @@ fn unchanged_rescan_automatic_pass_updates_status_and_raises_no_toast() {
         app.screen().count("id:toast-card").unwrap_or(0),
         0,
         "a fresh-only automatic pass updates the status line and raises no toast"
+    );
+}
+
+/// A library-wide pass that ran the deep phase settles its status line with
+/// the deep analyzed/skipped/failed counts on a second line, beside the fast
+/// counts.
+#[test]
+fn settled_library_wide_status_line_includes_the_deep_counts() {
+    let mut app = start_fidelity_after_scan_probe();
+
+    app.press("id:probe-fidelity-deep").unwrap();
+    wait_after_scan_status(
+        &mut app,
+        "Fidelity pass: analyzed 2, skipped 1, failed 0\nDeep verification: analyzed 3, skipped 4, failed 1",
     );
 }
 

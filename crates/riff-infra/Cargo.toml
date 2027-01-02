@@ -11,6 +11,13 @@
 # Membership rule: an item belongs here iff it implements a port defined in
 # another crate or wraps a native/external dependency — nothing else.
 
+[features]
+# Deep lossless verification: compiles in the `choon` adapter (MPL-2.0,
+# unmodified, in its own file). Off by default; the shipped app enables it
+# through riff-backend so a build without the feature omits the deep phase
+# and the Settings toggle. The workspace default feature does not carry it.
+deep-fidelity = ["dep:choon"]
+
 [package]
 name = "riff-infra"
 version.workspace = true
@@ -103,6 +110,11 @@ notify-debouncer-full = "0.8"
 # features off (only rustls): no cookies, no compression, no proxy stack.
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 serde_json = "1"
+
+# Deep lossless verification (MPL-2.0). Optional behind `deep-fidelity`; the
+# adapter lives in its own file so choon stays unmodified. Default features
+# off: only the library is used, not its CLI.
+choon = { version = "0.3.0", default-features = false, optional = true }
 
 # Windows volume observation (GetLogicalDriveStringsW and friends) and the
 # Windows console attach helper (AttachConsole and GetStdHandle); the

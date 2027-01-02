@@ -79,6 +79,11 @@ fn silent_facts() -> FidelityFacts {
         bandwidth_hz: None,
         edge_db_per_octave: None,
         dead_zone_share: None,
+        cutoff_hz: None,
+        cutoff_stability_share: None,
+        cutoff_spread_khz: None,
+        spectral_hole_density: None,
+        resample_fingerprint: None,
         effective_bit_depth: None,
         expected_frames: None,
         decoded_frames: 0,
@@ -103,6 +108,11 @@ fn lossy_facts(codec: AudioCodec) -> FidelityFacts {
         bandwidth_hz: Some(19_500.0),
         edge_db_per_octave: None,
         dead_zone_share: Some(1.0),
+        cutoff_hz: None,
+        cutoff_stability_share: None,
+        cutoff_spread_khz: None,
+        spectral_hole_density: None,
+        resample_fingerprint: None,
         effective_bit_depth: None,
         expected_frames: None,
         decoded_frames: 44_100,
@@ -117,6 +127,8 @@ fn expected_mask(row: &TrackFidelity) -> u64 {
         status: row.status,
         facts: row.facts.as_ref(),
         error: row.error.as_deref(),
+
+        deep_outcome: None,
     })
 }
 
@@ -137,6 +149,9 @@ fn ready_row(path: &str, facts: FidelityFacts) -> TrackFidelity {
         facts: Some(facts),
         computed_at_nanos: 1_700_000_001_000_000_000,
         finding_mask: 0,
+        deep_outcome: None,
+        deep_version: None,
+        deep_scanned_at_nanos: None,
     }
 }
 
@@ -151,6 +166,9 @@ fn silent_row(path: &str) -> TrackFidelity {
         facts: Some(silent_facts()),
         computed_at_nanos: 77,
         finding_mask: 0,
+        deep_outcome: None,
+        deep_version: None,
+        deep_scanned_at_nanos: None,
     }
 }
 
@@ -165,6 +183,9 @@ fn failed_row(path: &str, error: &str, source_len: u64, mtime: i64) -> TrackFide
         facts: None,
         computed_at_nanos: 99,
         finding_mask: 1 << 6,
+        deep_outcome: None,
+        deep_version: None,
+        deep_scanned_at_nanos: None,
     }
 }
 
@@ -205,8 +226,8 @@ fn migration_027_creates_the_track_fidelity_table_and_right_tool_default() {
     let latest = migrations.last().expect("at least one migration");
     assert_eq!(
         latest,
-        &(36, "036_verbatim_path_normalization_pending".to_owned()),
-        "migration 036 is the newest shipped migration"
+        &(40, "040_fidelity_deep_verify_scalar".to_owned()),
+        "migration 040 is the newest shipped migration"
     );
 
     let settings = store.load_settings().expect("loading settings works");
@@ -256,6 +277,14 @@ fn migration_027_creates_the_track_fidelity_table_and_right_tool_default() {
             "integrity",
             "computed_at_nanos",
             "finding_mask",
+            "cutoff_hz",
+            "cutoff_stability_share",
+            "cutoff_spread_khz",
+            "spectral_hole_density",
+            "resample_fingerprint",
+            "deep_outcome",
+            "deep_version",
+            "deep_scanned_at_nanos",
         ],
         "track_fidelity carries exactly the passport columns including the finding mask"
     );
@@ -322,8 +351,8 @@ fn migration_028_adds_fidelity_pass_after_scan_on_a_fresh_store() {
         .expect("at least one migration");
     assert_eq!(
         latest,
-        (36, "036_verbatim_path_normalization_pending".to_owned()),
-        "migration 036 is the newest shipped migration"
+        (40, "040_fidelity_deep_verify_scalar".to_owned()),
+        "migration 040 is the newest shipped migration"
     );
 
     let settings_columns = table_columns(&store, "app_settings");
@@ -388,7 +417,7 @@ fn migration_028_upgrades_a_pre_028_store_and_the_setting_round_trips() {
     let (mut upgraded, _changes) = reopen(&db_path);
     assert_eq!(
         migration_rows(&upgraded).last(),
-        Some(&(36, "036_verbatim_path_normalization_pending".to_owned())),
+        Some(&(40, "040_fidelity_deep_verify_scalar".to_owned())),
         "reopening applies the pending migrations beside the re-applied 028"
     );
     let scalars = upgraded
@@ -458,8 +487,8 @@ fn migration_029_adds_the_finding_mask_on_a_fresh_and_a_pre_029_store() {
         .expect("at least one migration");
     assert_eq!(
         latest,
-        (36, "036_verbatim_path_normalization_pending".to_owned()),
-        "migration 036 is the newest shipped migration"
+        (40, "040_fidelity_deep_verify_scalar".to_owned()),
+        "migration 040 is the newest shipped migration"
     );
     let columns = table_columns(&store, "track_fidelity");
     assert!(
@@ -537,10 +566,11 @@ fn migration_027_upgrades_a_pre_027_store_and_preserves_existing_state() {
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (27, 28, 29);
+                "DELETE FROM schema_migrations WHERE version IN (27, 28, 29, 37, 39, 40);
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN right_tool_active;
-                 ALTER TABLE app_settings DROP COLUMN fidelity_pass_after_scan;",
+                 ALTER TABLE app_settings DROP COLUMN fidelity_pass_after_scan;
+                 ALTER TABLE app_settings DROP COLUMN fidelity_deep_verify;",
             )
         })
         .expect("rolling back to the pre-027 schema works");
@@ -555,7 +585,7 @@ fn migration_027_upgrades_a_pre_027_store_and_preserves_existing_state() {
     let latest = migrations.last().expect("migrations");
     assert_eq!(
         latest,
-        &(36, "036_verbatim_path_normalization_pending".to_owned()),
+        &(40, "040_fidelity_deep_verify_scalar".to_owned()),
         "the upgrade lands on the newest migration"
     );
 
@@ -1170,9 +1200,9 @@ fn coverage_counts_current_version_rows_once_and_derives_unanalyzed() {
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "one seeded flagged-page scenario over ordering, summary fields and paging bounds"
+    reason = "one seeded flagged-rows scenario over ordering, summary fields and cutoff evidence"
 )]
-fn flagged_page_serves_flagged_rows_in_path_order_honoring_offset_and_limit() {
+fn flagged_rows_serves_flagged_rows_in_path_order_with_cutoff() {
     let (_dir, _path, mut store, _changes) = open_store();
     // Insert order scrambles byte order: digits sort before uppercase, and
     // uppercase before lowercase, matching the SQLite BINARY collation the
@@ -1189,11 +1219,15 @@ fn flagged_page_serves_flagged_rows_in_path_order_honoring_offset_and_limit() {
         "m:\\flagged\\missing.flac",
     ];
     seed_tracks(&mut store, &paths);
+    // A measured cutoff carried on the flagged summary: the narrow-band
+    // fixture facts below produce the cutoff the ranking buckets.
+    let mut cutoff_facts = full_fidelity_facts();
+    cutoff_facts.cutoff_hz = Some(16_320.0);
     let rows = [
         // A flagged Ready row: its full facts carry clipping evidence.
         masked(ready_row(paths[0], full_fidelity_facts())),
         failed_row(paths[1], "decode failed", 0, 0),
-        masked(ready_row(paths[2], full_fidelity_facts())),
+        masked(ready_row(paths[2], cutoff_facts)),
         masked(ready_row(paths[3], full_fidelity_facts())),
         // A Ready row with finding-bearing facts but a zero stored mask: the
         // flagged predicate reads the stored mask, not a re-derivation.
@@ -1215,8 +1249,8 @@ fn flagged_page_serves_flagged_rows_in_path_order_honoring_offset_and_limit() {
     // digits < uppercase < lowercase: byte order, not insert order.
     let expected = [paths[2], paths[3], paths[0], paths[1]];
     let page = store
-        .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
-        .expect("page read works");
+        .flagged_rows(FIDELITY_ANALYSIS_VERSION)
+        .expect("flagged rows read works");
     let page_paths: Vec<&str> = page.iter().map(|entry| entry.track.id.0.as_str()).collect();
     assert_eq!(
         page_paths, expected,
@@ -1273,51 +1307,36 @@ fn flagged_page_serves_flagged_rows_in_path_order_honoring_offset_and_limit() {
         );
     }
 
-    let middle = store
-        .flagged_page(FIDELITY_ANALYSIS_VERSION, 1, 2)
-        .expect("window read works");
-    let middle_paths: Vec<&str> = middle
+    // The cutoff rides on the flagged summary, beside the Track metadata.
+    let cutoff_row = page
         .iter()
-        .map(|entry| entry.track.id.0.as_str())
-        .collect();
+        .find(|entry| entry.track.id.0 == paths[2])
+        .expect("the cutoff row is flagged");
     assert_eq!(
-        middle_paths,
-        &expected[1..3],
-        "offset and limit bound the window"
+        cutoff_row.cutoff_hz,
+        Some(16_320.0),
+        "the flagged summary carries the Passport's measured cutoff"
     );
-    assert!(
-        store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, expected.len(), 10)
-            .expect("offset == len reads an empty page")
-            .is_empty(),
-        "an offset at the end of the flagged set is an empty page"
-    );
-    assert!(
-        store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, expected.len() + 5, 10)
-            .expect("offset past the end reads an empty page")
-            .is_empty(),
-        "an offset past the end of the flagged set is an empty page"
-    );
-    assert!(
-        store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 0)
-            .expect("limit 0 reads an empty page")
-            .is_empty(),
-        "a zero limit is an empty page"
-    );
+    let no_cutoff = page
+        .iter()
+        .find(|entry| entry.track.id.0 == paths[0])
+        .expect("the clipping row is flagged");
     assert_eq!(
-        store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, 3, 100)
-            .expect("a limit larger than the result returns the rest")
-            .len(),
-        1,
-        "a limit larger than the remaining result returns what is left"
+        no_cutoff.cutoff_hz, None,
+        "a row with no measured cutoff reports None, never zero"
+    );
+    let failed_cutoff = page
+        .iter()
+        .find(|entry| entry.track.id.0 == paths[1])
+        .expect("the failed row is flagged");
+    assert_eq!(
+        failed_cutoff.cutoff_hz, None,
+        "a failed Passport carries no cutoff"
     );
 }
 
 #[test]
-fn flagged_page_walk_matches_the_coverage_flagged_count() {
+fn flagged_rows_membership_matches_the_coverage_flagged_count() {
     let (_dir, _path, mut store, _changes) = open_store();
     let paths = [
         "m:\\walk\\ready-flagged.flac",
@@ -1351,38 +1370,21 @@ fn flagged_page_walk_matches_the_coverage_flagged_count() {
     );
 
     let whole = store
-        .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
-        .expect("page read works");
+        .flagged_rows(FIDELITY_ANALYSIS_VERSION)
+        .expect("flagged rows read works");
     assert_eq!(
         whole.len(),
         coverage.flagged,
-        "one page over everything agrees with the coverage count"
+        "the flagged rows agree with the coverage count"
     );
-
-    let mut walked = Vec::new();
-    let mut offset = 0;
-    loop {
-        let page = store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, offset, 2)
-            .expect("window read works");
-        let exhausted = page.len() < 2;
-        walked.extend(page);
-        if exhausted {
-            break;
-        }
-        offset += 2;
-    }
-    let walked_paths: Vec<&str> = walked
-        .iter()
-        .map(|entry| entry.track.id.0.as_str())
-        .collect();
     let whole_paths: Vec<&str> = whole
         .iter()
         .map(|entry| entry.track.id.0.as_str())
         .collect();
     assert_eq!(
-        walked_paths, whole_paths,
-        "pages walked to exhaustion rebuild the same rows in the same order"
+        whole_paths,
+        vec!["m:\\walk\\failed.flac", "m:\\walk\\ready-flagged.flac"],
+        "the rows are in path order"
     );
 }
 
@@ -1406,8 +1408,8 @@ fn removing_a_track_removes_it_from_the_flagged_page() {
         .expect("seeding passports works");
     assert_eq!(
         store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
-            .expect("page read works")
+            .flagged_rows(FIDELITY_ANALYSIS_VERSION)
+            .expect("flagged rows read works")
             .len(),
         3
     );
@@ -1417,8 +1419,8 @@ fn removing_a_track_removes_it_from_the_flagged_page() {
         .expect("removing the library path works");
     assert_eq!(removed, 2);
     let page_paths: Vec<String> = store
-        .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
-        .expect("page read works")
+        .flagged_rows(FIDELITY_ANALYSIS_VERSION)
+        .expect("flagged rows read works")
         .into_iter()
         .map(|entry| entry.track.id.0)
         .collect();
@@ -1431,10 +1433,10 @@ fn removing_a_track_removes_it_from_the_flagged_page() {
     store.clear_library().expect("clearing the library works");
     assert!(
         store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
-            .expect("page read works")
+            .flagged_rows(FIDELITY_ANALYSIS_VERSION)
+            .expect("flagged rows read works")
             .is_empty(),
-        "Clear Library empties the flagged page by cascade"
+        "Clear Library empties the flagged rows by cascade"
     );
 }
 
@@ -1486,6 +1488,11 @@ fn stamps_return_only_current_version_rows_by_track_id() {
             analysis_version: FIDELITY_ANALYSIS_VERSION,
             source_len: 111,
             source_mtime_nanos: 222,
+            status: FidelityStatus::Ready,
+            codec_lossless: true,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
         })
     );
     assert_eq!(
@@ -1494,6 +1501,11 @@ fn stamps_return_only_current_version_rows_by_track_id() {
             analysis_version: FIDELITY_ANALYSIS_VERSION,
             source_len: 333,
             source_mtime_nanos: 444,
+            status: FidelityStatus::Silent,
+            codec_lossless: true,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
         })
     );
     assert_eq!(
@@ -1502,6 +1514,11 @@ fn stamps_return_only_current_version_rows_by_track_id() {
             analysis_version: FIDELITY_ANALYSIS_VERSION,
             source_len: 555,
             source_mtime_nanos: 666,
+            status: FidelityStatus::Failed,
+            codec_lossless: false,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
         }),
         "failed rows carry their stamp for freshness planning"
     );
@@ -1518,6 +1535,11 @@ fn stamps_return_only_current_version_rows_by_track_id() {
             analysis_version: FIDELITY_ANALYSIS_VERSION + 1,
             source_len: 777,
             source_mtime_nanos: 888,
+            status: FidelityStatus::Ready,
+            codec_lossless: true,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
         })
     );
 }

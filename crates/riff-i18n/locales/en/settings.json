@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "Fidelity pass",
   "settings.advanced.fidelity_after_scan": "Analyze after every scan",
   "settings.advanced.fidelity_after_scan_detail": "Start a library-wide pass after a completed scan.",
+  "settings.advanced.fidelity_deep_verify": "Deep lossless verification",
+  "settings.advanced.fidelity_deep_verify_detail": "Runs a deep lossless check on each eligible track after the pass; about 2–4 seconds per audio minute, so run it in the background or overnight.",
   "settings.advanced.fidelity_force": "Re-analyze analyzed tracks",
   "settings.advanced.fidelity_force_detail": "Ignore stored passports and analyze everything again.",
   "settings.library.load_profile": "Background load",

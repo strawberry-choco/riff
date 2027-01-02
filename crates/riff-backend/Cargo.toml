@@ -11,6 +11,11 @@
 # Concrete adapters are NOT re-exported — only the Composition Root names
 # them.
 
+[features]
+# Forward the deep lossless verification feature to the adapter crate, so a
+# frontend that enables `riff-backend/deep-fidelity` gets choon compiled in.
+deep-fidelity = ["riff-infra/deep-fidelity"]
+
 [package]
 name = "riff-backend"
 version.workspace = true

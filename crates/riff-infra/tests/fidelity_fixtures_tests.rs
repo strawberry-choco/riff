@@ -39,7 +39,7 @@ const ALLOWED_LABELS: [&str; 11] = [
     "alac",
 ];
 
-const ALLOWED_FINDINGS: [&str; 7] = [
+const ALLOWED_FINDINGS: [&str; 8] = [
     "Clipped",
     "IntegrityMismatch",
     "Truncated",
@@ -47,6 +47,7 @@ const ALLOWED_FINDINGS: [&str; 7] = [
     "PossibleUpscale",
     "PossibleInflatedBitDepth",
     "Unreadable",
+    "PossibleNarrowBand",
 ];
 
 /// The corpus directory, addressed from this crate's manifest so the test
@@ -877,6 +878,8 @@ mod findings {
                 status: self.status,
                 facts: self.facts.as_ref(),
                 error: self.reason.as_deref(),
+
+                deep_outcome: None,
             }
         }
     }
@@ -943,6 +946,7 @@ mod findings {
                 (1 << 4, "PossibleUpscale"),
                 (1 << 5, "PossibleInflatedBitDepth"),
                 (1 << 6, "Unreadable"),
+                (1 << 7, "PossibleNarrowBand"),
             ] {
                 assert_eq!(
                     finding_mask(&input) & bit != 0,
@@ -1018,14 +1022,21 @@ mod findings {
             if ambiguity {
                 ambiguity_seen = true;
             }
+            let ambiguity_band = fixture_id == "genuine_brickwall_20k";
             for kind in [
                 "PossibleTranscode",
                 "PossibleUpscale",
                 "PossibleInflatedBitDepth",
+                "PossibleNarrowBand",
             ] {
                 if produced_kinds.contains(kind) {
+                    let allowed = match kind {
+                        "PossibleTranscode" => ambiguity,
+                        "PossibleNarrowBand" => ambiguity_band,
+                        _ => false,
+                    };
                     assert!(
-                        ambiguity && kind == "PossibleTranscode",
+                        allowed,
                         "fixture `{fixture_id}` genuine carries provenance finding {kind}"
                     );
                 }
@@ -1034,6 +1045,124 @@ mod findings {
         assert!(
             ambiguity_seen,
             "the 18 kHz brickwall ambiguity was exercised"
+        );
+    }
+}
+
+/// The real-choon deep verification corpus: run the feature-gated
+/// `ChoonDeepFidelityScanner` over the committed Gate 0 fixtures and assert
+/// the mapping against the corpus labels. Compiled and run only with
+/// `--features deep-fidelity`.
+///
+/// The labels were committed before any detector ran; this test never
+/// rewrites them. The real choon run at 4 s fixtures records the mapping in
+/// `docs/engineering/fidelity-gate0.md`: the six high-bitrate transcodes read
+/// `likely_transcode`, and the genuine / brickwall / dark / upscale / padded
+/// fixtures read `inconclusive` (choon's 30 s minimum for full confidence is
+/// a known limitation on these short fixtures).
+#[cfg(feature = "deep-fidelity")]
+mod deep_fidelity {
+    use super::*;
+    use riff_infra::audio::ChoonDeepFidelityScanner;
+    use riff_library::infra::ports::{DeepFidelityScanner, DeepScanOptions};
+    use riff_load_balancer::app::cancel_token::CancelToken;
+    use riff_persistence::fidelity::DeepFidelityOutcome;
+
+    /// The six high-bitrate transcode fixtures that the deep pass must catch:
+    /// MP3 CBR 256/320, MP3 VBR V0, AAC 256, Ogg Vorbis q5, Opus 128.
+    const HIGH_BITRATE_TRANSCODES: [&str; 6] = [
+        "transcode_mp3_cbr256",
+        "transcode_mp3_cbr320",
+        "transcode_mp3_vbr_v0",
+        "transcode_aac_256",
+        "transcode_vorbis_q5",
+        "transcode_opus_128",
+    ];
+
+    /// Fixtures whose deep outcome must add no finding: genuine masters,
+    /// brickwall / dark masters, upscaled hi-res copies, and padded bit depth.
+    const NO_FINDING_FIXTURES: [&str; 9] = [
+        "genuine_fullband_stereo_44k16",
+        "genuine_fullband_mono_44k16",
+        "genuine_rolloff_14k",
+        "genuine_brickwall_18k",
+        "genuine_brickwall_20k",
+        "genuine_hires_96k24",
+        "genuine_dark_acoustic_44k16",
+        "fake_hires_44k16_to_96k",
+        "fake_hires_48k24_to_96k",
+    ];
+
+    fn scan_fixture(scanner: &ChoonDeepFidelityScanner, path: &Path) -> DeepFidelityOutcome {
+        let cancel = CancelToken::new();
+        let mut progress = |_: u32| {};
+        scanner
+            .scan(
+                path,
+                DeepScanOptions {
+                    cancel: &cancel,
+                    deadline: None,
+                    progress: &mut progress,
+                },
+            )
+            .unwrap_or_else(|error| panic!("deep scan failed for {}: {error}", path.display()))
+            .outcome
+    }
+
+    fn manifest_entry<'a>(manifest: &'a Value, fixture_id: &str) -> &'a Value {
+        files(manifest)
+            .iter()
+            .find(|entry| id(entry) == fixture_id)
+            .unwrap_or_else(|| panic!("manifest has no fixture `{fixture_id}`"))
+    }
+
+    #[test]
+    fn deep_verification_maps_the_high_bitrate_transcodes_to_likely_transcode() {
+        let manifest = read_json("manifest.json");
+        let root = corpus_dir();
+        let scanner = ChoonDeepFidelityScanner::new();
+
+        for fixture_id in HIGH_BITRATE_TRANSCODES {
+            let entry = manifest_entry(&manifest, fixture_id);
+            let path = root.join(str_field(entry, "path"));
+            let outcome = scan_fixture(&scanner, &path);
+            assert_eq!(
+                outcome,
+                DeepFidelityOutcome::LikelyTranscode,
+                "fixture `{fixture_id}` maps to likely_transcode"
+            );
+        }
+    }
+
+    #[test]
+    fn deep_verification_adds_no_finding_for_genuine_brickwall_dark_upscale_and_padded() {
+        let manifest = read_json("manifest.json");
+        let root = corpus_dir();
+        let scanner = ChoonDeepFidelityScanner::new();
+
+        for fixture_id in NO_FINDING_FIXTURES {
+            let entry = manifest_entry(&manifest, fixture_id);
+            let path = root.join(str_field(entry, "path"));
+            let outcome = scan_fixture(&scanner, &path);
+            assert!(
+                matches!(
+                    outcome,
+                    DeepFidelityOutcome::Consistent | DeepFidelityOutcome::Inconclusive
+                ),
+                "fixture `{fixture_id}` must add no finding, got {outcome:?}"
+            );
+        }
+
+        // The padded-bit-depth fixture is a genuine full-band master with
+        // padding bits; the deep pass must not flag it.
+        let padded = manifest_entry(&manifest, "padded_bit_depth_16_to_24");
+        let outcome = scan_fixture(&scanner, &root.join(str_field(padded, "path")));
+        assert!(
+            matches!(
+                outcome,
+                DeepFidelityOutcome::Consistent | DeepFidelityOutcome::Inconclusive
+            ),
+            "padded fixture must add no finding, got {outcome:?}"
         );
     }
 }

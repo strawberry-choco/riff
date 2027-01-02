@@ -895,7 +895,11 @@ mod tests {
             .collect();
         assert_eq!(
             flags,
-            vec![MatchableField::Favorite, MatchableField::Lossless]
+            vec![
+                MatchableField::Favorite,
+                MatchableField::Lossless,
+                MatchableField::ContentLossless
+            ]
         );
         for field in [
             MatchableField::Artist,

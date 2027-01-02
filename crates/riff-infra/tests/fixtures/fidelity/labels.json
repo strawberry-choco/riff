@@ -119,7 +119,9 @@
         "expected_frames_greater_than_decoded_frames": false,
         "error": false,
         "required_findings": [],
-        "allowed_findings": []
+        "allowed_findings": [
+          "PossibleNarrowBand"
+        ]
       }
     },
     {
@@ -175,7 +177,9 @@
         "required_findings": [
           "PossibleTranscode"
         ],
-        "allowed_findings": []
+        "allowed_findings": [
+          "PossibleNarrowBand"
+        ]
       }
     },
     {
@@ -195,7 +199,9 @@
         "required_findings": [
           "PossibleTranscode"
         ],
-        "allowed_findings": []
+        "allowed_findings": [
+          "PossibleNarrowBand"
+        ]
       }
     },
     {
@@ -216,6 +222,7 @@
         "error": false,
         "required_findings": [],
         "allowed_findings": [
+          "PossibleNarrowBand",
           "PossibleTranscode"
         ]
       }
@@ -238,6 +245,7 @@
         "error": false,
         "required_findings": [],
         "allowed_findings": [
+          "PossibleNarrowBand",
           "PossibleTranscode"
         ]
       }
@@ -259,7 +267,9 @@
         "required_findings": [
           "PossibleTranscode"
         ],
-        "allowed_findings": []
+        "allowed_findings": [
+          "PossibleNarrowBand"
+        ]
       }
     },
     {
@@ -280,6 +290,7 @@
         "error": false,
         "required_findings": [],
         "allowed_findings": [
+          "PossibleNarrowBand",
           "PossibleTranscode"
         ]
       }
@@ -301,7 +312,9 @@
         "required_findings": [
           "PossibleTranscode"
         ],
-        "allowed_findings": []
+        "allowed_findings": [
+          "PossibleNarrowBand"
+        ]
       }
     },
     {
@@ -322,6 +335,7 @@
         "error": false,
         "required_findings": [],
         "allowed_findings": [
+          "PossibleNarrowBand",
           "PossibleTranscode"
         ]
       }
@@ -344,6 +358,7 @@
         "error": false,
         "required_findings": [],
         "allowed_findings": [
+          "PossibleNarrowBand",
           "PossibleTranscode"
         ]
       }
@@ -366,6 +381,7 @@
         "error": false,
         "required_findings": [],
         "allowed_findings": [
+          "PossibleNarrowBand",
           "PossibleTranscode"
         ]
       }
@@ -387,7 +403,9 @@
         "required_findings": [
           "PossibleUpscale"
         ],
-        "allowed_findings": []
+        "allowed_findings": [
+          "PossibleNarrowBand"
+        ]
       }
     },
     {
@@ -407,7 +425,9 @@
         "required_findings": [
           "PossibleUpscale"
         ],
-        "allowed_findings": []
+        "allowed_findings": [
+          "PossibleNarrowBand"
+        ]
       }
     },
     {

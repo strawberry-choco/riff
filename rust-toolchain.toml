@@ -1,0 +1,13 @@
+# The toolchain this repository builds with, pinned to the same version CI
+# installs (`.github/workflows/ci.yml`, `toolchain:`). rustup reads this file
+# inside the tree, so local `cargo`, `rustfmt` and `clippy` resolve to the
+# compiler CI lints with: a newer clippy release cannot surprise a contributor
+# whose default stable is older, and vice versa. The manifests' `rust-version`
+# (1.97) is the MSRV floor and is separate from this pin.
+#
+# Bump deliberately and all together: this file and each `toolchain:` value in
+# `.github/workflows/ci.yml` and `.github/workflows/release.yml`, after a clean
+# `cargo +<new> clippy --locked --all-targets --keep-going -- -D warnings`.
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]

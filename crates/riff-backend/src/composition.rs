@@ -76,6 +76,12 @@ pub use riff_infra::store::default_store_path;
 
 pub use riff_infra::system::attach_parent_console;
 
+/// Whether this build carries the deep lossless verification feature (the
+/// `deep-fidelity` Cargo feature, which compiles in `choon`). Re-exported
+/// from the adapter crate so the Settings surfaces can omit the toggle and
+/// the About page can omit the component when the feature is compiled out.
+pub use riff_infra::audio::deep_fidelity_available;
+
 /// The lightweight read-only view over the Application Store: the store
 /// opened and migrated, the one read seam ([`SessionViews`]) wired over it,
 /// and the settings store for reads.
@@ -1098,6 +1104,7 @@ fn spawn_background_services(
             fidelity_store: Box::new(fidelity_store),
             root_availability: Arc::clone(&root_availability),
             work_budget: work_budget.clone(),
+            deep_scanner: riff_infra::audio::deep_fidelity_scanner(),
         },
         fidelity_levers,
     );

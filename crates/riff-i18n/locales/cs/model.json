@@ -8,6 +8,7 @@
   "model.field.album_artist": "Albumový interpret",
   "model.field.artist": "Interpret",
   "model.field.channels": "Kanály",
+  "model.field.content_lossless": "Obsah bez ztráty",
   "model.field.comment": "Komentář",
   "model.field.composer": "Skladatel",
   "model.field.date_added": "Datum přidání",

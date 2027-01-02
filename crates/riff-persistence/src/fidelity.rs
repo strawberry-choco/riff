@@ -153,6 +153,91 @@ impl IntegrityOutcome {
     }
 }
 
+/// The resampling/upscale fingerprint: whether the peak-relative cutoff sits
+/// at one of the harmonic fractions of the sample rate that a resampler
+/// leaves behind. Stored as a stable spelling in `track_fidelity`; absent
+/// when no cutoff was measured or the cutoff matches neither fraction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ResampleFingerprint {
+    /// The cutoff sits at half the sample rate (Nyquist).
+    HalfSampleRate,
+    /// The cutoff sits at a quarter of the sample rate.
+    QuarterSampleRate,
+}
+
+impl ResampleFingerprint {
+    /// The exact text stored in the `resample_fingerprint` column.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::HalfSampleRate => "half_sample_rate",
+            Self::QuarterSampleRate => "quarter_sample_rate",
+        }
+    }
+
+    /// Parse a stored `resample_fingerprint` column value; `None` for a
+    /// spelling outside the schema's `CHECK` list.
+    #[must_use]
+    pub fn from_stored(value: &str) -> Option<Self> {
+        match value {
+            "half_sample_rate" => Some(Self::HalfSampleRate),
+            "quarter_sample_rate" => Some(Self::QuarterSampleRate),
+            _ => None,
+        }
+    }
+}
+
+/// The typed outcome of one deep lossless verification scan, stored in
+/// `track_fidelity.deep_outcome`.
+///
+/// The spellings are the stable stored contract; choon's own verdict wording
+/// never becomes riff's. The adapter maps choon's verdict onto these values
+/// and no choon score, probability, or confidence is stored or shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeepFidelityOutcome {
+    /// The scan found no evidence of lossy encoding.
+    Consistent,
+    /// The scan found evidence that a lossless file was encoded from a lossy
+    /// source.
+    LikelyTranscode,
+    /// The scan found evidence that part of the audio came from a lossy
+    /// source.
+    MixedSources,
+    /// The scan found lossy-looking evidence without a codec fingerprint.
+    PossiblyLossy,
+    /// The scan could not decide: too little audio, or evidence that fits more
+    /// than one explanation.
+    Inconclusive,
+}
+
+impl DeepFidelityOutcome {
+    /// The exact text stored in the `deep_outcome` column.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Consistent => "consistent",
+            Self::LikelyTranscode => "likely_transcode",
+            Self::MixedSources => "mixed_sources",
+            Self::PossiblyLossy => "possibly_lossy",
+            Self::Inconclusive => "inconclusive",
+        }
+    }
+
+    /// Parse a stored `deep_outcome` column value; `None` for a spelling
+    /// outside the schema's `CHECK` list.
+    #[must_use]
+    pub fn from_stored(value: &str) -> Option<Self> {
+        match value {
+            "consistent" => Some(Self::Consistent),
+            "likely_transcode" => Some(Self::LikelyTranscode),
+            "mixed_sources" => Some(Self::MixedSources),
+            "possibly_lossy" => Some(Self::PossiblyLossy),
+            "inconclusive" => Some(Self::Inconclusive),
+            _ => None,
+        }
+    }
+}
+
 /// Every measured and file fact a successful Track analysis records.
 ///
 /// Optional numbers are `None` when the measurement is undefined for the file
@@ -195,6 +280,22 @@ pub struct FidelityFacts {
     /// Share of non-silent frames whose strongest bin above the dead-zone
     /// floor is at least 75 dB below the frame peak.
     pub dead_zone_share: Option<f64>,
+    /// Highest frequency whose averaged power is within 65 dB of the
+    /// average-spectrum peak: the cutoff input for the transcode and
+    /// narrow-band rules. Distinct from [`Self::bandwidth_hz`] (−60 dB), whose
+    /// meaning is unchanged for the upscale rule and the readout.
+    pub cutoff_hz: Option<f64>,
+    /// Share of non-silent frames whose highest hot bin falls in the modal
+    /// 0.5 kHz bucket (the `hot_histogram` modal bucket).
+    pub cutoff_stability_share: Option<f64>,
+    /// P10–P90 span, in kHz, of the per-frame highest hot bin.
+    pub cutoff_spread_khz: Option<f64>,
+    /// Share of 0.5 kHz sub-bands in 4–16 kHz whose average power lies far
+    /// below the local envelope (a spectral hole).
+    pub spectral_hole_density: Option<f64>,
+    /// Whether the peak-relative cutoff sits at 1/2 or 1/4 of the sample
+    /// rate; `None` when no cutoff was measured or neither fraction matched.
+    pub resample_fingerprint: Option<ResampleFingerprint>,
     /// Declared bit depth minus trailing zeros of the OR'd sample magnitudes.
     pub effective_bit_depth: Option<u16>,
     /// Frame count the container declares, when it declares one.
@@ -234,19 +335,32 @@ pub struct TrackFidelity {
     pub computed_at_nanos: i64,
     /// The OR of the finding-kind bits the row carries: bit 0 `Clipped`
     /// through bit 5 `PossibleInflatedBitDepth`, bit 6 `Unreadable` on a
-    /// `Failed` row. `0` when nothing fired.
+    /// `Failed` row, bit 7 `PossibleNarrowBand` on a narrowed spectrum, bit 8
+    /// `PossibleMixedSources` from a deep scan. `0` when nothing fired.
     pub finding_mask: u64,
+    /// The stored deep verification outcome, when one has run for this row.
+    /// `None` until a deep scan lands or after a source-stamp change clears
+    /// it.
+    pub deep_outcome: Option<DeepFidelityOutcome>,
+    /// The `DEEP_FIDELITY_VERSION` the deep outcome was produced under: the
+    /// constant the deep phase compares to decide whether a stored outcome
+    /// is fresh.
+    pub deep_version: Option<u32>,
+    /// When the deep outcome was recorded, in UTC epoch nanoseconds.
+    pub deep_scanned_at_nanos: Option<i64>,
 }
 
 /// One flagged review-list row: a Library Track joined to the summary of its
 /// Passport at the requested analysis version — the row shape
-/// [`FidelityStore::flagged_page`](crate::store::FidelityStore::flagged_page)
-/// serves. The page still filters by the flagged predicate (a non-zero
+/// [`FidelityStore::flagged_rows`](crate::store::FidelityStore::flagged_rows)
+/// serves. The read still filters by the flagged predicate (a non-zero
 /// finding mask or a failed analysis, the same predicate the coverage
 /// aggregate counts), so every served row is flagged; the summary fields are
-/// the stored Passport's own `status`, `error` and `finding_mask` at that
-/// version, and [`Self::finding_count`] collapses them into the count the
-/// review surface shows.
+/// the stored Passport's own `status`, `error`, `finding_mask` and measured
+/// `cutoff_hz` at that version, and [`Self::finding_count`] collapses them
+/// into the count the review surface shows. The cutoff rides beside the
+/// Track metadata so the pure album-consistency ranking can read it without a
+/// per-row store read.
 #[derive(Debug, Clone)]
 pub struct FlaggedTrack {
     /// The Library Track the flagged Passport belongs to.
@@ -258,8 +372,14 @@ pub struct FlaggedTrack {
     pub error: Option<String>,
     /// The Passport's stored finding mask at the requested version: bit 0
     /// `Clipped` through bit 5 `PossibleInflatedBitDepth`, bit 6
-    /// `Unreadable` on a `Failed` row.
+    /// `Unreadable` on a `Failed` row, bit 7 `PossibleNarrowBand` on a
+    /// narrowed spectrum, bit 8 `PossibleMixedSources` from a deep scan.
     pub finding_mask: u64,
+    /// The stored peak-relative cutoff in hertz the spectrum rules measured,
+    /// `None` when the Passport carries no measurement (Silent or Failed rows,
+    /// or a measurement that did not exist). It is the evidence the
+    /// album-consistency ranking buckets, never coerced to zero.
+    pub cutoff_hz: Option<f64>,
 }
 
 /// Equality compares the whole row. `Track` derives no `PartialEq` of its
@@ -281,6 +401,7 @@ impl PartialEq for FlaggedTrack {
             && self.status == other.status
             && self.error == other.error
             && self.finding_mask == other.finding_mask
+            && self.cutoff_hz == other.cutoff_hz
     }
 }
 

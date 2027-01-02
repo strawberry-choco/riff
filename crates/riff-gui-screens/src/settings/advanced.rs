@@ -5,6 +5,7 @@
 use nsh_core::prelude::*;
 use riff_backend::app::MutexExt;
 use riff_backend::app::replaygain_pass::PassCommand;
+use riff_backend::composition::deep_fidelity_available;
 use riff_backend::domain::messages::{LibraryKey, SettingsKey};
 
 use riff_gui_bridge::UiModel;
@@ -236,45 +237,64 @@ fn pass_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     .into_element()
 }
 
-/// The Fidelity pass settings: whether a completed scan starts a pass, and
-/// whether the next pass ignores stored passports. The start, cancel and
-/// progress controls live beside the Flagged Tracks list the pass fills.
+/// The Fidelity pass settings: whether a completed scan starts a pass,
+/// whether a library-wide pass continues into deep lossless verification
+/// (only in a build that compiled choon in), and whether the next pass
+/// ignores stored passports. The start, cancel and progress controls live
+/// beside the Flagged Tracks list the pass fills.
 fn fidelity_settings_card(model: Stored<UiModel>, state: UiState) -> AnyElement {
     let fidelity_prefs = move || {
         let _ = state.settings.get();
         model.with(|m| m.rt.library.lock_or_recover().fidelity_prefs)
     };
+    let after_scan = toggle_row(
+        state,
+        "settings-fidelity-after-scan",
+        SettingsKey::AdvancedFidelityAfterScan,
+        SettingsKey::AdvancedFidelityAfterScanDetail,
+        move || fidelity_prefs().analyze_after_scan,
+        move |on| {
+            model.with(|m| {
+                m.rt.library
+                    .lock_or_recover()
+                    .fidelity_prefs
+                    .analyze_after_scan = on;
+            });
+        },
+    )
+    .into_element();
+    let force = toggle_row(
+        state,
+        "settings-fidelity-force",
+        SettingsKey::AdvancedFidelityForce,
+        SettingsKey::AdvancedFidelityForceDetail,
+        move || state.fidelity_force.get(),
+        move |on| state.fidelity_force.set(on),
+    )
+    .into_element();
+    // The deep lossless verification toggle exists only in a build that
+    // compiled choon in; a build without the feature omits it and never runs
+    // the deep phase.
+    let deep = deep_fidelity_available().then(|| {
+        toggle_row(
+            state,
+            "settings-fidelity-deep-verify",
+            SettingsKey::AdvancedFidelityDeepVerify,
+            SettingsKey::AdvancedFidelityDeepVerifyDetail,
+            move || fidelity_prefs().deep_verify,
+            move |on| {
+                model.with(|m| {
+                    m.rt.library.lock_or_recover().fidelity_prefs.deep_verify = on;
+                });
+            },
+        )
+        .into_element()
+    });
     section(
         state,
         "settings-advanced-fidelity",
         SettingsKey::AdvancedFidelity,
-        [
-            toggle_row(
-                state,
-                "settings-fidelity-after-scan",
-                SettingsKey::AdvancedFidelityAfterScan,
-                SettingsKey::AdvancedFidelityAfterScanDetail,
-                move || fidelity_prefs().analyze_after_scan,
-                move |on| {
-                    model.with(|m| {
-                        m.rt.library
-                            .lock_or_recover()
-                            .fidelity_prefs
-                            .analyze_after_scan = on;
-                    });
-                },
-            )
-            .into_element(),
-            toggle_row(
-                state,
-                "settings-fidelity-force",
-                SettingsKey::AdvancedFidelityForce,
-                SettingsKey::AdvancedFidelityForceDetail,
-                move || state.fidelity_force.get(),
-                move |on| state.fidelity_force.set(on),
-            )
-            .into_element(),
-        ],
+        [after_scan].into_iter().chain(deep).chain([force]),
     )
     .into_element()
 }

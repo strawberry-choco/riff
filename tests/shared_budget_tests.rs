@@ -178,6 +178,11 @@ fn clean_facts() -> FidelityFacts {
         bandwidth_hz: Some(20_000.0),
         edge_db_per_octave: Some(120.0),
         dead_zone_share: Some(0.0),
+        cutoff_hz: Some(22_050.0),
+        cutoff_stability_share: Some(0.95),
+        cutoff_spread_khz: Some(0.4),
+        spectral_hole_density: Some(0.0),
+        resample_fingerprint: None,
         effective_bit_depth: Some(16),
         expected_frames: Some(441_000),
         decoded_frames: 441_000,
@@ -351,12 +356,7 @@ impl FidelityStore for RecordingFidelityStore {
         Ok(HashMap::new())
     }
 
-    fn flagged_page(
-        &self,
-        _analysis_version: u32,
-        _offset: usize,
-        _limit: usize,
-    ) -> Result<Vec<FlaggedTrack>, StoreError> {
+    fn flagged_rows(&self, _analysis_version: u32) -> Result<Vec<FlaggedTrack>, StoreError> {
         Ok(Vec::new())
     }
 
@@ -461,6 +461,8 @@ fn spawn_fidelity(
             fidelity_store: Box::new(fidelity_store),
             root_availability: Arc::new(AlwaysAvailable),
             work_budget: budget.clone(),
+
+            deep_scanner: None,
         },
         PassServiceLevers::new(Arc::clone(&stop), Arc::clone(&progress), root.child()),
     );
@@ -722,7 +724,10 @@ fn three_passes_run_concurrently_under_one_shared_budget_and_commit_ordered_batc
         album_values: false,
         force: false,
     });
-    fid.submit(FidelityCommand::LibraryWide { force: false });
+    fid.submit(FidelityCommand::LibraryWide {
+        force: false,
+        deep_verify: false,
+    });
     fp.submit(FingerprintCommand::RunPass);
 
     wait_entered(&rg_entered, &rg_paths[0], "the ReplayGain analyzer");
@@ -959,7 +964,10 @@ fn cancelling_all_three_passes_keeps_committed_batches_and_joins_cleanly() {
         album_values: false,
         force: false,
     });
-    fid.submit(FidelityCommand::LibraryWide { force: false });
+    fid.submit(FidelityCommand::LibraryWide {
+        force: false,
+        deep_verify: false,
+    });
     fp.submit(FingerprintCommand::RunPass);
 
     wait_entered(&rg_entered, &rg_paths[10], "the ReplayGain analyzer");
@@ -1170,7 +1178,10 @@ fn zero_permit_budget_aborts_all_three_waits_and_joins_on_shutdown() {
         album_values: false,
         force: false,
     });
-    fid.submit(FidelityCommand::LibraryWide { force: false });
+    fid.submit(FidelityCommand::LibraryWide {
+        force: false,
+        deep_verify: false,
+    });
     fp.submit(FingerprintCommand::RunPass);
 
     // Each pass planned its work list and reported its own total before

@@ -6,7 +6,7 @@
 //! `rusqlite` connection, and the UI never imports `rusqlite` directly.
 
 use crate::errors::StoreError;
-use crate::fidelity::{FlaggedTrack, TrackFidelity};
+use crate::fidelity::{DeepFidelityOutcome, FidelityStatus, FlaggedTrack, TrackFidelity};
 use crate::path_identity::PathIdentityPolicy;
 use crate::playlist::{Playlist, PlaylistId};
 use crate::rule::{RootBox, RuleBox, RuleChild, RuleValue};
@@ -146,6 +146,11 @@ pub struct ScalarSettings {
     /// automatically. Defaults off; Force is deliberately NOT persisted — an
     /// automatic pass never redoes finished work.
     pub fidelity_pass_after_scan: bool,
+    /// Whether a library-wide Fidelity Pass continues into the deep lossless
+    /// verification phase after the fast phase completes. Defaults off: the
+    /// expensive scan runs only when the listener opts in, and turning it off
+    /// keeps the deep outcomes already stored.
+    pub fidelity_deep_verify: bool,
     /// Accessibility flag: when `true` the UI suppresses non-essential motion
     /// (view transitions, animated reveals) in favor of instant changes,
     /// honouring the listener's system reduce-motion preference. `false`
@@ -218,6 +223,7 @@ impl Default for ScalarSettings {
             replaygain_pass_track: false,
             replaygain_pass_album: false,
             fidelity_pass_after_scan: false,
+            fidelity_deep_verify: false,
             reduce_motion: false,
             system_notifications: true,
             window_x: None,
@@ -2094,14 +2100,28 @@ pub struct FidelityCoverage {
 }
 
 /// The freshness stamp stored beside a Fidelity Passport row: the analysis
-/// version that produced it and the source file's length and modification
-/// time at that moment. The library-wide pass compares a Track's current
-/// source stamp against this without loading the full Passport.
+/// version that produced it, the source file's length and modification time
+/// at that moment, and the row's summary facts the deep phase plans from.
+///
+/// The library-wide pass compares a Track's current source stamp against
+/// this without loading the full Passport; the deep phase reads the row's
+/// status, codec losslessness, and deep freshness (`deep_outcome`,
+/// `deep_version`, `deep_scanned_at_nanos`) from the same read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FidelityStamp {
     pub analysis_version: u32,
     pub source_len: u64,
     pub source_mtime_nanos: i64,
+    /// The row's typed outcome; a `Failed` row is never deep-scanned.
+    pub status: FidelityStatus,
+    /// Whether the row's codec is lossless (`codec_lossless`).
+    pub codec_lossless: bool,
+    /// The stored deep verification outcome, when one has run.
+    pub deep_outcome: Option<DeepFidelityOutcome>,
+    /// The `DEEP_FIDELITY_VERSION` the deep outcome was produced under.
+    pub deep_version: Option<u32>,
+    /// When the deep outcome was recorded, in UTC epoch nanoseconds.
+    pub deep_scanned_at_nanos: Option<i64>,
 }
 
 /// The Fidelity Passport store port: a Track's measured report, keyed by its
@@ -2157,25 +2177,24 @@ pub trait FidelityStore: Send + Sync {
         analysis_version: u32,
     ) -> Result<HashMap<TrackId, FidelityStamp>, StoreError>;
 
-    /// One window of the flagged review list at `analysis_version`: rows
-    /// joined from `tracks` and `track_fidelity` at the requested version,
-    /// filtered by the flagged predicate — a non-zero finding mask or a
-    /// failed analysis, the same predicate [`FidelityCoverage::flagged`]
-    /// counts — so the header count and the served rows cannot disagree.
-    /// Ordered by `tracks.path` ascending, honoring `offset` and `limit`.
-    /// Tracks with no row at the version, and rows at any other version,
-    /// are never served. Each row joins the Track to its Passport's summary
-    /// at the version — status, error and finding mask — as a
-    /// [`FlaggedTrack`].
+    /// The whole flagged review list at `analysis_version`: every row joined
+    /// from `tracks` and `track_fidelity` at the requested version, filtered
+    /// by the flagged predicate — a non-zero finding mask or a failed
+    /// analysis, the same predicate [`FidelityCoverage::flagged`] counts — so
+    /// the header count and the served rows cannot disagree. Ordered by
+    /// `tracks.path` ascending. Tracks with no row at the version, and rows at
+    /// any other version, are never served. Each row joins the Track to its
+    /// Passport's summary at the version — status, error, finding mask and
+    /// measured cutoff — as a [`FlaggedTrack`].
+    ///
+    /// The listing slices and ranks this full list itself, so the port
+    /// answers the whole set in path order and takes no offset or limit: the
+    /// album-consistency ranking is computed before slicing, never inside a
+    /// fetched window.
     ///
     /// # Errors
     /// Returns [`StoreError::InvalidOperation`] when the read fails.
-    fn flagged_page(
-        &self,
-        analysis_version: u32,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<FlaggedTrack>, StoreError>;
+    fn flagged_rows(&self, analysis_version: u32) -> Result<Vec<FlaggedTrack>, StoreError>;
 
     /// The session fidelity generation bumped after each committed fidelity
     /// batch. Clones share the implementor's own counter.

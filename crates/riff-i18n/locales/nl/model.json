@@ -8,6 +8,7 @@
   "model.field.album_artist": "Albumartiest",
   "model.field.artist": "Artiest",
   "model.field.channels": "Kanalen",
+  "model.field.content_lossless": "Inhoud verliesvrij",
   "model.field.comment": "Commentaar",
   "model.field.composer": "Componist",
   "model.field.date_added": "Toegevoegd op",

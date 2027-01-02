@@ -38,8 +38,8 @@ use nsh_core::element::ImageSrc;
 use riff_backend::app::cover_service::lru_insert;
 use riff_backend::app::library_paths::{Availability, RelocationDraft, RelocationError};
 use riff_backend::app::state::{
-    BrowseMode, BrowserSelection, LibrarySection, LibrarySession, LoadPrefs, PlaybackState,
-    RepeatMode, ReplayGainMode, ScanPrefs, TrackSort, UiFlags, ViewMode,
+    BrowseMode, BrowserSelection, FidelityPrefs, LibrarySection, LibrarySession, LoadPrefs,
+    PlaybackState, RepeatMode, ReplayGainMode, ScanPrefs, TrackSort, UiFlags, ViewMode,
 };
 
 use riff_backend::app::store::{
@@ -835,6 +835,9 @@ pub struct SettingsSnapshot {
     /// The Background load preference the Settings Library card renders and
     /// edits, read straight off the library session.
     pub load_prefs: LoadPrefs,
+    /// The Fidelity pass settings the Settings Advanced card renders and
+    /// edits: the after-scan switch and the deep verification switch.
+    pub fidelity_prefs: FidelityPrefs,
     pub replaygain_enabled: bool,
     pub replaygain_mode: ReplayGainMode,
 }
@@ -852,6 +855,7 @@ impl SettingsSnapshot {
             flags: library.ui_flags.clone(),
             scan_prefs: library.scan_prefs.clone(),
             load_prefs: library.load_prefs,
+            fidelity_prefs: library.fidelity_prefs,
             replaygain_enabled,
             replaygain_mode,
         }
@@ -869,6 +873,7 @@ impl SettingsSnapshot {
         self.flags == library.ui_flags
             && self.scan_prefs == library.scan_prefs
             && self.load_prefs == library.load_prefs
+            && self.fidelity_prefs == library.fidelity_prefs
             && self.replaygain_enabled == replaygain_enabled
             && self.replaygain_mode == replaygain_mode
     }

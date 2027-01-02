@@ -101,6 +101,9 @@ key_enum! {
         /// The Fidelity pass status line; all three facts are rendered plural
         /// fragments.
         FidelityPassStatus => "common.fidelity.pass_status",
+        /// The deep verification phase's status line; `analyzed`, `skipped`
+        /// and `failed` are rendered plural fragments.
+        FidelityDeepPassStatus => "common.fidelity.deep_pass_status",
 
         /// The fingerprint pass toast title.
         FingerprintCompleteTitle => "common.fingerprint.complete_title",

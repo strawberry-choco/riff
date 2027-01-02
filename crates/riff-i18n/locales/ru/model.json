@@ -8,6 +8,7 @@
   "model.field.album_artist": "Исполнитель альбома",
   "model.field.artist": "Исполнитель",
   "model.field.channels": "Каналы",
+  "model.field.content_lossless": "Содержимое без потерь",
   "model.field.comment": "Комментарий",
   "model.field.composer": "Композитор",
   "model.field.date_added": "Дата добавления",

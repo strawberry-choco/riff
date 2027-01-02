@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "Fidelity-pass",
   "settings.advanced.fidelity_after_scan": "Analyseren na elke scan",
   "settings.advanced.fidelity_after_scan_detail": "Start een pass over de hele bibliotheek na een voltooide scan.",
+  "settings.advanced.fidelity_deep_verify": "Diepe lossless-verificatie",
+  "settings.advanced.fidelity_deep_verify_detail": "Voert na de pass een diepe lossless-controle uit op elke geschikte track; ongeveer 2–4 seconden per audiominuut, dus start het op de achtergrond of 's nachts.",
   "settings.advanced.fidelity_force": "Geanalyseerde tracks opnieuw analyseren",
   "settings.advanced.fidelity_force_detail": "Negeer de opgeslagen paspoorten en analyseer alles opnieuw.",
   "settings.library.load_profile": "Achtergrondbelasting",

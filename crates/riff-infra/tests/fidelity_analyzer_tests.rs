@@ -159,6 +159,50 @@ fn test_stft_half_spectrum_has_2049_bins_and_expected_peaks() {
 }
 
 #[test]
+fn test_spectrum_facts_are_measured_from_the_single_streamed_stft() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tone_1khz.wav");
+    write_pcm16(&path, 44_100, 1, &sine_i16(44_100, 1, 4.0, 1_000.0, 0.5));
+    let analysis = analyzer()
+        .analyze_track(&path)
+        .expect("a 1 kHz tone analyzes");
+    let facts = analysis.facts;
+
+    let cutoff = facts
+        .cutoff_hz
+        .expect("the peak-relative cutoff is measured");
+    assert!(
+        (900.0..=1_200.0).contains(&cutoff),
+        "a 1 kHz tone's cutoff sits near 1 kHz, got {cutoff}"
+    );
+    let stability = facts
+        .cutoff_stability_share
+        .expect("the cutoff stability is measured");
+    assert!(
+        stability >= 0.99,
+        "a steady tone keeps its highest hot bin in one bucket, got {stability}"
+    );
+    let spread = facts
+        .cutoff_spread_khz
+        .expect("the cutoff spread is measured");
+    assert!(
+        spread <= 0.5,
+        "one 0.5 kHz bucket spans at most 0.5 kHz, got {spread}"
+    );
+    let holes = facts
+        .spectral_hole_density
+        .expect("the spectral-hole density is measured");
+    assert!(
+        (0.0..=0.1).contains(&holes),
+        "a single tone creates no spectral holes, got {holes}"
+    );
+    assert!(
+        facts.resample_fingerprint.is_none(),
+        "a 1 kHz tone's cutoff matches neither half nor quarter of the sample rate"
+    );
+}
+
+#[test]
 fn test_full_scale_sine_measures_expected_loudness_and_peaks() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("full_scale_1khz.wav");

@@ -60,6 +60,10 @@ pub(crate) enum FidelityRowId {
     Integrity,
     /// The file size and length line.
     File,
+    /// The cutoff stability share line.
+    CutoffStability,
+    /// The cutoff spread line.
+    CutoffSpread,
     /// A failed analysis's single state line.
     Status,
 }
@@ -111,8 +115,12 @@ pub(crate) struct FindingLine {
 pub(crate) enum FlagsView {
     /// A failed row: no flags block; the surface renders its failure state.
     None,
-    /// A facts row with no finding: the no-flags note.
-    Clean,
+    /// A facts row with no finding: the no-flags note and, for narrow-band
+    /// material, the abstention note derived from the facts.
+    Clean {
+        /// The abstention note, when the rules abstained instead of firing.
+        abstention: Option<String>,
+    },
     /// A facts row's findings, one line each.
     Findings(Vec<FindingLine>),
 }
@@ -283,10 +291,28 @@ pub(crate) fn finding_sentence(finding: &Finding, sample_rate_hz: u32) -> String
                 ("expected", duration_mmss(*expected_frames, sample_rate_hz)),
             ],
         ),
-        Finding::PossibleTranscode { cutoff_hz, .. } => tr_args(
-            FidelityKey::FindingPossibleTranscode,
-            &[("cutoff", format!("{:.1}", cutoff_hz / 1000.0))],
-        ),
+        Finding::PossibleTranscode {
+            sources, cutoff_hz, ..
+        } => match sources {
+            riff_backend::app::fidelity::TranscodeSource::Deep => {
+                tr(FidelityKey::FindingPossibleTranscodeDeep)
+            }
+            riff_backend::app::fidelity::TranscodeSource::SpectrumAndDeep => tr_args(
+                FidelityKey::FindingPossibleTranscodeSpectrumAndDeep,
+                &[(
+                    "cutoff",
+                    format!("{:.1}", cutoff_hz.unwrap_or_default() / 1000.0),
+                )],
+            ),
+            riff_backend::app::fidelity::TranscodeSource::Spectrum => tr_args(
+                FidelityKey::FindingPossibleTranscode,
+                &[(
+                    "cutoff",
+                    format!("{:.1}", cutoff_hz.unwrap_or_default() / 1000.0),
+                )],
+            ),
+        },
+        Finding::PossibleMixedSources => tr(FidelityKey::FindingPossibleMixedSources),
         Finding::PossibleUpscale {
             bandwidth_hz,
             sample_rate,
@@ -296,6 +322,10 @@ pub(crate) fn finding_sentence(finding: &Finding, sample_rate_hz: u32) -> String
                 ("cutoff", format!("{:.1}", bandwidth_hz / 1000.0)),
                 ("rate", (sample_rate / 1000).to_string()),
             ],
+        ),
+        Finding::PossibleNarrowBand { cutoff_hz, .. } => tr_args(
+            FidelityKey::FindingPossibleNarrowBand,
+            &[("cutoff", format!("{:.1}", cutoff_hz / 1000.0))],
         ),
         Finding::PossibleInflatedBitDepth {
             declared_bits,
@@ -324,20 +354,41 @@ pub(crate) fn finding_sentence(finding: &Finding, sample_rate_hz: u32) -> String
 pub(crate) fn finding_detail(finding: &Finding, sample_rate_hz: u32) -> Option<String> {
     match finding {
         Finding::IntegrityMismatch => Some(tr(FidelityKey::FindingIntegrityMismatchDetail)),
-        Finding::PossibleTranscode { .. } => Some(tr_args(
-            FidelityKey::FindingPossibleTranscodeDetail,
-            &[
-                ("rate", (sample_rate_hz / 1000).to_string()),
-                (
-                    "nyquist",
-                    format!("{:.1}", f64::from(sample_rate_hz) / 2000.0),
-                ),
-            ],
-        )),
+        Finding::PossibleTranscode { sources, .. } => Some(match sources {
+            riff_backend::app::fidelity::TranscodeSource::Deep => {
+                tr(FidelityKey::FindingPossibleTranscodeDeepDetail)
+            }
+            riff_backend::app::fidelity::TranscodeSource::SpectrumAndDeep => {
+                tr(FidelityKey::FindingPossibleTranscodeSpectrumAndDeepDetail)
+            }
+            riff_backend::app::fidelity::TranscodeSource::Spectrum => tr_args(
+                FidelityKey::FindingPossibleTranscodeDetail,
+                &[
+                    ("rate", (sample_rate_hz / 1000).to_string()),
+                    (
+                        "nyquist",
+                        format!("{:.1}", f64::from(sample_rate_hz) / 2000.0),
+                    ),
+                ],
+            ),
+        }),
+        Finding::PossibleMixedSources => Some(tr(FidelityKey::FindingPossibleMixedSourcesDetail)),
         Finding::PossibleUpscale { sample_rate, .. } => Some(tr_args(
             FidelityKey::FindingPossibleUpscaleDetail,
             &[("rate", (sample_rate / 1000).to_string())],
         )),
+        Finding::PossibleNarrowBand { cutoff_hz, reason } => Some(match reason {
+            riff_backend::app::fidelity::NarrowBandReason::AmbiguityBand => tr_args(
+                FidelityKey::FindingPossibleNarrowBandAmbiguityDetail,
+                &[("cutoff", format!("{:.1}", cutoff_hz / 1000.0))],
+            ),
+            riff_backend::app::fidelity::NarrowBandReason::NarrowedWithoutStableSteepWall => {
+                tr_args(
+                    FidelityKey::FindingPossibleNarrowBandNarrowedDetail,
+                    &[("cutoff", format!("{:.1}", cutoff_hz / 1000.0))],
+                )
+            }
+        }),
         Finding::PossibleInflatedBitDepth {
             declared_bits,
             effective_bits,
@@ -443,7 +494,12 @@ fn mark_findings(rows: &mut [FidelityRow], facts: &FidelityFacts, findings: &[Fi
             Finding::Clipped { .. } => finding_rows(&[FidelityRowId::Clipping]),
             Finding::IntegrityMismatch => finding_rows(&[FidelityRowId::Integrity]),
             Finding::Truncated { .. } => finding_rows(&[FidelityRowId::File]),
-            Finding::PossibleTranscode { .. } | Finding::PossibleUpscale { .. } => {
+            Finding::PossibleTranscode { .. }
+            | Finding::PossibleUpscale { .. }
+            | Finding::PossibleNarrowBand { .. } => {
+                finding_rows(&[FidelityRowId::Bandwidth, FidelityRowId::CutoffStability]);
+            }
+            Finding::PossibleMixedSources => {
                 finding_rows(&[FidelityRowId::Bandwidth]);
             }
             Finding::PossibleInflatedBitDepth { .. } => {
@@ -469,31 +525,35 @@ pub(crate) fn finding_rule(finding: &Finding, facts: Option<&FidelityFacts>) -> 
     let dead_zone_share = facts.and_then(|facts| facts.dead_zone_share);
     match finding {
         Finding::PossibleTranscode {
+            sources,
             cutoff_hz,
             edge_db_per_octave,
-        } => Some(tr_args(
-            FidelityKey::FindingPossibleTranscodeRule,
-            &[
-                (
-                    "cutoff_limit",
-                    trimmed(riff_backend::app::fidelity::TRANSCODE_CUTOFF_HZ / 1000.0),
+        } => {
+            match sources {
+                riff_backend::app::fidelity::TranscodeSource::Deep => {
+                    Some(tr(FidelityKey::FindingPossibleTranscodeDeepRule))
+                }
+                riff_backend::app::fidelity::TranscodeSource::SpectrumAndDeep => Some(
+                    transcode_rule(*cutoff_hz, *edge_db_per_octave, dead_zone_share, true),
                 ),
-                (
-                    "edge_limit",
-                    trimmed(riff_backend::app::fidelity::TRANSCODE_MIN_EDGE_DB_PER_OCTAVE),
-                ),
-                (
-                    "share_limit",
-                    percent(riff_backend::app::fidelity::TRANSCODE_MIN_DEAD_ZONE_SHARE),
-                ),
-                ("cutoff", format!("{:.1}", cutoff_hz / 1000.0)),
-                ("edge", format!("{edge_db_per_octave:.1}")),
-                (
-                    "share",
-                    dead_zone_share.map_or_else(|| tr(ShellKey::InspectorNotMeasured), percent),
-                ),
-            ],
-        )),
+                riff_backend::app::fidelity::TranscodeSource::Spectrum
+                    if edge_db_per_octave.is_none() =>
+                {
+                    Some(transcode_hole_rule(
+                        *cutoff_hz,
+                        dead_zone_share,
+                        facts.and_then(|facts| facts.spectral_hole_density),
+                    ))
+                }
+                riff_backend::app::fidelity::TranscodeSource::Spectrum => Some(transcode_rule(
+                    *cutoff_hz,
+                    *edge_db_per_octave,
+                    dead_zone_share,
+                    false,
+                )),
+            }
+        }
+        Finding::PossibleMixedSources => Some(tr(FidelityKey::FindingPossibleMixedSourcesRule)),
         Finding::PossibleUpscale {
             bandwidth_hz,
             sample_rate,
@@ -534,6 +594,9 @@ pub(crate) fn finding_rule(finding: &Finding, facts: Option<&FidelityFacts>) -> 
                 ],
             ))
         }
+        Finding::PossibleNarrowBand { cutoff_hz, reason } => {
+            Some(narrow_band_rule(*cutoff_hz, *reason))
+        }
         Finding::Clipped { .. }
         | Finding::IntegrityMismatch
         | Finding::Truncated { .. }
@@ -541,18 +604,165 @@ pub(crate) fn finding_rule(finding: &Finding, facts: Option<&FidelityFacts>) -> 
     }
 }
 
+/// The `PossibleTranscode` rule line over the measured cutoff and the row's
+/// dead-zone share. When the deep verification also fired (`deep`), the
+/// spectrum-and-deep sentence is used; otherwise the spectrum-only sentence.
+fn transcode_rule(
+    cutoff_hz: Option<f64>,
+    edge_db_per_octave: Option<f64>,
+    dead_zone_share: Option<f64>,
+    deep: bool,
+) -> String {
+    let cutoff = format!("{:.1}", cutoff_hz.unwrap_or_default() / 1000.0);
+    let share = dead_zone_share.map_or_else(|| tr(ShellKey::InspectorNotMeasured), percent);
+    let cutoff_limit = trimmed(riff_backend::app::fidelity::TRANSCODE_CUTOFF_HZ / 1000.0);
+    let edge_limit = trimmed(riff_backend::app::fidelity::TRANSCODE_MIN_EDGE_DB_PER_OCTAVE);
+    let share_limit = percent(riff_backend::app::fidelity::TRANSCODE_MIN_DEAD_ZONE_SHARE);
+    let edge = format!("{:.1}", edge_db_per_octave.unwrap_or_default());
+    if deep {
+        tr_args(
+            FidelityKey::FindingPossibleTranscodeSpectrumAndDeepRule,
+            &[
+                ("cutoff_limit", cutoff_limit),
+                ("edge_limit", edge_limit),
+                ("share_limit", share_limit),
+                ("cutoff", cutoff),
+                ("edge", edge),
+                ("share", share),
+            ],
+        )
+    } else {
+        tr_args(
+            FidelityKey::FindingPossibleTranscodeRule,
+            &[
+                ("cutoff_limit", cutoff_limit),
+                ("edge_limit", edge_limit),
+                ("share_limit", share_limit),
+                ("cutoff", cutoff),
+                ("edge", edge),
+                ("share", share),
+            ],
+        )
+    }
+}
+
+/// The `PossibleTranscode` rule line when the spectrum rule fired through
+/// the spectral-hole alternate route (no steep measured edge): the hole
+/// density threshold and the measured cutoff, dead-zone share and hole
+/// density, instead of a fabricated edge value.
+fn transcode_hole_rule(
+    cutoff_hz: Option<f64>,
+    dead_zone_share: Option<f64>,
+    hole_density: Option<f64>,
+) -> String {
+    let cutoff = format!("{:.1}", cutoff_hz.unwrap_or_default() / 1000.0);
+    let share = dead_zone_share.map_or_else(|| tr(ShellKey::InspectorNotMeasured), percent);
+    let holes = hole_density.map_or_else(|| tr(ShellKey::InspectorNotMeasured), percent);
+    tr_args(
+        FidelityKey::FindingPossibleTranscodeHoleRule,
+        &[
+            (
+                "cutoff_limit",
+                trimmed(riff_backend::app::fidelity::TRANSCODE_CUTOFF_HZ / 1000.0),
+            ),
+            (
+                "hole_limit",
+                percent(riff_backend::app::fidelity::TRANSCODE_MIN_HOLE_DENSITY),
+            ),
+            (
+                "share_limit",
+                percent(riff_backend::app::fidelity::TRANSCODE_MIN_DEAD_ZONE_SHARE),
+            ),
+            ("cutoff", cutoff),
+            ("share", share),
+            ("holes", holes),
+        ],
+    )
+}
+
+/// The `PossibleNarrowBand` rule line: the ambiguity band's edges or the
+/// narrowed-without-wall conditions, over the measured cutoff.
+fn narrow_band_rule(
+    cutoff_hz: f64,
+    reason: riff_backend::app::fidelity::NarrowBandReason,
+) -> String {
+    let cutoff = format!("{:.1}", cutoff_hz / 1000.0);
+    match reason {
+        riff_backend::app::fidelity::NarrowBandReason::AmbiguityBand => tr_args(
+            FidelityKey::FindingPossibleNarrowBandAmbiguityRule,
+            &[
+                (
+                    "low",
+                    trimmed(riff_backend::app::fidelity::TRANSCODE_CUTOFF_HZ / 1000.0),
+                ),
+                (
+                    "high",
+                    trimmed(riff_backend::app::fidelity::NARROW_BAND_AMBIGUITY_TOP_HZ / 1000.0),
+                ),
+                ("cutoff", cutoff),
+            ],
+        ),
+        riff_backend::app::fidelity::NarrowBandReason::NarrowedWithoutStableSteepWall => tr_args(
+            FidelityKey::FindingPossibleNarrowBandNarrowedRule,
+            &[
+                (
+                    "cutoff_limit",
+                    trimmed(riff_backend::app::fidelity::TRANSCODE_CUTOFF_HZ / 1000.0),
+                ),
+                (
+                    "floor_limit",
+                    trimmed(riff_backend::app::fidelity::NARROW_BAND_FLOOR_HZ / 1000.0),
+                ),
+                (
+                    "edge_limit",
+                    trimmed(riff_backend::app::fidelity::TRANSCODE_MIN_EDGE_DB_PER_OCTAVE),
+                ),
+                (
+                    "share_limit",
+                    percent(riff_backend::app::fidelity::TRANSCODE_MIN_DEAD_ZONE_SHARE),
+                ),
+                ("cutoff", cutoff),
+            ],
+        ),
+    }
+}
+
 /// The alternative-cause note for the two provenance findings a genuinely
 /// band-limited master can imitate. No other finding kind carries it.
 pub(crate) fn finding_note(finding: &Finding) -> Option<String> {
     match finding {
-        Finding::PossibleTranscode { .. } | Finding::PossibleUpscale { .. } => {
-            Some(tr(FidelityKey::FindingBandLimitedNote))
-        }
+        Finding::PossibleTranscode { .. }
+        | Finding::PossibleUpscale { .. }
+        | Finding::PossibleNarrowBand { .. }
+        | Finding::PossibleMixedSources => Some(tr(FidelityKey::FindingBandLimitedNote)),
         Finding::Clipped { .. }
         | Finding::IntegrityMismatch
         | Finding::Truncated { .. }
         | Finding::PossibleInflatedBitDepth { .. }
         | Finding::Unreadable { .. } => None,
+    }
+}
+
+/// The abstention note a clean facts row derives from the rules: a lossless
+/// Track at or above the transcode minimum sample rate whose bandwidth sits
+/// below the narrow-band floor says nothing was decided rather than guessing.
+/// It is never a Finding and never a mask bit.
+pub(crate) fn abstention_note(
+    status: FidelityStatus,
+    facts: Option<&FidelityFacts>,
+) -> Option<String> {
+    let facts = facts?;
+    let input = riff_backend::app::fidelity::FindingInput {
+        status,
+        facts: Some(facts),
+        error: None,
+        deep_outcome: None,
+    };
+    match riff_backend::app::fidelity::abstention(&input)? {
+        riff_backend::app::fidelity::Abstention::NarrowBand { bandwidth_hz } => Some(tr_args(
+            FidelityKey::FindingNarrowBandAbstention,
+            &[("bandwidth", format!("{:.1}", bandwidth_hz / 1000.0))],
+        )),
     }
 }
 
@@ -581,7 +791,9 @@ pub(crate) fn flags_for(
     let sample_rate_hz = facts.map_or(0, |facts| facts.sample_rate);
     match status {
         FidelityStatus::Failed => FlagsView::None,
-        FidelityStatus::Ready | FidelityStatus::Silent if findings.is_empty() => FlagsView::Clean,
+        FidelityStatus::Ready | FidelityStatus::Silent if findings.is_empty() => FlagsView::Clean {
+            abstention: abstention_note(status, facts),
+        },
         FidelityStatus::Ready | FidelityStatus::Silent => FlagsView::Findings(
             findings
                 .iter()
@@ -609,6 +821,8 @@ fn ready_rows(
         peak_to_loudness_row(facts),
         clipping_row(facts),
         bandwidth_row(facts),
+        cutoff_stability_row(facts),
+        cutoff_spread_row(facts),
         effective_bit_depth_row(facts),
         integrity_row(facts),
         file_row(source_len, track_duration),
@@ -718,6 +932,31 @@ fn bandwidth_row(facts: &FidelityFacts) -> FidelityRow {
             )
         }),
         tr(FidelityKey::DefinitionBandwidth),
+    )
+}
+
+fn cutoff_stability_row(facts: &FidelityFacts) -> FidelityRow {
+    measured_row(
+        FidelityRowId::CutoffStability,
+        FidelityKey::RowCutoffStability.into(),
+        facts.cutoff_stability_share.map(|share| {
+            tr_args(
+                FidelityKey::ValuePercent,
+                &[("value", format!("{:.0}", share * 100.0))],
+            )
+        }),
+        tr(FidelityKey::DefinitionCutoffStability),
+    )
+}
+
+fn cutoff_spread_row(facts: &FidelityFacts) -> FidelityRow {
+    measured_row(
+        FidelityRowId::CutoffSpread,
+        FidelityKey::RowCutoffSpread.into(),
+        facts
+            .cutoff_spread_khz
+            .map(|spread| tr_args(ShellKey::InspectorKhz, &[("value", format!("{spread:.1}"))])),
+        tr(FidelityKey::DefinitionCutoffSpread),
     )
 }
 

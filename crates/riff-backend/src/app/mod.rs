@@ -30,7 +30,7 @@ pub use riff_library::app::{
     cover_service::{COVER_CACHE_CAP, CoverService, CoverWorker, Covers, lru_insert},
     duplicate_detection::matching::{MATCH_BATCH_SIZE, MATCH_PAGE_SIZE, MatchReport},
     errors::LibraryError,
-    fidelity::Finding,
+    fidelity::{Finding, TranscodeSource},
     fidelity_pass::{FidelityCommand, FidelityPass, FidelityReport},
     fingerprint_pass::{
         FINGERPRINT_BATCH_SIZE, FingerprintCoverage, FingerprintPass, FingerprintPassReport,

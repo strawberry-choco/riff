@@ -33,20 +33,24 @@
 //! and a running library-wide pass can yield to it at a work-unit boundary
 //! ([`FidelityPass::run_with_boundary`]) without disturbing its own progress.
 
-use crate::app::fidelity::{FIDELITY_ANALYSIS_VERSION, FindingInput, finding_mask};
+use crate::app::fidelity::{
+    DEEP_FIDELITY_VERSION, FIDELITY_ANALYSIS_VERSION, FindingInput, finding_mask,
+};
 use crate::app::pass_planner::{Eligibility, PassPlanner};
 use crate::app::traits::{
-    FidelityAnalyzer, FidelitySourceStamps, RootAvailability, SourceStamp, TrackAnalysis,
+    DeepFidelityScanner, DeepScanOptions, DeepScanResult, FidelityAnalyzer, FidelitySourceStamps,
+    RootAvailability, SourceStamp, TrackAnalysis,
 };
 use riff_load_balancer::app::cancel_token::CancelToken;
 use riff_load_balancer::app::work_budget::{PermitError, WorkBudget};
 use riff_load_balancer::app::work_runner::{RunControl, WorkPause, run_ordered_parallel};
-use riff_persistence::fidelity::{FidelityStatus, TrackFidelity};
-use riff_persistence::store::{FidelityStore, LibraryQueryStore};
+use riff_persistence::fidelity::{DeepFidelityOutcome, FidelityStatus, TrackFidelity};
+use riff_persistence::store::{FidelityStamp, FidelityStore, LibraryQueryStore};
 use riff_persistence::track::TrackId;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The reason reported when the requested Track is no longer in the Library.
@@ -60,8 +64,10 @@ pub const FIDELITY_BATCH_SIZE: usize = 10;
 pub enum FidelityCommand {
     /// Analyze this Track and overwrite its Fidelity Passport row.
     Track(TrackId),
-    /// Analyze the whole Library, skipping fresh Tracks unless `force`.
-    LibraryWide { force: bool },
+    /// Analyze the whole Library, skipping fresh Tracks unless `force`, then
+    /// — when `deep_verify` is set, the fast phase was not cancelled, and a
+    /// deep scanner is attached — run the deep verification phase.
+    LibraryWide { force: bool, deep_verify: bool },
 }
 
 /// The settled outcome of one Fidelity Pass command.
@@ -78,6 +84,14 @@ pub struct FidelityReport {
     /// Tracks whose stored row carries a non-zero finding mask or a failed
     /// analysis, so a Failed Track counts in both `failed` and `flagged`.
     pub flagged: usize,
+    /// Tracks the deep phase scanned and stored an outcome for.
+    pub deep_analyzed: usize,
+    /// Tracks the deep phase skipped: fresh deep rows, lossy codecs, failed
+    /// or missing Passports, unavailable Library Paths.
+    pub deep_skipped: usize,
+    /// Tracks whose deep scan failed (a scanner error, a stamp failure, or a
+    /// store failure); the fast Passport is left unchanged.
+    pub deep_failed: usize,
     /// Whether the pass stopped at a cancellation check.
     pub cancelled: bool,
     /// The first failure's reason, for the outcome report.
@@ -104,6 +118,10 @@ pub struct FidelityPass {
     /// Whether a Track's Library Path is available right now; Tracks under an
     /// unavailable root are never analyzed or written as failed Passports.
     root_availability: Arc<dyn RootAvailability>,
+    /// The deep verification scanner, when the build carries the
+    /// `deep-fidelity` feature. `None` in a build without it: the deep phase
+    /// never runs and no `deep_verify` command does anything extra.
+    deep_scanner: Option<Arc<dyn DeepFidelityScanner + Send + Sync>>,
 }
 
 impl FidelityPass {
@@ -123,7 +141,19 @@ impl FidelityPass {
             queries,
             fidelity_store,
             root_availability,
+            deep_scanner: None,
         }
+    }
+
+    /// Attach a deep verification scanner: the library-wide pass then runs
+    /// the deep phase after the fast phase when the command asks for it.
+    #[must_use]
+    pub fn with_deep_scanner(
+        mut self,
+        scanner: Arc<dyn DeepFidelityScanner + Send + Sync>,
+    ) -> Self {
+        self.deep_scanner = Some(scanner);
+        self
     }
 
     /// Run one command to completion (or cancellation), reporting progress as
@@ -165,7 +195,7 @@ impl FidelityPass {
             FidelityCommand::Track(id) => {
                 self.run_track_interactive_into(id, cancel, budget, &mut report);
             }
-            FidelityCommand::LibraryWide { force } => {
+            FidelityCommand::LibraryWide { force, deep_verify } => {
                 self.run_library_wide_background(
                     *force,
                     cancel,
@@ -174,6 +204,19 @@ impl FidelityPass {
                     &mut report,
                     on_boundary,
                 );
+                if *deep_verify
+                    && !report.cancelled
+                    && let Some(scanner) = self.deep_scanner.as_ref()
+                {
+                    self.run_deep_phase(
+                        scanner,
+                        cancel,
+                        budget,
+                        progress,
+                        &mut report,
+                        on_boundary,
+                    );
+                }
             }
         }
         report
@@ -183,6 +226,11 @@ impl FidelityPass {
     /// `force`, on the shared budget: parallel analysis through
     /// [`run_ordered_parallel`], coordinator-owned commits in path order in
     /// durable batches, and an interactive yield at every work-unit boundary.
+    ///
+    /// The fast phase always loads the stored freshness stamps — even under
+    /// `force` — so a fast write on an unchanged source stamp preserves the
+    /// row's fresh deep outcome and recomputes the combined mask; a source
+    /// stamp change clears the deep fields.
     #[allow(clippy::too_many_lines)]
     fn run_library_wide_background(
         &self,
@@ -193,18 +241,14 @@ impl FidelityPass {
         report: &mut FidelityReport,
         on_boundary: &mut dyn FnMut(&Self, &WorkPause),
     ) {
-        let stored = if force {
-            HashMap::new()
-        } else {
-            match self
-                .fidelity_store
-                .fidelity_stamps(FIDELITY_ANALYSIS_VERSION)
-            {
-                Ok(stamps) => stamps,
-                Err(error) => {
-                    report.record_failure(error.detail().to_owned());
-                    return;
-                }
+        let stored = match self
+            .fidelity_store
+            .fidelity_stamps(FIDELITY_ANALYSIS_VERSION)
+        {
+            Ok(stamps) => stamps,
+            Err(error) => {
+                report.record_failure(error.detail().to_owned());
+                return;
             }
         };
 
@@ -262,6 +306,7 @@ impl FidelityPass {
             total,
             progress,
             store_failed: false,
+            stored: Some(stored),
         };
         let run = run_ordered_parallel(
             &work,
@@ -288,18 +333,22 @@ impl FidelityPass {
             // Results arrive in path (work-list) order: build the row, record
             // its failure, and commit settled batches in durable order.
             |state, _index, (id, work)| {
+                let prior = state
+                    .stored
+                    .as_ref()
+                    .and_then(|stored| stored.get(&id).copied());
                 let row = match work {
                     FidelityWork::Analyzed { stamp, analysis } => match analysis {
-                        Ok(analysis) => ready_row(&id, stamp, analysis),
+                        Ok(analysis) => ready_row(&id, stamp, analysis, prior),
                         Err(error) => {
                             let reason = error.detail().to_owned();
                             state.report.record_failure(reason.clone());
-                            failed_row(&id, stamp.len, stamp.mtime_nanos, reason)
+                            failed_row(&id, stamp.len, stamp.mtime_nanos, reason, prior)
                         }
                     },
                     FidelityWork::StampFailed { reason } => {
                         state.report.record_failure(reason.clone());
-                        failed_row(&id, 0, 0, reason)
+                        failed_row(&id, 0, 0, reason, prior)
                     }
                 };
                 state.batch.push(row);
@@ -364,6 +413,219 @@ impl FidelityPass {
         }
     }
 
+    /// Run the deep verification phase after the fast phase: plan over every
+    /// Track in path order, deep-scan the eligible ones in parallel under the
+    /// shared background budget, and merge each outcome into the Track's
+    /// current fast row.
+    ///
+    /// Eligibility: a current-version fast Passport at
+    /// [`FIDELITY_ANALYSIS_VERSION`] whose status is `Ready` or `Silent` and
+    /// whose codec is lossless, under an available Library Path. Tracks with
+    /// no current Passport, a `Failed` Passport, a lossy codec, an unavailable
+    /// path, or a fresh deep outcome are skipped. The planning is independent
+    /// of the fast phase's work list, so a fast phase that found nothing to do
+    /// still deep-scans the Library's fresh lossless Tracks.
+    ///
+    /// A deep result write merges into the current fast row: it re-reads the
+    /// row, verifies it is still at the current analysis version and its
+    /// source stamp still equals the stamp the scan was planned for, and only
+    /// then sets the deep fields and recomputes the combined finding mask,
+    /// preserving the fast facts, status, error, and `computed_at_nanos`. A
+    /// scanner error writes no outcome and leaves the deep stamp unset so the
+    /// next pass retries; the fast row is never changed and the failure is
+    /// reported.
+    #[allow(clippy::too_many_lines)]
+    fn run_deep_phase(
+        &self,
+        scanner: &Arc<dyn DeepFidelityScanner + Send + Sync>,
+        cancel: &CancelToken,
+        budget: &WorkBudget,
+        progress: &mut dyn FnMut(usize, usize),
+        report: &mut FidelityReport,
+        on_boundary: &mut dyn FnMut(&Self, &WorkPause),
+    ) {
+        // The deep phase plans independently: every Track is classified from
+        // its stored Passport's summary stamp (status, codec losslessness, and
+        // deep freshness) without loading full Passport rows.
+        let stored = match self
+            .fidelity_store
+            .fidelity_stamps(FIDELITY_ANALYSIS_VERSION)
+        {
+            Ok(stamps) => stamps,
+            Err(error) => {
+                report.record_failure(error.detail().to_owned());
+                return;
+            }
+        };
+        let planner = PassPlanner::new(
+            self.queries.as_ref(),
+            self.root_availability.as_ref(),
+            cancel,
+        )
+        .in_path_order();
+        let plan = match planner.plan(|id| {
+            let Some(stamp) = stored.get(id) else {
+                // No current-version Passport: nothing to verify.
+                return Eligibility::Skipped;
+            };
+            if !matches!(stamp.status, FidelityStatus::Ready | FidelityStatus::Silent) {
+                return Eligibility::Skipped;
+            }
+            if !stamp.codec_lossless {
+                return Eligibility::Skipped;
+            }
+            // A fresh deep row (outcome present, current deep version, and
+            // the source stamp still matches the file) is skipped.
+            let deep_fresh = stamp.deep_outcome.is_some()
+                && stamp.deep_version == Some(DEEP_FIDELITY_VERSION)
+                && match self.source_stamps.stamp(Path::new(&id.0)) {
+                    Ok(current) => {
+                        current.len == stamp.source_len
+                            && current.mtime_nanos == stamp.source_mtime_nanos
+                    }
+                    Err(_) => false,
+                };
+            if deep_fresh {
+                Eligibility::Skipped
+            } else {
+                Eligibility::Target(id.clone())
+            }
+        }) {
+            Ok(plan) => plan,
+            Err(error) => {
+                report.record_failure(error.detail().to_owned());
+                return;
+            }
+        };
+        // Tracks under an unavailable Library Path are excluded before any
+        // classification and are not deep-scanned: an unplugged drive never
+        // produces deep-scan failures. Unavailable Tracks and classified skips
+        // both count as deep skips.
+        report.deep_skipped += plan.skipped();
+        if plan.cancelled {
+            report.cancelled = true;
+            return;
+        }
+        let work = plan.targets;
+        let total = work.len();
+        progress(0, total);
+        if total == 0 {
+            return;
+        }
+        let scanner = Arc::clone(scanner);
+        let stamps = Arc::clone(&self.source_stamps);
+
+        let mut state = DeepRunState {
+            pass: self,
+            report,
+            batch: Vec::new(),
+            done: 0,
+            total,
+            progress,
+            store_failed: false,
+        };
+        let run = run_ordered_parallel(
+            &work,
+            budget,
+            cancel,
+            &mut state,
+            // Work closure: the source-stamp read and the scanner call for
+            // one Track, and nothing else — no Store, no session lock. The
+            // runner holds the background permit around this call and drops
+            // it before the result is delivered. The scan observes the same
+            // cancel token the run is under and reports its own progress
+            // through a local atomic (the shared `(done, total)` callback
+            // belongs to the coordinator).
+            |id| {
+                let path = Path::new(&id.0);
+                let outcome = match stamps.stamp(path) {
+                    Ok(stamp) => {
+                        let progress_atomic = Arc::new(AtomicU32::new(0));
+                        let progress_for_scan = Arc::clone(&progress_atomic);
+                        let mut report_progress = move |thousandths: u32| {
+                            progress_for_scan.store(thousandths, Ordering::Relaxed);
+                        };
+                        let scan = scanner.scan(
+                            path,
+                            DeepScanOptions {
+                                cancel,
+                                deadline: None,
+                                progress: &mut report_progress,
+                            },
+                        );
+                        DeepWork::Scanned { stamp, scan }
+                    }
+                    Err(error) => DeepWork::StampFailed {
+                        reason: error.detail().to_owned(),
+                    },
+                };
+                (id.clone(), outcome)
+            },
+            // Results arrive in path (work-list) order: merge each settled
+            // outcome into the current fast row, commit in durable batches of
+            // the same size, and tally the deep counts.
+            |state, _index, (id, work)| {
+                match work {
+                    DeepWork::Scanned { stamp, scan } => match scan {
+                        Ok(result) => state.record_scan(&id, stamp, result),
+                        Err(error) => state.record_failure(&id, error.detail().to_owned()),
+                    },
+                    DeepWork::StampFailed { reason } => {
+                        state.record_failure(&id, reason);
+                    }
+                }
+                state.done += 1;
+                (state.progress)(state.done, state.total);
+                if state.batch.len() >= FIDELITY_BATCH_SIZE
+                    && !state.pass.flush_deep(&mut state.batch, state.report)
+                {
+                    state.store_failed = true;
+                    return RunControl::Stop;
+                }
+                RunControl::Continue
+            },
+            |state, pause| {
+                (on_boundary)(state.pass, pause);
+                RunControl::Continue
+            },
+        );
+        let DeepRunState {
+            pass,
+            report,
+            mut batch,
+            store_failed,
+            ..
+        } = state;
+        if run.cancelled {
+            report.cancelled = true;
+        }
+        if !store_failed {
+            pass.flush_deep(&mut batch, report);
+        }
+    }
+
+    /// Commit one deep batch (rows already merged with the fast row) and
+    /// tally the deep counts. A store failure records the reason and reports
+    /// `false`, stopping the deep phase.
+    fn flush_deep(&self, batch: &mut Vec<DeepWrite>, report: &mut FidelityReport) -> bool {
+        if batch.is_empty() {
+            return true;
+        }
+        let rows: Vec<TrackFidelity> = batch.clone();
+        match self.fidelity_store.upsert_fidelity_batch(&rows) {
+            Ok(()) => {
+                report.deep_analyzed += batch.len();
+                batch.clear();
+                true
+            }
+            Err(error) => {
+                report.record_failure(error.detail().to_owned());
+                batch.clear();
+                false
+            }
+        }
+    }
+
     /// The interactive targeted Track command: analyze one Track, overwrite
     /// its Passport row, and count the outcome. A permit from the fixed
     /// interactive reserve guards the analyzer call only — it is released
@@ -413,12 +675,33 @@ impl FidelityPass {
             report.cancelled = true;
             return;
         }
+        // A targeted command never runs choon, but an unchanged source stamp
+        // still preserves the row's existing fresh deep outcome (and recomputes
+        // the combined mask), so re-analyzing a Track's fast facts does not
+        // throw away a paid-for deep scan. The row's current stamp is the
+        // `prior` a fast write carries forward.
+        let prior = match self.fidelity_store.track_fidelity(id) {
+            Ok(Some(row)) => Some(FidelityStamp {
+                analysis_version: row.analysis_version,
+                source_len: row.source_len,
+                source_mtime_nanos: row.source_mtime_nanos,
+                status: row.status,
+                codec_lossless: row
+                    .facts
+                    .as_ref()
+                    .is_some_and(|facts| facts.codec.is_lossless()),
+                deep_outcome: row.deep_outcome,
+                deep_version: row.deep_version,
+                deep_scanned_at_nanos: row.deep_scanned_at_nanos,
+            }),
+            Ok(None) | Err(_) => None,
+        };
         let path = track.file_path.as_path();
         let stamp = match self.source_stamps.stamp(path) {
             Ok(stamp) => stamp,
             Err(error) => {
                 let reason = error.detail().to_owned();
-                self.write_failed_row(id, 0, 0, reason, report);
+                self.write_failed_row(id, 0, 0, reason, prior, report);
                 return;
             }
         };
@@ -438,7 +721,7 @@ impl FidelityPass {
         drop(permit);
         match analysis {
             Ok(analysis) => {
-                let row = ready_row(id, stamp, analysis);
+                let row = ready_row(id, stamp, analysis, prior);
                 match self
                     .fidelity_store
                     .upsert_fidelity_batch(std::slice::from_ref(&row))
@@ -454,7 +737,7 @@ impl FidelityPass {
             }
             Err(error) => {
                 let reason = error.detail().to_owned();
-                self.write_failed_row(id, stamp.len, stamp.mtime_nanos, reason, report);
+                self.write_failed_row(id, stamp.len, stamp.mtime_nanos, reason, prior, report);
             }
         }
         if cancel.is_cancelled() {
@@ -470,9 +753,10 @@ impl FidelityPass {
         source_len: u64,
         source_mtime_nanos: i64,
         reason: String,
+        prior: Option<FidelityStamp>,
         report: &mut FidelityReport,
     ) {
-        let row = failed_row(id, source_len, source_mtime_nanos, reason.clone());
+        let row = failed_row(id, source_len, source_mtime_nanos, reason.clone(), prior);
         match self
             .fidelity_store
             .upsert_fidelity_batch(std::slice::from_ref(&row))
@@ -487,9 +771,40 @@ impl FidelityPass {
     }
 }
 
+/// The deep outcome fields a fast write carries forward: the stored deep
+/// outcome and version when the stored source stamp still matches `stamp`
+/// (and the deep outcome is fresh for the current deep version), or `None`
+/// when the source stamp changed so a replaced file is never paired with a
+/// stale deep outcome.
+fn carried_deep_fields(
+    prior: Option<FidelityStamp>,
+    stamp: SourceStamp,
+) -> (Option<DeepFidelityOutcome>, Option<u32>, Option<i64>) {
+    match prior {
+        Some(prior)
+            if prior.source_len == stamp.len
+                && prior.source_mtime_nanos == stamp.mtime_nanos
+                && prior.deep_version == Some(DEEP_FIDELITY_VERSION) =>
+        {
+            (
+                prior.deep_outcome,
+                prior.deep_version,
+                prior.deep_scanned_at_nanos,
+            )
+        }
+        _ => (None, None, None),
+    }
+}
+
 /// Build one `Ready` or `Silent` row with the analysis facts, stamp, and the
-/// finding mask the pure rules derive from the status and facts.
-fn ready_row(id: &TrackId, stamp: SourceStamp, analysis: TrackAnalysis) -> TrackFidelity {
+/// finding mask the pure rules derive from the status, facts, and any carried
+/// deep outcome.
+fn ready_row(
+    id: &TrackId,
+    stamp: SourceStamp,
+    analysis: TrackAnalysis,
+    prior: Option<FidelityStamp>,
+) -> TrackFidelity {
     debug_assert!(
         matches!(
             analysis.status,
@@ -497,10 +812,12 @@ fn ready_row(id: &TrackId, stamp: SourceStamp, analysis: TrackAnalysis) -> Track
         ),
         "the analyzer returns only Ready or Silent"
     );
+    let (deep_outcome, deep_version, deep_scanned_at_nanos) = carried_deep_fields(prior, stamp);
     let finding_mask = finding_mask(&FindingInput {
         status: analysis.status,
         facts: Some(&analysis.facts),
         error: None,
+        deep_outcome,
     });
     TrackFidelity {
         path: id.clone(),
@@ -512,21 +829,41 @@ fn ready_row(id: &TrackId, stamp: SourceStamp, analysis: TrackAnalysis) -> Track
         facts: Some(analysis.facts),
         computed_at_nanos: now_nanos(),
         finding_mask,
+        deep_outcome,
+        deep_version,
+        deep_scanned_at_nanos,
     }
 }
 
 /// Build one `Failed` row with no facts, the failure reason, and the
 /// `Unreadable` mask bit. The caller records the reason on its report.
+///
+/// The deep fields follow the same rule as a successful fast write: a fast
+/// failure on an unchanged source stamp preserves a fresh deep outcome and
+/// recomputes the mask (which is the pure `findings()` result for a Failed
+/// row, `Unreadable` only); a source-stamp change clears them.
 fn failed_row(
     id: &TrackId,
     source_len: u64,
     source_mtime_nanos: i64,
     reason: String,
+    prior: Option<FidelityStamp>,
 ) -> TrackFidelity {
+    let (deep_outcome, deep_version, deep_scanned_at_nanos) = carried_deep_fields(
+        prior,
+        SourceStamp {
+            len: source_len,
+            mtime_nanos: source_mtime_nanos,
+        },
+    );
+    // A Failed row's mask is exactly the pure rules' result: `Unreadable`
+    // only. `findings()` returns that before it reads the deep outcome, so
+    // carrying a deep outcome here never changes the mask.
     let finding_mask = finding_mask(&FindingInput {
         status: FidelityStatus::Failed,
         facts: None,
         error: Some(&reason),
+        deep_outcome,
     });
     TrackFidelity {
         path: id.clone(),
@@ -538,6 +875,9 @@ fn failed_row(
         facts: None,
         computed_at_nanos: now_nanos(),
         finding_mask,
+        deep_outcome,
+        deep_version,
+        deep_scanned_at_nanos,
     }
 }
 
@@ -577,6 +917,96 @@ struct FidelityRunState<'a> {
     total: usize,
     progress: &'a mut dyn FnMut(usize, usize),
     store_failed: bool,
+    /// The stored freshness stamps the fast phase loaded, keyed by path, so a
+    /// fast write can carry forward an unchanged source stamp's deep outcome.
+    stored: Option<HashMap<TrackId, FidelityStamp>>,
+}
+
+/// What one deep work item produced: the scanner and source-stamp calls only,
+/// delivered in path order to the coordinator.
+enum DeepWork {
+    /// The stamp read succeeded and the scanner ran.
+    Scanned {
+        stamp: SourceStamp,
+        scan: Result<DeepScanResult, crate::app::errors::LibraryError>,
+    },
+    /// The stamp read failed before any scanner call.
+    StampFailed { reason: String },
+}
+
+/// One deep row ready to commit: the merged row.
+type DeepWrite = TrackFidelity;
+
+/// Run state shared by the deep phase's coordinator closures: the pass (for
+/// the Store merge read and commit), the report, the stored freshness stamps
+/// (the deep phase's own read of the current fast rows), and the settled
+/// work-list-order batch.
+struct DeepRunState<'a> {
+    pass: &'a FidelityPass,
+    report: &'a mut FidelityReport,
+    batch: Vec<DeepWrite>,
+    done: usize,
+    total: usize,
+    progress: &'a mut dyn FnMut(usize, usize),
+    store_failed: bool,
+}
+
+impl DeepRunState<'_> {
+    /// Merge one scanner result into the Track's current fast row and queue
+    /// it for the durable batch. A scanner error records a deep failure with
+    /// no outcome and no deep stamp; the fast row is never changed.
+    ///
+    /// The merge re-reads the current row: it writes only when the row is
+    /// still at the current analysis version and its source stamp still
+    /// equals the stamp the scan was planned for. Otherwise the Track's
+    /// Passport changed underneath the deep scan (a fast re-analysis or a
+    /// replaced file) and the deep result is dropped for the next pass.
+    fn record_scan(&mut self, id: &TrackId, stamp: SourceStamp, result: DeepScanResult) {
+        let current = match self.pass.fidelity_store.track_fidelity(id) {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                // The Track was removed between planning and settling: drop
+                // the result, count it as a deep skip (nothing was scanned
+                // for a row that no longer exists).
+                self.report.deep_skipped += 1;
+                return;
+            }
+            Err(error) => {
+                self.record_failure(id, error.detail().to_owned());
+                return;
+            }
+        };
+        if current.analysis_version != FIDELITY_ANALYSIS_VERSION
+            || current.source_len != stamp.len
+            || current.source_mtime_nanos != stamp.mtime_nanos
+        {
+            // The fast row moved underneath the deep scan (a new analysis
+            // version or a changed source file): the deep result is stale and
+            // is not written; the next pass re-plans from the current stamp.
+            self.report.deep_skipped += 1;
+            return;
+        }
+        let finding_mask = finding_mask(&FindingInput {
+            status: current.status,
+            facts: current.facts.as_ref(),
+            error: current.error.as_deref(),
+            deep_outcome: Some(result.outcome),
+        });
+        let mut row = current;
+        row.finding_mask = finding_mask;
+        row.deep_outcome = Some(result.outcome);
+        row.deep_version = Some(DEEP_FIDELITY_VERSION);
+        row.deep_scanned_at_nanos = Some(now_nanos());
+        self.batch.push(row);
+    }
+
+    /// Record a deep scan failure: no outcome is written, the deep stamp
+    /// stays unset so the next pass retries, the failure is reported, and the
+    /// fast Passport is never changed.
+    fn record_failure(&mut self, _id: &TrackId, reason: String) {
+        self.report.deep_failed += 1;
+        self.report.record_failure(reason);
+    }
 }
 
 #[cfg(test)]
@@ -599,7 +1029,7 @@ mod tests {
     };
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -770,12 +1200,7 @@ mod tests {
             ))
         }
 
-        fn flagged_page(
-            &self,
-            analysis_version: u32,
-            offset: usize,
-            limit: usize,
-        ) -> Result<Vec<FlaggedTrack>, StoreError> {
+        fn flagged_rows(&self, analysis_version: u32) -> Result<Vec<FlaggedTrack>, StoreError> {
             let rows = self.rows.lock().unwrap();
             let mut flagged: Vec<FlaggedTrack> = rows
                 .values()
@@ -784,9 +1209,7 @@ mod tests {
                 .map(minimal_flagged_entry)
                 .collect();
             flagged.sort_by(|a, b| a.track.id.0.cmp(&b.track.id.0));
-            let start = offset.min(flagged.len());
-            let end = start.saturating_add(limit).min(flagged.len());
-            Ok(flagged[start..end].to_vec())
+            Ok(flagged)
         }
 
         fn fidelity_generation(&self) -> StoreGeneration {
@@ -823,6 +1246,11 @@ mod tests {
             bandwidth_hz: Some(20_000.0),
             edge_db_per_octave: Some(120.0),
             dead_zone_share: Some(0.0),
+            cutoff_hz: Some(22_050.0),
+            cutoff_stability_share: Some(0.95),
+            cutoff_spread_khz: Some(0.4),
+            spectral_hole_density: Some(0.0),
+            resample_fingerprint: None,
             effective_bit_depth: Some(16),
             expected_frames: Some(441_000),
             decoded_frames: 441_000,
@@ -879,7 +1307,10 @@ mod tests {
 
     fn run_wide(pass: &FidelityPass, force: bool) -> FidelityReport {
         pass.run(
-            &FidelityCommand::LibraryWide { force },
+            &FidelityCommand::LibraryWide {
+                force,
+                deep_verify: false,
+            },
             &CancelToken::new(),
             &serial_budget(),
             &mut |_, _| {},
@@ -1033,6 +1464,9 @@ mod tests {
             facts: Some(facts()),
             computed_at_nanos: 42,
             finding_mask: 0,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
         };
         let store = FakeStore::default();
         store.seed(existing);
@@ -1217,6 +1651,9 @@ mod tests {
             facts: Some(facts()),
             computed_at_nanos: 1,
             finding_mask: 0,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
         }
     }
 
@@ -1233,7 +1670,10 @@ mod tests {
         let progress: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 
         let report = pass.run(
-            &FidelityCommand::LibraryWide { force: false },
+            &FidelityCommand::LibraryWide {
+                force: false,
+                deep_verify: false,
+            },
             &CancelToken::new(),
             &serial_budget(),
             &mut |done, total| progress.lock().unwrap().push((done, total)),
@@ -1317,7 +1757,10 @@ mod tests {
         let progress: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 
         let report = pass.run(
-            &FidelityCommand::LibraryWide { force: false },
+            &FidelityCommand::LibraryWide {
+                force: false,
+                deep_verify: false,
+            },
             &CancelToken::new(),
             &serial_budget(),
             &mut |done, total| progress.lock().unwrap().push((done, total)),
@@ -1501,6 +1944,9 @@ mod tests {
                 reason: String::new(),
             }
             .mask_bit(),
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
         });
         let (analyzer, analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
         let (stamps, _stamp_calls) = FakeStamps::ok(10, 20);
@@ -1583,7 +2029,10 @@ mod tests {
         let pass = wired(analyzer, stamps, library_wide_of(&id_refs), store.clone());
 
         let report = pass.run(
-            &FidelityCommand::LibraryWide { force: false },
+            &FidelityCommand::LibraryWide {
+                force: false,
+                deep_verify: false,
+            },
             &cancel,
             &serial_budget(),
             &mut |_, _| {},
@@ -1749,6 +2198,9 @@ mod tests {
             facts: Some(flagged_facts()),
             computed_at_nanos: 1,
             finding_mask: 0,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
         });
         let (analyzer, analyze_calls) = FakeAnalyzer::always(Ok(TrackAnalysis {
             status: FidelityStatus::Ready,
@@ -1802,7 +2254,10 @@ mod tests {
         let pass = wired(analyzer, stamps, library_wide_of(&id_refs), store.clone());
 
         let report = pass.run(
-            &FidelityCommand::LibraryWide { force: false },
+            &FidelityCommand::LibraryWide {
+                force: false,
+                deep_verify: false,
+            },
             &cancel,
             &serial_budget(),
             &mut |_, _| {},
@@ -1842,7 +2297,10 @@ mod tests {
             }
         };
         let report = pass.run_with_boundary(
-            &FidelityCommand::LibraryWide { force: false },
+            &FidelityCommand::LibraryWide {
+                force: false,
+                deep_verify: false,
+            },
             &CancelToken::new(),
             &budget,
             &mut |done, total| progress.push((done, total)),
@@ -1905,7 +2363,10 @@ mod tests {
         let (done_tx, done_rx) = unbounded();
         thread::spawn(move || {
             let report = pass.run(
-                &FidelityCommand::LibraryWide { force: false },
+                &FidelityCommand::LibraryWide {
+                    force: false,
+                    deep_verify: false,
+                },
                 &CancelToken::new(),
                 &budget,
                 &mut |_, _| {},
@@ -2060,7 +2521,10 @@ mod tests {
         let control_progress = Mutex::new(Vec::new());
         let control_before = now_nanos();
         let control = control_pass.run(
-            &FidelityCommand::LibraryWide { force: false },
+            &FidelityCommand::LibraryWide {
+                force: false,
+                deep_verify: false,
+            },
             &CancelToken::new(),
             &serial_budget(),
             &mut |done, total| control_progress.lock().unwrap().push((done, total)),
@@ -2092,7 +2556,10 @@ mod tests {
                 progress_sink.lock().unwrap().push((done, total));
             };
             let report = parallel_pass.run(
-                &FidelityCommand::LibraryWide { force: false },
+                &FidelityCommand::LibraryWide {
+                    force: false,
+                    deep_verify: false,
+                },
                 &CancelToken::new(),
                 &parallel_budget,
                 &mut record,
@@ -2266,7 +2733,10 @@ mod tests {
                 progress_sink.lock().unwrap().push((done, total));
             };
             let report = pass.run(
-                &FidelityCommand::LibraryWide { force: false },
+                &FidelityCommand::LibraryWide {
+                    force: false,
+                    deep_verify: false,
+                },
                 &run_cancel,
                 &budget,
                 &mut record,
@@ -2325,6 +2795,796 @@ mod tests {
                 .all(|pair| pair[0].1 == pair[1].1 && pair[0].0 <= pair[1].0),
             "cancelled progress stayed monotonic with a fixed total"
         );
+    }
+
+    // --- Deep verification phase ---------------------------------------------
+
+    /// A fake deep scanner: records every path it scans and answers with a
+    /// per-path result (a typed outcome or a failure).
+    type DeepScanFn = Box<dyn Fn(&Path) -> Result<DeepScanResult, LibraryError> + Send + Sync>;
+
+    struct FakeScanner {
+        calls: Arc<Mutex<Vec<PathBuf>>>,
+        run: DeepScanFn,
+    }
+
+    impl FakeScanner {
+        fn always(
+            result: Result<DeepScanResult, LibraryError>,
+        ) -> (Self, Arc<Mutex<Vec<PathBuf>>>) {
+            Self::per_path(move |_| result.clone())
+        }
+
+        fn per_path(
+            run: impl Fn(&Path) -> Result<DeepScanResult, LibraryError> + Send + Sync + 'static,
+        ) -> (Self, Arc<Mutex<Vec<PathBuf>>>) {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            (
+                Self {
+                    calls: Arc::clone(&calls),
+                    run: Box::new(run),
+                },
+                calls,
+            )
+        }
+    }
+
+    impl DeepFidelityScanner for FakeScanner {
+        fn scan(
+            &self,
+            path: &Path,
+            _options: DeepScanOptions<'_>,
+        ) -> Result<DeepScanResult, LibraryError> {
+            self.calls.lock().unwrap().push(path.to_path_buf());
+            (self.run)(path)
+        }
+    }
+
+    fn deep_result(outcome: DeepFidelityOutcome) -> DeepScanResult {
+        DeepScanResult {
+            outcome,
+            evidence: crate::infra::ports::DeepEvidence {
+                cutoff_hz: None,
+                grid_found: outcome == DeepFidelityOutcome::LikelyTranscode,
+            },
+        }
+    }
+
+    /// A fresh (no deep outcome) current-version lossless `Ready` row at the
+    /// given source stamp.
+    fn ready_lossless_row(path: &str, len: u64, mtime: i64) -> TrackFidelity {
+        TrackFidelity {
+            path: TrackId(path.to_string()),
+            analysis_version: FIDELITY_ANALYSIS_VERSION,
+            source_len: len,
+            source_mtime_nanos: mtime,
+            status: FidelityStatus::Ready,
+            error: None,
+            facts: Some(facts()),
+            computed_at_nanos: 1,
+            finding_mask: 0,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
+        }
+    }
+
+    /// A `Ready` row carrying a fresh deep outcome at the given version.
+    fn deep_row(
+        path: &str,
+        len: u64,
+        mtime: i64,
+        outcome: DeepFidelityOutcome,
+        deep_version: u32,
+    ) -> TrackFidelity {
+        let mut row = ready_lossless_row(path, len, mtime);
+        row.deep_outcome = Some(outcome);
+        row.deep_version = Some(deep_version);
+        row.deep_scanned_at_nanos = Some(9);
+        row.finding_mask = finding_mask(&FindingInput {
+            status: FidelityStatus::Ready,
+            facts: row.facts.as_ref(),
+            error: None,
+            deep_outcome: Some(outcome),
+        });
+        row
+    }
+
+    fn wired_deep(
+        analyzer: FakeAnalyzer,
+        stamps: FakeStamps,
+        library: StubLibraryQueryStore,
+        store: FakeStore,
+        scanner: FakeScanner,
+    ) -> FidelityPass {
+        FidelityPass::new(
+            Box::new(analyzer),
+            Box::new(stamps),
+            Box::new(library),
+            Box::new(store),
+            Arc::new(AlwaysAvailable),
+        )
+        .with_deep_scanner(Arc::new(scanner))
+    }
+
+    fn run_deep_wide(pass: &FidelityPass, force: bool, deep_verify: bool) -> FidelityReport {
+        pass.run(
+            &FidelityCommand::LibraryWide { force, deep_verify },
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |_, _| {},
+        )
+    }
+
+    #[test]
+    fn deep_phase_scans_lossless_ready_rows_and_stores_the_outcome() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        store.seed(ready_lossless_row("music/a.flac", 100, 200));
+        let (scanner, scan_calls) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::LikelyTranscode)));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/a.flac"]),
+            store.clone(),
+            scanner,
+        );
+
+        let report = run_deep_wide(&pass, false, true);
+
+        assert_eq!(report.deep_analyzed, 1);
+        assert_eq!(report.deep_skipped, 0);
+        assert_eq!(report.deep_failed, 0);
+        assert_eq!(
+            scan_calls.lock().unwrap().as_slice(),
+            &[PathBuf::from("music/a.flac")],
+            "the lossless Ready row is deep-scanned"
+        );
+        let row = store.row("music/a.flac").expect("row persisted");
+        assert_eq!(row.deep_outcome, Some(DeepFidelityOutcome::LikelyTranscode));
+        assert_eq!(row.deep_version, Some(DEEP_FIDELITY_VERSION));
+        assert!(row.deep_scanned_at_nanos.is_some());
+        assert_eq!(
+            row.finding_mask,
+            1 << 3,
+            "deep likely-transcode adds the transcode bit"
+        );
+        assert_eq!(
+            row.computed_at_nanos, 1,
+            "the fast computed_at is preserved"
+        );
+        assert_eq!(row.status, FidelityStatus::Ready);
+        assert_eq!(row.facts, Some(facts()), "fast facts are preserved");
+    }
+
+    #[test]
+    fn deep_phase_skips_fresh_deep_rows() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        store.seed(deep_row(
+            "music/fresh.flac",
+            100,
+            200,
+            DeepFidelityOutcome::Consistent,
+            DEEP_FIDELITY_VERSION,
+        ));
+        let (scanner, scan_calls) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::Consistent)));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/fresh.flac"]),
+            store.clone(),
+            scanner,
+        );
+
+        let report = run_deep_wide(&pass, false, true);
+
+        assert_eq!(report.deep_analyzed, 0);
+        assert_eq!(report.deep_skipped, 1);
+        assert!(
+            scan_calls.lock().unwrap().is_empty(),
+            "fresh deep row is skipped"
+        );
+    }
+
+    #[test]
+    fn deep_phase_rescans_a_row_whose_deep_version_is_stale() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        store.seed(deep_row(
+            "music/old.flac",
+            100,
+            200,
+            DeepFidelityOutcome::Consistent,
+            DEEP_FIDELITY_VERSION - 1,
+        ));
+        let (scanner, scan_calls) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::MixedSources)));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/old.flac"]),
+            store.clone(),
+            scanner,
+        );
+
+        let report = run_deep_wide(&pass, false, true);
+
+        assert_eq!(report.deep_analyzed, 1);
+        assert_eq!(scan_calls.lock().unwrap().len(), 1);
+        assert_eq!(
+            store.row("music/old.flac").unwrap().deep_version,
+            Some(DEEP_FIDELITY_VERSION)
+        );
+    }
+
+    #[test]
+    fn a_failed_fast_write_preserves_a_fresh_deep_outcome_on_an_unchanged_stamp() {
+        // A fast failure on an unchanged source stamp keeps the deep outcome
+        // and recomputes the mask (which is `Unreadable` only), matching a
+        // successful fast write's rule. A stamp change clears the deep fields.
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Err(LibraryError::Fidelity(
+            "music/a.flac: decode failed".to_string(),
+        )));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        store.seed(deep_row(
+            "music/a.flac",
+            100,
+            200,
+            DeepFidelityOutcome::MixedSources,
+            DEEP_FIDELITY_VERSION,
+        ));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_of(&["music/a.flac"]),
+            store.clone(),
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::Consistent))).0,
+        );
+
+        let report = run_track(&pass, "music/a.flac");
+
+        assert_eq!(report.failed, 1);
+        let row = store.row("music/a.flac").expect("failed row persisted");
+        assert_eq!(row.status, FidelityStatus::Failed);
+        assert_eq!(
+            row.deep_outcome,
+            Some(DeepFidelityOutcome::MixedSources),
+            "deep outcome preserved"
+        );
+        assert_eq!(row.deep_version, Some(DEEP_FIDELITY_VERSION));
+        assert_eq!(
+            row.finding_mask,
+            1 << 6,
+            "a Failed row's mask is Unreadable only"
+        );
+    }
+
+    #[test]
+    fn a_failed_fast_write_clears_a_stale_deep_outcome_on_a_changed_stamp() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Err(LibraryError::Fidelity(
+            "music/a.flac: decode failed".to_string(),
+        )));
+        // The file's stamp (300, 400) differs from the row's stored stamp
+        // (100, 200): the deep outcome is stale and must be cleared.
+        let (stamps, _stamp_calls) = FakeStamps::ok(300, 400);
+        let store = FakeStore::default();
+        store.seed(deep_row(
+            "music/a.flac",
+            100,
+            200,
+            DeepFidelityOutcome::MixedSources,
+            DEEP_FIDELITY_VERSION,
+        ));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_of(&["music/a.flac"]),
+            store.clone(),
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::Consistent))).0,
+        );
+
+        let report = run_track(&pass, "music/a.flac");
+
+        assert_eq!(report.failed, 1);
+        let row = store.row("music/a.flac").expect("failed row persisted");
+        assert_eq!(
+            row.deep_outcome, None,
+            "a stamp change clears the deep outcome"
+        );
+        assert_eq!(row.deep_version, None);
+        assert_eq!(row.finding_mask, 1 << 6);
+    }
+
+    #[test]
+    fn deep_phase_skips_lossy_and_failed_passports() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        // A lossy Ready row.
+        let mut lossy = ready_lossless_row("music/lossy.mp3", 100, 200);
+        lossy.facts.as_mut().unwrap().codec = AudioCodec::Mp3;
+        store.seed(lossy);
+        // A failed row.
+        store.seed(TrackFidelity {
+            path: TrackId("music/failed.flac".to_string()),
+            analysis_version: FIDELITY_ANALYSIS_VERSION,
+            source_len: 100,
+            source_mtime_nanos: 200,
+            status: FidelityStatus::Failed,
+            error: Some("boom".to_string()),
+            facts: None,
+            computed_at_nanos: 1,
+            finding_mask: 1 << 6,
+            deep_outcome: None,
+            deep_version: None,
+            deep_scanned_at_nanos: None,
+        });
+        let (scanner, scan_calls) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::Consistent)));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/lossy.mp3", "music/failed.flac"]),
+            store.clone(),
+            scanner,
+        );
+
+        let report = run_deep_wide(&pass, false, true);
+
+        assert_eq!(report.deep_analyzed, 0);
+        assert_eq!(report.deep_skipped, 2);
+        assert!(
+            scan_calls.lock().unwrap().is_empty(),
+            "no ineligible row is scanned"
+        );
+    }
+
+    #[test]
+    fn deep_phase_skips_a_source_stamp_change() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        // The row's stored stamp (100, 200) differs from the file's current
+        // stamp (300, 400): the deep row is stale and re-planned.
+        let (stamps, _stamp_calls) = FakeStamps::ok(300, 400);
+        let store = FakeStore::default();
+        store.seed(deep_row(
+            "music/changed.flac",
+            100,
+            200,
+            DeepFidelityOutcome::Consistent,
+            DEEP_FIDELITY_VERSION,
+        ));
+        let (scanner, scan_calls) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::LikelyTranscode)));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/changed.flac"]),
+            store.clone(),
+            scanner,
+        );
+
+        let report = run_deep_wide(&pass, false, true);
+
+        assert_eq!(
+            report.deep_analyzed, 1,
+            "a changed stamp invalidates deep freshness"
+        );
+        assert_eq!(scan_calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn deep_phase_maps_outcomes_to_findings_and_bits() {
+        for (outcome, expected_mask) in [
+            (DeepFidelityOutcome::LikelyTranscode, 1 << 3),
+            (DeepFidelityOutcome::MixedSources, 1 << 8),
+            (DeepFidelityOutcome::PossiblyLossy, 0),
+            (DeepFidelityOutcome::Inconclusive, 0),
+            (DeepFidelityOutcome::Consistent, 0),
+        ] {
+            let (analyzer, _analyze_calls) =
+                FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+            let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+            let store = FakeStore::default();
+            store.seed(ready_lossless_row("music/a.flac", 100, 200));
+            let (scanner, _calls) = FakeScanner::always(Ok(deep_result(outcome)));
+            let pass = wired_deep(
+                analyzer,
+                stamps,
+                library_wide_of(&["music/a.flac"]),
+                store.clone(),
+                scanner,
+            );
+
+            let report = run_deep_wide(&pass, false, true);
+
+            assert_eq!(report.deep_analyzed, 1, "outcome {outcome:?}");
+            let row = store.row("music/a.flac").expect("row persisted");
+            assert_eq!(row.deep_outcome, Some(outcome));
+            assert_eq!(row.finding_mask, expected_mask, "outcome {outcome:?}");
+        }
+    }
+
+    #[test]
+    fn deep_scanner_error_leaves_the_fast_row_intact_and_the_deep_stamp_unset() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        store.seed(ready_lossless_row("music/a.flac", 100, 200));
+        let (scanner, scan_calls) = FakeScanner::always(Err(LibraryError::Fidelity(
+            "music/a.flac: could not open the file".to_string(),
+        )));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/a.flac"]),
+            store.clone(),
+            scanner,
+        );
+
+        let report = run_deep_wide(&pass, false, true);
+
+        assert_eq!(scan_calls.lock().unwrap().len(), 1);
+        assert_eq!(report.deep_failed, 1);
+        assert_eq!(report.deep_analyzed, 0);
+        assert!(report.first_failure.is_some(), "the failure is reported");
+        let row = store.row("music/a.flac").expect("fast row intact");
+        assert_eq!(row.status, FidelityStatus::Ready);
+        assert_eq!(row.facts, Some(facts()), "fast facts are untouched");
+        assert_eq!(
+            row.computed_at_nanos, 1,
+            "the fast computed_at is untouched"
+        );
+        assert_eq!(row.deep_outcome, None, "no outcome is written");
+        assert_eq!(row.deep_version, None, "the deep stamp stays unset");
+        assert_eq!(row.deep_scanned_at_nanos, None);
+    }
+
+    #[test]
+    fn deep_write_recomputes_the_combined_mask_over_fast_findings() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        // A fast row carrying a Clipped finding (bit 0) and a spectrum
+        // transcode (bit 3): the deep likely-transcode merges into bit 3.
+        let mut row = ready_lossless_row("music/a.flac", 100, 200);
+        let mut flagged = facts();
+        flagged.clipped_samples = 12;
+        flagged.clipped_runs = 2;
+        flagged.cutoff_hz = Some(16_900.0);
+        flagged.edge_db_per_octave = Some(120.0);
+        flagged.dead_zone_share = Some(0.97);
+        flagged.cutoff_stability_share = Some(0.97);
+        flagged.cutoff_spread_khz = Some(0.3);
+        row.facts = Some(flagged);
+        row.finding_mask = finding_mask(&FindingInput {
+            status: FidelityStatus::Ready,
+            facts: row.facts.as_ref(),
+            error: None,
+            deep_outcome: None,
+        });
+        assert_eq!(row.finding_mask, (1 << 0) | (1 << 3));
+        store.seed(row);
+        let (scanner, _calls) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::LikelyTranscode)));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/a.flac"]),
+            store.clone(),
+            scanner,
+        );
+
+        let report = run_deep_wide(&pass, false, true);
+
+        assert_eq!(report.deep_analyzed, 1);
+        let row = store.row("music/a.flac").unwrap();
+        assert_eq!(
+            row.finding_mask,
+            (1 << 0) | (1 << 3),
+            "the combined mask keeps the fast bits and one transcode bit"
+        );
+    }
+
+    #[test]
+    fn deep_phase_is_cancelled_by_the_library_wide_token() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        store.seed(ready_lossless_row("music/a.flac", 100, 200));
+        store.seed(ready_lossless_row("music/b.flac", 100, 200));
+        let (scanner, scan_calls) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::Consistent)));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/a.flac", "music/b.flac"]),
+            store.clone(),
+            scanner,
+        );
+        let cancel = CancelToken::new();
+        cancel.cancel();
+
+        let report = pass.run(
+            &FidelityCommand::LibraryWide {
+                force: false,
+                deep_verify: true,
+            },
+            &cancel,
+            &serial_budget(),
+            &mut |_, _| {},
+        );
+
+        assert!(report.cancelled);
+        assert_eq!(report.deep_analyzed, 0);
+        assert!(scan_calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_fast_phase_with_zero_targets_still_runs_the_deep_phase() {
+        let (analyzer, analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        // The fast row is fresh (current version, matching stamp), so the
+        // fast phase has zero targets, but it has no deep outcome yet.
+        store.seed(ready_lossless_row("music/fresh.flac", 100, 200));
+        let (scanner, scan_calls) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::Consistent)));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/fresh.flac"]),
+            store.clone(),
+            scanner,
+        );
+
+        let report = run_deep_wide(&pass, false, true);
+
+        assert_eq!(report.analyzed, 0, "the fast phase did nothing");
+        assert_eq!(report.skipped, 1);
+        assert!(analyze_calls.lock().unwrap().is_empty());
+        assert_eq!(report.deep_analyzed, 1, "the deep phase still ran");
+        assert_eq!(scan_calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_fast_write_preserves_a_fresh_deep_outcome_and_clears_it_on_stamp_change() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        // Fast phase re-analyzes (force) on the unchanged stamp: the fresh
+        // deep outcome survives and the combined mask is recomputed.
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        store.seed(deep_row(
+            "music/keep.flac",
+            100,
+            200,
+            DeepFidelityOutcome::MixedSources,
+            DEEP_FIDELITY_VERSION,
+        ));
+        let (scanner, scan_calls) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::Consistent)));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/keep.flac"]),
+            store.clone(),
+            scanner,
+        );
+
+        let report = run_deep_wide(&pass, true, true);
+
+        assert_eq!(
+            report.deep_analyzed, 0,
+            "the fresh deep row is not re-scanned"
+        );
+        assert_eq!(report.deep_skipped, 1);
+        assert!(scan_calls.lock().unwrap().is_empty());
+        let row = store.row("music/keep.flac").unwrap();
+        assert_eq!(
+            row.deep_outcome,
+            Some(DeepFidelityOutcome::MixedSources),
+            "deep outcome preserved"
+        );
+        assert_eq!(row.finding_mask, 1 << 8, "the combined mask is recomputed");
+
+        // A changed stamp clears the deep fields.
+        let (analyzer2, _analyze_calls2) =
+            FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps2, _stamp_calls2) = FakeStamps::ok(300, 400);
+        let store2 = FakeStore::default();
+        store2.seed(deep_row(
+            "music/change.flac",
+            100,
+            200,
+            DeepFidelityOutcome::MixedSources,
+            DEEP_FIDELITY_VERSION,
+        ));
+        let (scanner2, _calls2) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::Consistent)));
+        let pass2 = wired_deep(
+            analyzer2,
+            stamps2,
+            library_wide_of(&["music/change.flac"]),
+            store2.clone(),
+            scanner2,
+        );
+
+        let report2 = run_deep_wide(&pass2, true, false);
+
+        assert_eq!(report2.analyzed, 1);
+        let row2 = store2.row("music/change.flac").unwrap();
+        assert_eq!(
+            row2.deep_outcome, None,
+            "a stamp change clears the deep outcome"
+        );
+        assert_eq!(row2.deep_version, None);
+        assert_eq!(row2.finding_mask, 0);
+    }
+
+    #[test]
+    fn deep_phase_yields_to_a_targeted_track_at_a_work_unit_boundary() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        store.seed(ready_lossless_row("music/a.flac", 100, 200));
+        let (scanner, _scan_calls) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::Consistent)));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/a.flac"]),
+            store.clone(),
+            scanner,
+        );
+        let targeted_runs = Arc::new(AtomicUsize::new(0));
+        let targeted_runs_for_boundary = Arc::clone(&targeted_runs);
+        let boundary_calls = Arc::new(AtomicUsize::new(0));
+        let boundary_calls_for_boundary = Arc::clone(&boundary_calls);
+        let ran_targeted = Arc::new(AtomicBool::new(false));
+        let ran_targeted_for_boundary = Arc::clone(&ran_targeted);
+        let cancel = CancelToken::new();
+        let budget = serial_budget();
+
+        let report = pass.run_with_boundary(
+            &FidelityCommand::LibraryWide {
+                force: false,
+                deep_verify: true,
+            },
+            &cancel,
+            &budget,
+            &mut |_, _| {},
+            &mut |pass, pause| {
+                // Run one targeted Track command at the first boundary, exactly
+                // like the service's boundary hook does. The boundary fires
+                // once per phase (the fast phase's empty run and the deep
+                // phase's run), so the guard runs exactly one targeted command.
+                boundary_calls_for_boundary.fetch_add(1, Ordering::SeqCst);
+                if !ran_targeted_for_boundary.swap(true, Ordering::SeqCst) {
+                    targeted_runs_for_boundary.fetch_add(1, Ordering::SeqCst);
+                    pause.pause();
+                    let token = cancel.child();
+                    pass.run_track_interactive(
+                        &TrackId("music/a.flac".to_string()),
+                        &token,
+                        &budget,
+                    );
+                    pause.resume();
+                }
+            },
+        );
+
+        assert_eq!(
+            targeted_runs.load(Ordering::SeqCst),
+            1,
+            "the boundary ran one targeted command"
+        );
+        assert!(
+            boundary_calls.load(Ordering::SeqCst) >= 1,
+            "the boundary fired at work-unit boundaries"
+        );
+        assert_eq!(report.deep_analyzed, 1);
+    }
+
+    #[test]
+    fn deep_phase_counts_are_reported() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        store.seed(ready_lossless_row("music/a.flac", 100, 200));
+        store.seed(ready_lossless_row("music/b.flac", 100, 200));
+        let (scanner, _calls) = FakeScanner::per_path(|path| {
+            if path.ends_with("a.flac") {
+                Ok(deep_result(DeepFidelityOutcome::LikelyTranscode))
+            } else {
+                Err(LibraryError::Fidelity(
+                    "music/b.flac: could not open the file".to_string(),
+                ))
+            }
+        });
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/a.flac", "music/b.flac"]),
+            store.clone(),
+            scanner,
+        );
+
+        let report = run_deep_wide(&pass, false, true);
+
+        assert_eq!(report.deep_analyzed, 1);
+        assert_eq!(report.deep_failed, 1);
+        assert_eq!(report.deep_skipped, 0);
+        assert!(report.first_failure.is_some());
+    }
+
+    #[test]
+    fn deep_phase_progress_reports_deep_work() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        // Both fast rows are fresh, so the fast phase has zero targets; the
+        // deep phase still plans them and reports its own work list.
+        store.seed(ready_lossless_row("music/a.flac", 100, 200));
+        store.seed(ready_lossless_row("music/b.flac", 100, 200));
+        let (scanner, _calls) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::Consistent)));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_wide_of(&["music/a.flac", "music/b.flac"]),
+            store.clone(),
+            scanner,
+        );
+        let progress: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+
+        let report = pass.run(
+            &FidelityCommand::LibraryWide {
+                force: false,
+                deep_verify: true,
+            },
+            &CancelToken::new(),
+            &serial_budget(),
+            &mut |done, total| progress.lock().unwrap().push((done, total)),
+        );
+
+        assert_eq!(report.deep_analyzed, 2);
+        assert_eq!(
+            *progress.lock().unwrap(),
+            [(0, 0), (0, 2), (1, 2), (2, 2)],
+            "the fast phase reports no work, then the deep phase reports its own (done, total)"
+        );
+    }
+
+    #[test]
+    fn a_targeted_track_command_never_runs_the_deep_scanner() {
+        let (analyzer, _analyze_calls) = FakeAnalyzer::always(Ok(analysis(FidelityStatus::Ready)));
+        let (stamps, _stamp_calls) = FakeStamps::ok(100, 200);
+        let store = FakeStore::default();
+        store.seed(ready_lossless_row("music/a.flac", 100, 200));
+        let (scanner, scan_calls) =
+            FakeScanner::always(Ok(deep_result(DeepFidelityOutcome::LikelyTranscode)));
+        let pass = wired_deep(
+            analyzer,
+            stamps,
+            library_of(&["music/a.flac"]),
+            store.clone(),
+            scanner,
+        );
+
+        let report = run_track(&pass, "music/a.flac");
+
+        assert_eq!(report.analyzed, 1);
+        assert!(
+            scan_calls.lock().unwrap().is_empty(),
+            "targeted commands never deep-scan"
+        );
+        assert_eq!(report.deep_analyzed, 0);
     }
 
     #[test]

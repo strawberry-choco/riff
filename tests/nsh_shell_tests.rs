@@ -41,6 +41,7 @@ use riff_backend::domain::{
     PlaylistId, SmartPlaylistKind, Track, TrackId, Trigger,
 };
 use riff_gui_bridge::{UiModel, install};
+use riff_gui_model::UpdateCheckState;
 use riff_gui_theme::type_roles::TypeRole;
 
 use riff_backend::app::MutexExt;
@@ -2051,7 +2052,7 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
                 .absolute()
                 .left(px(0.0))
                 .bottom(px(0.0))
-                .flex_row()
+                .flex_col()
                 .gap(px(8.0))
                 .pointer_events(PointerEvents::BoxNone)
                 .child(
@@ -2076,21 +2077,59 @@ pub(crate) fn ActionsProbeApp() -> impl IntoElement {
                     .pointer_events(PointerEvents::None),
                 )
                 .child(
-                    button()
-                        .test_id("set-position-end")
-                        .on_press(move || {
-                            at_end.lock_or_recover().current_position.current =
-                                Duration::from_secs(178);
-                        })
-                        .child(text("end")),
-                )
-                .child(
-                    button()
-                        .test_id("clear-duration")
-                        .on_press(move || {
-                            no_duration.lock_or_recover().current_position.total = None;
-                        })
-                        .child(text("no duration")),
+                    view()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .pointer_events(PointerEvents::BoxNone)
+                        .child(
+                            button()
+                                .test_id("set-position-end")
+                                .on_press(move || {
+                                    at_end.lock_or_recover().current_position.current =
+                                        Duration::from_secs(178);
+                                })
+                                .child(text("end")),
+                        )
+                        .child(
+                            button()
+                                .test_id("clear-duration")
+                                .on_press(move || {
+                                    no_duration.lock_or_recover().current_position.total = None;
+                                })
+                                .child(text("no duration")),
+                        )
+                        .child(
+                            button()
+                                .test_id("update-idle")
+                                .on_press(move || state.update_check.set(UpdateCheckState::Idle))
+                                .child(text("update idle")),
+                        )
+                        .child(
+                            button()
+                                .test_id("update-up-to-date")
+                                .on_press(move || {
+                                    state.update_check.set(UpdateCheckState::UpToDate);
+                                })
+                                .child(text("update up to date")),
+                        )
+                        .child(
+                            button()
+                                .test_id("update-available")
+                                .on_press(move || {
+                                    state.update_check.set(UpdateCheckState::Available {
+                                        version: "0.4.0".to_owned(),
+                                    });
+                                })
+                                .child(text("update available")),
+                        )
+                        .child(
+                            button()
+                                .test_id("update-unavailable")
+                                .on_press(move || {
+                                    state.update_check.set(UpdateCheckState::Unavailable);
+                                })
+                                .child(text("update unavailable")),
+                        ),
                 ),
         )
 }
@@ -7156,6 +7195,117 @@ fn the_license_sheet_stands_down_global_keys_and_refuses_a_peer_sheet() {
         app.screen().id("id:shortcut-sheet").is_err(),
         "no second sheet is present over the license sheet"
     );
+}
+
+/// The About page's Updates and Links cards: the manual check drives the
+/// inline status line through every state without opening a URL, and the
+/// download button plus both static links stay present and hand only the two
+/// hardcoded URLs to the platform.
+#[test]
+fn the_about_page_offers_the_update_check_and_static_links() {
+    let mut app = Headless::start(actions_desktop()).unwrap();
+    app.wait_for("id:player-bar").unwrap();
+    app.press("id:rail-tab-settings").unwrap();
+    app.wait_for("id:settings").unwrap();
+    app.press("id:settings-page-about").unwrap();
+    app.wait_for("id:settings-about").unwrap();
+
+    // Both new cards and all four controls render in Idle; the empty status
+    // line draws no element.
+    for id in [
+        "id:settings-about-updates",
+        "id:settings-about-links",
+        "id:about-check-update",
+        "id:about-download-update",
+        "id:about-homepage-link",
+        "id:about-repo-link",
+    ] {
+        app.wait_for(id)
+            .unwrap_or_else(|error| panic!("{id}: {error}"));
+    }
+    assert!(
+        app.screen().id("id:about-update-status").is_err(),
+        "Idle renders no status line"
+    );
+    app.wait_for("label:Check for updates").unwrap();
+    app.wait_for("label:Download update").unwrap();
+
+    let opened = app.screen().opened_urls().len();
+
+    // The check press sets Checking through the bridge trigger; the mock
+    // runtime's inert port leaves it in flight, proving the status line and
+    // the stable-id button label react without opening any URL.
+    app.press("id:about-check-update").unwrap();
+    crate::wait_text(&mut app, "id:about-update-status", "Checking for updates…");
+    app.wait_for("id:about-check-update").unwrap();
+    app.wait_for("label:Checking for updates…").unwrap();
+    assert_eq!(
+        app.screen().opened_urls().len(),
+        opened,
+        "the check press opens no URL"
+    );
+
+    // Each settled state renders its plan line, and the download button and
+    // both links stay present regardless of the result.
+    app.press("id:update-up-to-date").unwrap();
+    crate::wait_text(
+        &mut app,
+        "id:about-update-status",
+        &format!("riff {} is up to date", env!("CARGO_PKG_VERSION")),
+    );
+    app.press("id:update-available").unwrap();
+    crate::wait_text(
+        &mut app,
+        "id:about-update-status",
+        "riff 0.4.0 is available",
+    );
+    app.press("id:update-unavailable").unwrap();
+    crate::wait_text(
+        &mut app,
+        "id:about-update-status",
+        "Could not check for updates right now",
+    );
+    for id in [
+        "id:about-download-update",
+        "id:about-homepage-link",
+        "id:about-repo-link",
+    ] {
+        app.wait_for(id)
+            .unwrap_or_else(|error| panic!("{id}: {error}"));
+    }
+    app.wait_for("label:Check for updates").unwrap();
+    assert_eq!(
+        app.screen().opened_urls().len(),
+        opened,
+        "settling an update check opens no URL"
+    );
+
+    // The download button and both links hand only the two hardcoded URLs.
+    let homepage = "https://strawberry-choco.github.io/riff";
+    let repository = "https://github.com/strawberry-choco/riff";
+    for (control, url) in [
+        ("id:about-download-update", homepage),
+        ("id:about-homepage-link", homepage),
+        ("id:about-repo-link", repository),
+    ] {
+        app.press(control).unwrap();
+        app.wait_until(
+            &format!("{control} opens {url}"),
+            Duration::from_secs(2),
+            |screen| {
+                screen
+                    .opened_urls()
+                    .iter()
+                    .any(|opened| opened.as_str() == url)
+            },
+        )
+        .unwrap_or_else(|error| panic!("{control}: {error}"));
+    }
+
+    // Returning to Idle clears the status line again.
+    app.press("id:update-idle").unwrap();
+    app.wait_for_gone("id:about-update-status", Duration::from_secs(2))
+        .expect("Idle removes the status line");
 }
 
 /// The tag form's fields reserve the ring: on the Linux probe, Tab — not the

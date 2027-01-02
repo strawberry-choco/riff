@@ -41,6 +41,9 @@
 //!   band's opening write.
 //! - [`settings`] — the Settings page's signal-level operations: the
 //!   page-local transient clear and the page's glyph.
+//! - [`update_check`] — the Settings → About manual update-check trigger:
+//!   ignore presses while checking, mark `Checking` on the engine thread and
+//!   submit one request to the backend worker.
 //! - [`search`] — the Library search's signal-level write: the session query
 //!   and its render mirror, and the clear a navigation out of the filtered
 //!   listing runs.
@@ -71,6 +74,7 @@ pub mod smart_editor;
 pub mod sort;
 pub mod state;
 pub mod toasts;
+pub mod update_check;
 
 pub use duplicates::refresh_projection;
 pub use pump::install;

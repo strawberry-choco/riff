@@ -99,6 +99,11 @@ bgrt = { version = "0.9.1", default-features = false }
 notify = "9"
 notify-debouncer-full = "0.8"
 
+# Manual update check: one bounded HTTPS GET for `latest.json`. Default
+# features off (only rustls): no cookies, no compression, no proxy stack.
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
+serde_json = "1"
+
 # Windows volume observation (GetLogicalDriveStringsW and friends) and the
 # Windows console attach helper (AttachConsole and GetStdHandle); the
 # platform leaves are compiled out on other hosts.

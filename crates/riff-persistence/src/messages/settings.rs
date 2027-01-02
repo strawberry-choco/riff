@@ -44,6 +44,29 @@ key_enum! {
         AboutOffline => "settings.about.offline",
         /// The About page's local-first statement.
         AboutLocalFirst => "settings.about.local_first",
+        /// The About page's Updates card heading.
+        AboutUpdates => "settings.about.updates",
+        /// The About page's Check for updates action label.
+        AboutCheckUpdate => "settings.about.check_update",
+        /// The About page's in-flight update check status.
+        AboutChecking => "settings.about.checking",
+        /// The About page's Download update action label.
+        AboutDownloadUpdate => "settings.about.download_update",
+        /// The About page's download row explanation.
+        AboutDownloadHint => "settings.about.download_hint",
+        /// The About page's up-to-date status; `version` is the current build.
+        AboutUpToDate => "settings.about.up_to_date",
+        /// The About page's update-available status; `version` is the newer
+        /// release.
+        AboutUpdateAvailable => "settings.about.update_available",
+        /// The About page's status when the update check fails.
+        AboutCheckUnavailable => "settings.about.check_unavailable",
+        /// The About page's Links card heading.
+        AboutLinks => "settings.about.links",
+        /// The About page's homepage link label.
+        AboutHomepage => "settings.about.homepage",
+        /// The About page's repository link label.
+        AboutRepository => "settings.about.repository",
 
         /// The Library page's one-line blurb under its title.
         BlurbLibrary => "settings.blurb.library",

@@ -3553,6 +3553,19 @@ pub mod mocks {
         }
     }
 
+    /// An inert `UpdateChecks` for mock runtimes that never press the About
+    /// page's check button. The headless bridge test wires its own fake port
+    /// through the real worker channel instead.
+    pub struct NoopUpdateChecks;
+
+    impl riff_backend::app::update_check::UpdateChecks for NoopUpdateChecks {
+        fn request(&self) {}
+
+        fn poll(&self) -> Option<riff_backend::app::update_check::UpdateCheckOutcome> {
+            None
+        }
+    }
+
     /// A [`Fingerprints`](riff_backend::app::fingerprint_service::Fingerprints)
     /// that records every submission and serves scripted outcomes, so a probe
     /// can drive the Fingerprint Pass seam without a worker thread.
@@ -3878,6 +3891,7 @@ pub struct MockRuntime {
         Arc<dyn riff_backend::app::fidelity_inspect_service::FidelityInspectService>,
     pub covers: Box<dyn riff_library::app::cover_service::Covers>,
     pub thumbnail_cache: Arc<dyn riff_persistence::thumbnail::ThumbnailCache>,
+    pub update_checks: Box<dyn riff_backend::app::update_check::UpdateChecks>,
 }
 
 impl Default for MockRuntime {
@@ -3916,6 +3930,7 @@ impl Default for MockRuntime {
             fidelity_inspect: Arc::new(crate::mocks::NoopFidelityInspect),
             covers: Box::new(crate::mocks::RecordingCovers::new()),
             thumbnail_cache: Arc::new(riff_backend::app::StubThumbnailCache),
+            update_checks: Box::new(crate::mocks::NoopUpdateChecks),
         }
     }
 }
@@ -3961,6 +3976,7 @@ pub fn mock_runtime(overrides: MockRuntime) -> AppRuntime {
         fidelity_inspect,
         covers,
         thumbnail_cache,
+        update_checks,
     } = overrides;
     AppRuntime {
         playback,
@@ -3985,6 +4001,7 @@ pub fn mock_runtime(overrides: MockRuntime) -> AppRuntime {
         fidelity_inspect,
         covers,
         thumbnail_cache,
+        update_checks,
     }
 }
 

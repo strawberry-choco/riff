@@ -51,6 +51,10 @@ tracing = "0.1"
 # Threading / sync
 crossbeam-channel = "0.5"
 
+# Parsing and comparing the version in `latest.json` against the build's own
+# version for the manual update check.
+semver = "=1.0.28"
+
 [dev-dependencies]
 # The perf example builds synthetic fixtures and writes durable run records.
 tempfile = "3.8"

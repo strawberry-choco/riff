@@ -9,7 +9,7 @@
 //!
 //! The full runtime is [`AppRuntime::spawn`], and this module is the one
 //! place a CLI command spawns it. The shutdown contract lives here for one
-//! reason: a one-shot process that leaves thirteen worker threads running is
+//! reason: a one-shot process that leaves fourteen worker threads running is
 //! a bug whether the command succeeded or failed, so [`with_runtime`] runs
 //! [`RuntimeLifecycle::shutdown`] on the success path, the error path, and a
 //! panic alike.

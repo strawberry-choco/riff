@@ -493,6 +493,14 @@ jobs:
             cp "${asset}" "${alias_path}"
             assets+=("${asset}" "${alias_path}")
           done
+          # A static update manifest generated here, not built by the matrix,
+          # so it stays out of the `suffixes` existence check above. The
+          # manual update check in Settings → About fetches
+          # /releases/latest/download/latest.json, which the release CDN
+          # serves directly without any GitHub REST API call or rate limit.
+          version="${GITHUB_REF_NAME#v}"
+          printf '{ "version": "%s" }\n' "${version}" > release-assets/latest.json
+          assets+=("release-assets/latest.json")
           # Every tag push publishes a normal GitHub release.
           gh release create "${GITHUB_REF_NAME}" \
             --title "riff ${GITHUB_REF_NAME}" \

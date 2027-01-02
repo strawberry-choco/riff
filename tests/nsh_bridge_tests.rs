@@ -23,7 +23,8 @@
 //! regression gate; a write inside the borrow panics the engine thread and
 //! fails every test here).
 
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::{MockRuntime, mock_runtime};
@@ -39,10 +40,13 @@ use riff_backend::app::replaygain_pass::PassReport;
 use riff_backend::app::state::{LibrarySession, PlaybackQueue, PlaybackSession, PlaybackState};
 use riff_backend::app::store::{FidelityStore, LibraryCounts, LibraryMutationStore, StoreChanged};
 use riff_backend::app::transport::{ChannelTransport, Transport};
+use riff_backend::app::update_check::{UpdateCheck, UpdateCheckOutcome, run_update_check_worker};
 use riff_backend::app::views::SessionViews;
+use riff_backend::app::worker_channel::worker_channel;
 use riff_backend::domain::messages::{CommonKey, DetailMessage};
 use riff_backend::domain::{PlaybackCommand, Track, TrackId};
 use riff_gui_bridge::{UiModel, install};
+use riff_gui_model::UpdateCheckState;
 use riff_gui_screens::library::search;
 use riff_infra::store::SqliteStore;
 use riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
@@ -153,6 +157,76 @@ pub(crate) fn spawn_command_applier(
     });
 }
 
+/// One scripted reply for [`FakeUpdateCheck`].
+#[derive(Clone)]
+enum FakeReply {
+    /// The port settles with this outcome.
+    Outcome(UpdateCheckOutcome),
+    /// Simulates a timeout or transport error, which the production adapter
+    /// reduces to `Unavailable` (and debug-logs) before it reaches the port.
+    Timeout,
+}
+
+/// The headless test's fake `UpdateCheck` port.
+///
+/// Every `check()` call blocks on a gate until the test releases it, so the
+/// intermediate `Checking` state is deterministic to observe before the
+/// settled outcome reaches the pump. No network is ever touched.
+#[derive(Clone)]
+struct FakeUpdateCheck {
+    next: Arc<Mutex<FakeReply>>,
+    gate: Arc<(Mutex<bool>, Condvar)>,
+    calls: Arc<AtomicUsize>,
+    errors: Arc<AtomicUsize>,
+}
+
+impl FakeUpdateCheck {
+    fn new() -> Self {
+        Self {
+            next: Arc::new(Mutex::new(FakeReply::Outcome(UpdateCheckOutcome::UpToDate))),
+            gate: Arc::new((Mutex::new(false), Condvar::new())),
+            calls: Arc::new(AtomicUsize::new(0)),
+            errors: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    /// Script the next reply and close the gate so the next request parks in
+    /// `check()` until [`Self::release`].
+    fn arm(&self, reply: FakeReply) {
+        *self.next.lock_or_recover() = reply;
+        let (lock, _) = &*self.gate;
+        *lock.lock_or_recover() = false;
+    }
+
+    /// Open the gate so the parked `check()` call returns its scripted reply.
+    fn release(&self) {
+        let (lock, gate) = &*self.gate;
+        *lock.lock_or_recover() = true;
+        gate.notify_all();
+    }
+}
+
+impl UpdateCheck for FakeUpdateCheck {
+    fn check(&self) -> UpdateCheckOutcome {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let (lock, gate) = &*self.gate;
+        let mut released = lock.lock_or_recover();
+        while !*released {
+            released = gate
+                .wait(released)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        drop(released);
+        match &*self.next.lock_or_recover() {
+            FakeReply::Outcome(outcome) => outcome.clone(),
+            FakeReply::Timeout => {
+                self.errors.fetch_add(1, Ordering::SeqCst);
+                UpdateCheckOutcome::Unavailable
+            }
+        }
+    }
+}
+
 /// The test component: the mock runtime, the pump, and the readout-plus-
 /// triggers UI. Everything lives on the engine thread (nsh signals are
 /// `!Send`); the test thread asserts only through the screen.
@@ -255,6 +329,21 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let library = Arc::new(Mutex::new(LibrarySession::default()));
     let library_for_flag = Arc::clone(&library);
 
+    // The manual update check: the fake port runs on the real worker loop
+    // and channel the Composition Root wires, so the test drives the port →
+    // channel → pump path with no network. The gate makes `Checking`
+    // observable before the outcome is released.
+    let fake_update = FakeUpdateCheck::new();
+    let update_calls = Arc::clone(&fake_update.calls);
+    let update_errors = Arc::clone(&fake_update.errors);
+    let update_port: Box<dyn UpdateCheck> = Box::new(fake_update.clone());
+    let (update_checks, update_check_endpoint) = worker_channel::<(), UpdateCheckOutcome>();
+    let update_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let update_stop_worker = Arc::clone(&update_stop);
+    let _update_worker = std::thread::spawn(move || {
+        run_update_check_worker(update_port, update_check_endpoint, &update_stop_worker);
+    });
+
     let runtime = mock_runtime(MockRuntime {
         playback,
         library,
@@ -268,6 +357,7 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
         passes: Box::new(passes),
         fingerprints: Box::new(fingerprints),
         covers: Box::new(covers),
+        update_checks: Box::new(update_checks),
         ..Default::default()
     });
 
@@ -275,6 +365,13 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
     let model = stored(UiModel::new(runtime, None));
     install(model);
     let state = model.with(|m| m.signals());
+    let update_sig = state.update_check;
+    let update_model = model;
+    let update_arm_up_to_date = fake_update.clone();
+    let update_arm_available = fake_update.clone();
+    let update_arm_unavailable = fake_update.clone();
+    let update_arm_timeout = fake_update.clone();
+    let update_release = fake_update;
     let playback_sig = state.playback;
     let library_sig = state.library_revision;
     let playlist_sig = state.playlist_revision;
@@ -445,6 +542,29 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                 format!("fingerprint-progress {done}/{total}")
             })
             .test_id("fingerprint-progress"),
+        )
+        .child(
+            text(move || match update_sig.get() {
+                UpdateCheckState::Idle => "update Idle".to_owned(),
+                UpdateCheckState::Checking => "update Checking".to_owned(),
+                UpdateCheckState::UpToDate => "update UpToDate".to_owned(),
+                UpdateCheckState::Available { version } => format!("update Available {version}"),
+                UpdateCheckState::Unavailable => "update Unavailable".to_owned(),
+            })
+            .test_id("update-state"),
+        )
+        .child(
+            // Subscribes to the state signal so each transition re-runs this
+            // binding and reads the fake's atomics fresh.
+            text(move || {
+                let _ = update_sig.get();
+                format!(
+                    "update-calls {} update-errors {}",
+                    update_calls.load(Ordering::SeqCst),
+                    update_errors.load(Ordering::SeqCst),
+                )
+            })
+            .test_id("update-counts"),
         )
         .child(
             view()
@@ -747,6 +867,68 @@ pub(crate) fn BridgeProbeApp() -> impl IntoElement {
                             });
                         })
                         .child(text("FingerprintClearEmpty")),
+                )
+                .child(
+                    button()
+                        .test_id("update-arm-up-to-date")
+                        .on_press(move || {
+                            update_arm_up_to_date
+                                .arm(FakeReply::Outcome(UpdateCheckOutcome::UpToDate));
+                            riff_gui_bridge::update_check::request(update_model, state);
+                        })
+                        .child(text("UpdateUpToDate")),
+                )
+                .child(
+                    button()
+                        .test_id("update-arm-available")
+                        .on_press(move || {
+                            update_arm_available.arm(FakeReply::Outcome(
+                                UpdateCheckOutcome::Available {
+                                    version: "0.4.0".to_owned(),
+                                },
+                            ));
+                            riff_gui_bridge::update_check::request(update_model, state);
+                        })
+                        .child(text("UpdateAvailable")),
+                )
+                .child(
+                    button()
+                        .test_id("update-arm-unavailable")
+                        .on_press(move || {
+                            update_arm_unavailable
+                                .arm(FakeReply::Outcome(UpdateCheckOutcome::Unavailable));
+                            riff_gui_bridge::update_check::request(update_model, state);
+                        })
+                        .child(text("UpdateUnavailable")),
+                )
+                .child(
+                    button()
+                        .test_id("update-arm-timeout")
+                        .on_press(move || {
+                            update_arm_timeout.arm(FakeReply::Timeout);
+                            riff_gui_bridge::update_check::request(update_model, state);
+                        })
+                        .child(text("UpdateTimeout")),
+                )
+                .child(
+                    button()
+                        .test_id("update-check")
+                        .on_press(move || {
+                            riff_gui_bridge::update_check::request(update_model, state);
+                        })
+                        .child(text("UpdateCheck")),
+                )
+                .child(
+                    button()
+                        .test_id("update-release")
+                        .on_press(move || update_release.release())
+                        .child(text("UpdateRelease")),
+                )
+                .child(
+                    button()
+                        .test_id("update-settings-entered")
+                        .on_press(move || riff_gui_bridge::settings::entered(state))
+                        .child(text("UpdateSettingsEntered")),
                 ),
         )
 }
@@ -1131,6 +1313,71 @@ fn cancelled_and_failed_passes_warn_instead_of_reading_as_success() {
         .expect("failed pass warned");
     app.wait_for("text:/^pass ReplayGain pass: measured 1, skipped 0, failed 1: unreadable$/")
         .expect("failed inline status landed");
+}
+
+/// The manual update check drives `Idle -> Checking -> result` through the
+/// real worker channel and pump with a fake port: every settled outcome,
+/// a timeout/error reduced to `Unavailable`, the in-flight double-press
+/// guard, and the Settings-entry clear are all asserted from the readout.
+#[test]
+fn update_check_moves_idle_checking_result_through_the_pump() {
+    let mut app = start_probe();
+    app.wait_for("text:/^update Idle$/")
+        .expect("the About check starts idle");
+    app.wait_for("text:/^update-calls 0 update-errors 0$/")
+        .expect("no request yet");
+
+    // Up to date: the in-flight `Checking` state is observable while the
+    // fake port is parked, and a second press is ignored.
+    app.press("id:update-arm-up-to-date")
+        .expect("arm up-to-date");
+    app.wait_for("text:/^update Checking$/")
+        .expect("Checking while the check is in flight");
+    app.press("id:update-check")
+        .expect("second press while checking");
+    app.press("id:update-release").expect("release up-to-date");
+    app.wait_for("text:/^update UpToDate$/")
+        .expect("up-to-date outcome landed");
+    app.wait_for("text:/^update-calls 1 update-errors 0$/")
+        .expect("the in-flight press was ignored");
+    app.wait_for("text:/^no toasts$/")
+        .expect("the update check raises no toast");
+
+    // A newer version lands normalized on the state signal.
+    app.press("id:update-arm-available").expect("arm available");
+    app.wait_for("text:/^update Checking$/")
+        .expect("Checking for the second check");
+    app.press("id:update-release").expect("release available");
+    app.wait_for("text:/^update Available 0\\.4\\.0$/")
+        .expect("available outcome landed");
+
+    // A port-level failure maps to Unavailable.
+    app.press("id:update-arm-unavailable")
+        .expect("arm unavailable");
+    app.wait_for("text:/^update Checking$/")
+        .expect("Checking for the third check");
+    app.press("id:update-release").expect("release unavailable");
+    app.wait_for("text:/^update Unavailable$/")
+        .expect("unavailable outcome landed");
+
+    // A timeout/transport error is reduced to Unavailable too, and counted
+    // by the fake so the error path is distinct from the plain outcome.
+    app.press("id:update-arm-timeout").expect("arm timeout");
+    app.wait_for("text:/^update Checking$/")
+        .expect("Checking for the timeout check");
+    app.press("id:update-release").expect("release timeout");
+    app.wait_for("text:/^update Unavailable$/")
+        .expect("timeout outcome landed as unavailable");
+    app.wait_for("text:/^update-calls 4 update-errors 1$/")
+        .expect("four checks, one timeout error");
+    app.wait_for("text:/^no toasts$/")
+        .expect("no failure toast is ever raised");
+
+    // Leaving Settings clears the page-local state back to Idle.
+    app.press("id:update-settings-entered")
+        .expect("settings entered clears the state");
+    app.wait_for("text:/^update Idle$/")
+        .expect("update state cleared on Settings entry/leave");
 }
 
 #[test]

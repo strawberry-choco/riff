@@ -66,7 +66,9 @@ nsh-engine.workspace = true
 # `AppRuntime` from the Composition Root and reads the sessions, the event
 # inbox and the Cover service through it. The same single edge `riff-gui`
 # declares — no feature set to choose between.
-riff-backend = { path = "../riff-backend" }
+# The shipped app enables deep lossless verification so the Settings toggle is
+# functional; a build without the feature omits the deep phase and the toggle.
+riff-backend = { path = "../riff-backend", features = ["deep-fidelity"] }
 
 # The view vocabulary and the translation helpers: the view types the signals
 # carry, the covers View half, the Smart Playlist draft vocabulary and the

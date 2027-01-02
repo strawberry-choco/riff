@@ -289,7 +289,7 @@ const DATE_TIME: &[ValueWidget] = &[ValueWidget::DateTime];
 const YES_NO: &[ValueWidget] = &[ValueWidget::YesNo];
 
 /// Every Matchable Field's row, in [`MatchableField::ALL`]'s order.
-static FIELDS: [FieldSpec; 16] = [
+static FIELDS: [FieldSpec; 17] = [
     FieldSpec::row(
         MatchableField::Genre,
         "Genre",
@@ -414,6 +414,14 @@ static FIELDS: [FieldSpec; 16] = [
         MatchableField::Lossless,
         "Lossless",
         ModelKey::FieldLossless,
+        ValueType::YesNo,
+        YES_NO_COMPARISONS,
+        false,
+    ),
+    FieldSpec::row(
+        MatchableField::ContentLossless,
+        "Content lossless",
+        ModelKey::FieldContentLossless,
         ValueType::YesNo,
         YES_NO_COMPARISONS,
         false,

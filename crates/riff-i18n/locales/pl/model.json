@@ -8,6 +8,7 @@
   "model.field.album_artist": "Wykonawca albumu",
   "model.field.artist": "Wykonawca",
   "model.field.channels": "Kanały",
+  "model.field.content_lossless": "Treść bezstratna",
   "model.field.comment": "Komentarz",
   "model.field.composer": "Kompozytor",
   "model.field.date_added": "Data dodania",

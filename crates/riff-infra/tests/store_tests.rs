@@ -46,12 +46,16 @@ fn test_store_fresh_start_creates_file_and_applies_initial_migration_once() {
     //   + v32 (the Background load profile code)
     //   + v33 (the duplicate ignore-pair table) + v34 (the language preference)
     //   + v35 (the imported tag base and per-field tag edit override tables)
-    //   + v36 (the verbatim path normalization pending marker).
+    //   + v36 (the verbatim path normalization pending marker)
+    //   + v37 (the version-3 Fidelity Passport spectrum facts)
+    //   + v38 (the smart_rules field_id list widened by content_lossless)
+    //   + v39 (the deep-verification result columns on track_fidelity)
+    //   + v40 (the persisted deep-verification toggle).
     assert_eq!(
         applied.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40
         ]
     );
 }
@@ -104,12 +108,12 @@ fn test_store_double_apply_is_idempotent() {
             mapped.collect()
         })
         .expect("reading schema_migrations must work");
-    assert_eq!(rows.len(), 36, "no duplicate migration rows allowed");
+    assert_eq!(rows.len(), 40, "no duplicate migration rows allowed");
     assert_eq!(
         rows.iter().map(|(v, _)| *v).collect::<Vec<_>>(),
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40
         ]
     );
 
@@ -151,8 +155,9 @@ fn test_store_migration_010_drops_the_missing_artwork_strategy_column() {
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (10, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 29, 32, 34);
+                "DELETE FROM schema_migrations WHERE version IN (10, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 29, 32, 34, 39, 40);
                  ALTER TABLE app_settings DROP COLUMN language;
+                 ALTER TABLE app_settings DROP COLUMN fidelity_deep_verify;
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN appearance;
                  ALTER TABLE app_settings DROP COLUMN load_profile;
@@ -384,7 +389,7 @@ fn test_store_checksum_tamper_is_fatal() {
             )
             .expect("the tampered bookkeeping row must still be there");
     assert_eq!(
-        tampered, 36,
+        tampered, 40,
         "the store's own migration rows are untouched: nothing re-applied, nothing replaced"
     );
 }
@@ -904,8 +909,8 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
             })
             .expect("counting migration rows must work");
         assert_eq!(
-            count, 36,
-            "migration 026 is re-recorded beside 027 through 036, not duplicated"
+            count, 40,
+            "migration 026 is re-recorded beside 027 through 040, not duplicated"
         );
 
         // Both boolean columns are constrained to 0/1.
@@ -979,7 +984,7 @@ fn test_store_migration_026_adds_the_tool_layout_columns() {
                 })
             })
             .expect("reading the latest version must work");
-        assert_eq!(latest, 36, "036 is the latest recorded migration");
+        assert_eq!(latest, 40, "040 is the latest recorded migration");
     }
 }
 
@@ -1072,8 +1077,8 @@ fn test_store_migration_032_adds_the_load_profile_column() {
             })
             .expect("counting migration rows must work");
         assert_eq!(
-            count, 36,
-            "migration 032 is recorded beside 033 through 036 and every earlier migration, not duplicated"
+            count, 40,
+            "migration 032 is recorded beside 033 through 040 and every earlier migration, not duplicated"
         );
 
         // The column default survives in the schema, not just in the row.
@@ -1417,8 +1422,9 @@ fn test_store_migration_023_replaces_high_contrast_with_the_appearance_mode() {
         store
             .with_connection(|conn| {
                 conn.execute_batch(
-                    "DELETE FROM schema_migrations WHERE version IN (23, 26, 27, 28, 29, 32, 34);
+                    "DELETE FROM schema_migrations WHERE version IN (23, 26, 27, 28, 29, 32, 34, 39, 40);
                  ALTER TABLE app_settings DROP COLUMN language;
+                 ALTER TABLE app_settings DROP COLUMN fidelity_deep_verify;
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN appearance;
                  ALTER TABLE app_settings DROP COLUMN load_profile;
@@ -1516,8 +1522,9 @@ fn test_store_migration_012_drops_the_browser_layout_column() {
     store
         .with_connection(|conn| {
             conn.execute_batch(
-                "DELETE FROM schema_migrations WHERE version IN (12, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 29, 32, 34);
+                "DELETE FROM schema_migrations WHERE version IN (12, 13, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 29, 32, 34, 39, 40);
                  ALTER TABLE app_settings DROP COLUMN language;
+                 ALTER TABLE app_settings DROP COLUMN fidelity_deep_verify;
                  DROP TABLE track_fidelity;
                  ALTER TABLE app_settings DROP COLUMN appearance;
                  ALTER TABLE app_settings DROP COLUMN load_profile;
@@ -8600,6 +8607,81 @@ pub(crate) mod rules_reference {
         pub offset_seconds: i64,
     }
 
+    /// What the walk knows about a Track's Fidelity Passport — the one field
+    /// that is not a tag and so cannot be answered off the `Track` alone.
+    ///
+    /// The store answers Content lossless with one correlated `EXISTS` over
+    /// `track_fidelity`; this restates that predicate in Rust, without sharing
+    /// a line of it: the row must be the Track's own, at the current analysis
+    /// version, Ready or Silent, with a lossless codec and no provenance
+    /// finding bit set. The two sides meeting only in the answer is what makes
+    /// a mutation of either redden the matrix.
+    pub struct Passports {
+        by_path: std::collections::BTreeMap<String, Passport>,
+    }
+
+    impl Passports {
+        /// No Track has a Passport: every Content lossless answer is *no*, and
+        /// every `is not` sweeps the Track up.
+        pub fn none() -> Self {
+            Self {
+                by_path: std::collections::BTreeMap::new(),
+            }
+        }
+
+        /// The oracle a store's own `track_fidelity` rows answer with.
+        pub fn from_store(store: &SqliteStore) -> Self {
+            let rows: Vec<(String, Passport)> = store
+                .with_connection(|conn| {
+                    let mut stmt = conn.prepare(
+                        "SELECT path, analysis_version, status, codec_lossless, finding_mask \
+                         FROM track_fidelity",
+                    )?;
+                    let rows = stmt.query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            Passport {
+                                analysis_version: row.get::<_, i64>(1)?,
+                                status: row.get::<_, String>(2)?,
+                                codec_lossless: row.get::<_, Option<i64>>(3)?,
+                                finding_mask: row.get::<_, i64>(4)?,
+                            },
+                        ))
+                    })?;
+                    rows.collect()
+                })
+                .expect("reading track_fidelity works");
+            Self {
+                by_path: rows.into_iter().collect(),
+            }
+        }
+
+        /// The Content lossless answer for one Track, spelled the way the
+        /// predicate is: a current-version row in a judging status, with a
+        /// lossless codec and no provenance bit set. A Track with no row is
+        /// *no*, never unknown.
+        fn is_content_lossless(&self, track: &Track) -> bool {
+            let Some(passport) = self.by_path.get(&track.id.0) else {
+                return false;
+            };
+            passport.analysis_version
+                == i64::from(riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION)
+                && matches!(passport.status.as_str(), "ready" | "silent")
+                && passport.codec_lossless == Some(1)
+                && (u64::try_from(passport.finding_mask).unwrap_or(0)
+                    & riff_library::app::fidelity::PROVENANCE_FINDING_BITS)
+                    == 0
+        }
+    }
+
+    /// One stored `track_fidelity` row, as the walk reads it.
+    struct Passport {
+        analysis_version: i64,
+        status: String,
+        codec_lossless: Option<i64>,
+        finding_mask: i64,
+    }
+
     /// What one field holds for one Track, in the unit the Rule speaks. The
     /// mapping from a stored id to a Track fact is spelled out here by hand,
     /// in this module's own order, because sharing the compiler's column table
@@ -8636,7 +8718,13 @@ pub(crate) mod rules_reference {
     }
 
     /// What one field id holds for one Track.
-    fn held<'a>(field_id: &str, track: &'a Track) -> Held<'a> {
+    ///
+    /// `passports` answers the one field that is not a tag: Content lossless
+    /// asks about a Fidelity Passport row rather than about a column of
+    /// `tracks`. The caller supplies the answers so the walk stays a pure
+    /// function of its inputs, and the oracle below restates the predicate in
+    /// Rust without sharing a line of SQL with the compiler.
+    fn held<'a>(field_id: &str, track: &'a Track, passports: &Passports) -> Held<'a> {
         let metadata = &track.metadata;
         match field_id {
             "genre" => Held::Set(metadata.genre.as_deref()),
@@ -8670,6 +8758,11 @@ pub(crate) mod rules_reference {
                     .iter()
                     .any(|format| track.id.0.to_lowercase().ends_with(&format!(".{format}"))),
             ),
+            // A Fidelity Passport question, not a tag: whether the Track's
+            // current Passport judges its content lossless. The answer comes
+            // from the caller's oracle, so the walk stays a pure function of
+            // its inputs and shares no line of SQL with the compiler.
+            "content_lossless" => Held::Flag(passports.is_content_lossless(track)),
             _ => Held::Unreadable,
         }
     }
@@ -8684,6 +8777,7 @@ pub(crate) mod rules_reference {
         value: Option<&RuleValue>,
         track: &Track,
         clock: &Clock,
+        passports: &Passports,
     ) -> Option<bool> {
         let field = MatchableField::from_stored_id(field_id)?;
         let comparison = riff_persistence::rule::Comparison::from_stored_id(operator_id)?;
@@ -8691,7 +8785,7 @@ pub(crate) mod rules_reference {
         if !row.permits(comparison) {
             return None;
         }
-        let held = held(field_id, track);
+        let held = held(field_id, track, passports);
         if matches!(held, Held::Unreadable) {
             return None;
         }
@@ -8804,7 +8898,12 @@ pub(crate) mod rules_reference {
     }
 
     /// One Box, and everything under it, answered for one Track.
-    fn answers(tree: &RuleTree, track: &Track, clock: &Clock) -> Option<bool> {
+    fn answers(
+        tree: &RuleTree,
+        track: &Track,
+        clock: &Clock,
+        passports: &Passports,
+    ) -> Option<bool> {
         match tree {
             RuleTree::Rule {
                 field_id,
@@ -8812,7 +8911,14 @@ pub(crate) mod rules_reference {
                 negated,
                 value,
             } => {
-                let answer = leaf(field_id, operator_id, value.as_ref(), track, clock)?;
+                let answer = leaf(
+                    field_id,
+                    operator_id,
+                    value.as_ref(),
+                    track,
+                    clock,
+                    passports,
+                )?;
                 Some(if *negated { !answer } else { answer })
             }
             RuleTree::Box { combine, children } => {
@@ -8822,7 +8928,7 @@ pub(crate) mod rules_reference {
                 }
                 let mut arms = Vec::with_capacity(children.len());
                 for child in children {
-                    arms.push(answers(child, track, clock)?);
+                    arms.push(answers(child, track, clock, passports)?);
                 }
                 Some(match combine {
                     Combine::All => arms.iter().all(|arm| *arm),
@@ -8834,7 +8940,7 @@ pub(crate) mod rules_reference {
 
     /// Whether this walk can read the whole tree — the reference's own share of
     /// the refusal the compiler makes before producing SQL.
-    pub fn can_read(tree: &RuleTree, clock: &Clock) -> bool {
+    pub fn can_read(tree: &RuleTree, clock: &Clock, passports: &Passports) -> bool {
         // Any Track will do: readability is a question about the tree, not the
         // row, and the leaf walk answers both at once.
         let probe = Track {
@@ -8850,7 +8956,7 @@ pub(crate) mod rules_reference {
             favorite: false,
             search_text: String::new(),
         };
-        answers(tree, &probe, clock).is_some()
+        answers(tree, &probe, clock, passports).is_some()
     }
 
     /// Every Track the tree matches, in the store's canonical flat order (path
@@ -8860,11 +8966,12 @@ pub(crate) mod rules_reference {
         tree: &RuleTree,
         needle: Option<&str>,
         clock: &Clock,
+        passports: &Passports,
     ) -> Vec<TrackId> {
         let mut ids: Vec<TrackId> = tracks
             .iter()
             .filter(|track| {
-                answers(tree, track, clock)
+                answers(tree, track, clock, passports)
                     .expect("the tree must be readable before its answer is asked for")
                 // The needle is ANDed with the tree, never chosen against it.
                 && track
@@ -9131,9 +9238,9 @@ fn probe(field: MatchableField, comparison: Comparison) -> Option<RuleValue> {
             C::Before | C::After => boundary(civil(2024, 6, 2, 0, 0, 0)),
             _ => None,
         },
-        // Both flag fields are probed with "yes", and the matrix asks each one
+        // All flag fields are probed with "yes", and the matrix asks each one
         // negated as well, which is the other side.
-        F::Favorite | F::Lossless => match comparison {
+        F::Favorite | F::Lossless | F::ContentLossless => match comparison {
             C::Is => yes(true),
             _ => None,
         },
@@ -9194,7 +9301,13 @@ pub(crate) fn assert_rule_membership(
     clock: &rules_reference::Clock,
     why: &str,
 ) {
-    let expected = rules_reference::matches(tracks, tree, needle_text, clock);
+    let expected = rules_reference::matches(
+        tracks,
+        tree,
+        needle_text,
+        clock,
+        &rules_reference::Passports::from_store(store),
+    );
     assert_eq!(
         rule_window(store, tree, needle_text),
         expected,
@@ -9235,7 +9348,11 @@ fn test_every_field_and_comparison_the_catalog_permits_matches_the_reference() {
                     rule(field, *comparison, value.clone())
                 };
                 assert!(
-                    rules_reference::can_read(&tree, &clock),
+                    rules_reference::can_read(
+                        &tree,
+                        &clock,
+                        &rules_reference::Passports::from_store(&store)
+                    ),
                     "a case the catalog permits must be readable by both sides: {tree:?}"
                 );
                 let polarity = if negated { "is not" } else { "is" };
@@ -9699,6 +9816,266 @@ fn test_lossless_is_a_case_insensitive_suffix_match_on_the_stored_path() {
     );
 }
 
+/// One Fidelity Passport row written straight into `track_fidelity`, for the
+/// Content lossless predicate to read. The predicate reads exactly the
+/// columns written here, so seeding them directly is the whole input.
+fn seed_passport(
+    store: &SqliteStore,
+    path: &str,
+    analysis_version: u32,
+    status: &str,
+    codec_lossless: Option<i64>,
+    finding_mask: i64,
+) {
+    store
+        .with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO track_fidelity(path, analysis_version, source_len, \
+                    source_mtime_nanos, status, error, codec, codec_lossless, \
+                    computed_at_nanos, finding_mask) \
+                 VALUES (?1, ?2, 10, 20, ?3, NULL, NULL, ?4, 30, ?5)",
+                rusqlite::params![
+                    path,
+                    i64::from(analysis_version),
+                    status,
+                    codec_lossless,
+                    finding_mask
+                ],
+            )
+        })
+        .expect("seeding a Fidelity Passport must work");
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one test walks every status, version, codec and provenance-bit case"
+)]
+fn test_content_lossless_reads_the_current_version_passport() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("riff.sqlite3");
+    let (store, tracks) = seeded_rules_store(&db_path);
+    let clock = rule_clock(&store);
+    let current = riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
+
+    // Every fixture starts with no Passport: a Track with none must not match,
+    // and `is not` must sweep it up.
+    let lossless = rule(MatchableField::ContentLossless, Comparison::Is, yes(true));
+    assert!(
+        rule_window(&store, &lossless, None).is_empty(),
+        "no Track has a Passport yet, so none is content lossless"
+    );
+    let not_lossless = rule_not(MatchableField::ContentLossless, Comparison::Is, yes(true));
+    assert_eq!(
+        rule_window(&store, &not_lossless, None).len(),
+        tracks.len(),
+        "a Track with no Passport answers *no* and is swept up by `is not` — the \
+         two-valued promise, not SQL's NULL semantics"
+    );
+
+    // A clean current-version lossless Passport matches; a Silent one does too.
+    seed_passport(&store, "r:\\rules\\one.flac", current, "ready", Some(1), 0);
+    seed_passport(&store, "r:\\rules\\two.wav", current, "silent", Some(1), 0);
+    // A stale version is unanalyzed, so it does not match.
+    seed_passport(
+        &store,
+        "r:\\rules\\three.mp3",
+        current - 1,
+        "ready",
+        Some(1),
+        0,
+    );
+    // A Failed row measured nothing, so it does not match.
+    seed_passport(
+        &store,
+        "r:\\rules\\seven.mp3",
+        current,
+        "failed",
+        Some(1),
+        1 << 6,
+    );
+    // A lossy codec does not match even when everything else is clean.
+    seed_passport(&store, "r:\\rules\\four.m4a", current, "ready", Some(0), 0);
+    // Each provenance bit (transcode 3, upscale 4, inflated 5, narrow band 7,
+    // mixed sources 8) breaks the match on its own.
+    for (path, bit) in [
+        ("r:\\rules\\eight.mp3", 3),
+        ("r:\\rules\\nine.mp3", 4),
+        ("r:\\rules\\ten.mp3", 5),
+        ("r:\\rules\\eleven.mp3", 7),
+        ("r:\\rules\\quote.mp3", 8),
+    ] {
+        seed_passport(&store, path, current, "ready", Some(1), 1 << bit);
+    }
+    // Direct measurements (clipped 0, integrity 1, truncated 2) are not
+    // provenance: a clipped lossless file is still lossless content.
+    seed_passport(
+        &store,
+        "r:\\rules\\five.FLAC",
+        current,
+        "ready",
+        Some(1),
+        1 << 0,
+    );
+    seed_passport(
+        &store,
+        "r:\\rules\\oddball.mp3",
+        current,
+        "ready",
+        Some(1),
+        1 << 1,
+    );
+    seed_passport(
+        &store,
+        "r:\\rules\\recent.mp3",
+        current,
+        "ready",
+        Some(1),
+        1 << 2,
+    );
+    // A combined direct-measurement mask is still clean of provenance bits.
+    seed_passport(
+        &store,
+        "r:\\rules\\aged.mp3",
+        current,
+        "ready",
+        Some(1),
+        (1 << 0) | (1 << 1) | (1 << 2),
+    );
+
+    assert_rule_membership(
+        &store,
+        &tracks,
+        &lossless,
+        None,
+        &clock,
+        "content lossless is yes",
+    );
+    assert_eq!(
+        rule_window(&store, &lossless, None)
+            .iter()
+            .map(rule_name)
+            .collect::<Vec<_>>(),
+        vec![
+            "aged.mp3",
+            "five.FLAC",
+            "oddball.mp3",
+            "one.flac",
+            "recent.mp3",
+            "two.wav"
+        ],
+        "only the current-version Ready/Silent lossless-codec Passports with no \
+         provenance bit set match: direct measurements (clipped, integrity, \
+         truncated) leave the match alone"
+    );
+
+    // `is not` is the two-valued inverse: every Track the positive side
+    // rejects — including the ones with no Passport at all — comes back.
+    assert_rule_membership(
+        &store,
+        &tracks,
+        &not_lossless,
+        None,
+        &clock,
+        "content lossless is not",
+    );
+    let matched: std::collections::BTreeSet<String> = rule_window(&store, &lossless, None)
+        .iter()
+        .map(|id| rule_name(id).to_string())
+        .collect();
+    let swept: std::collections::BTreeSet<String> = rule_window(&store, &not_lossless, None)
+        .iter()
+        .map(|id| rule_name(id).to_string())
+        .collect();
+    assert_eq!(
+        matched.len() + swept.len(),
+        tracks.len(),
+        "the two answers partition the Library: a Track is content lossless or it is not"
+    );
+    assert!(matched.is_disjoint(&swept), "no Track may answer both");
+    assert!(
+        swept.contains("six") && swept.contains("three.mp3") && swept.contains("four.m4a"),
+        "a Track with no Passport (`six`), a stale-version row (`three.mp3`) and a \
+         lossy codec (`four.m4a`) all answer *no* on the positive side and are swept \
+         up by `is not`: {swept:?}"
+    );
+
+    // `is no` is the same question as `is not yes`, two-valued too.
+    let is_no = rule(MatchableField::ContentLossless, Comparison::Is, yes(false));
+    assert_rule_membership(
+        &store,
+        &tracks,
+        &is_no,
+        None,
+        &clock,
+        "content lossless is no",
+    );
+    assert_eq!(
+        rule_window(&store, &is_no, None),
+        rule_window(&store, &not_lossless, None),
+        "`is no` and `is not yes` are one answer"
+    );
+}
+
+#[test]
+fn test_content_lossless_leaves_the_suffix_lossless_field_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("riff.sqlite3");
+    let (store, tracks) = seeded_rules_store(&db_path);
+    let clock = rule_clock(&store);
+    let current = riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION;
+
+    // Every Passport is clean and current: the suffix field and the content
+    // field must disagree only where the suffix is wrong about the content
+    // (a `.m4a` holding lossless audio, a `.flac` whose Passport says lossy).
+    for track in &tracks {
+        let lossless_codec = match rule_name(&track.id) {
+            // The suffix-based field calls these lossless; give them a
+            // lossless Passport so both answers agree on the file.
+            "one.flac" | "two.wav" | "five.FLAC" => Some(1),
+            _ => Some(0),
+        };
+        seed_passport(&store, &track.id.0, current, "ready", lossless_codec, 0);
+    }
+
+    let suffix_lossless = rule(MatchableField::Lossless, Comparison::Is, yes(true));
+    assert_rule_membership(
+        &store,
+        &tracks,
+        &suffix_lossless,
+        None,
+        &clock,
+        "lossless is yes",
+    );
+    assert_eq!(
+        rule_window(&store, &suffix_lossless, None)
+            .iter()
+            .map(rule_name)
+            .collect::<Vec<_>>(),
+        vec!["five.FLAC", "one.flac", "two.wav"],
+        "the existing Lossless field keeps its suffix-based membership: `.m4a` \
+         stays lossy, `.FLAC` stays lossless, and no Passport row moves it"
+    );
+
+    let content_lossless = rule(MatchableField::ContentLossless, Comparison::Is, yes(true));
+    assert_rule_membership(
+        &store,
+        &tracks,
+        &content_lossless,
+        None,
+        &clock,
+        "content lossless is yes",
+    );
+    assert_eq!(
+        rule_window(&store, &content_lossless, None)
+            .iter()
+            .map(rule_name)
+            .collect::<Vec<_>>(),
+        vec!["five.FLAC", "one.flac", "two.wav"],
+        "the content field agrees with the suffix field only where the Passport \
+         says the same thing"
+    );
+}
 #[test]
 fn test_non_latin_tags_do_not_fold_case_and_that_is_pinned() {
     let dir = tempfile::tempdir().unwrap();
@@ -9867,7 +10244,13 @@ fn test_the_needle_is_anded_inside_the_read_and_paging_never_repeats_or_skips() 
 
     // The paged contract: a disjoint, correctly ordered slice and one total.
     let lossy = rule(MatchableField::Lossless, Comparison::Is, yes(false));
-    let full = rules_reference::matches(&tracks, &lossy, None, &clock);
+    let full = rules_reference::matches(
+        &tracks,
+        &lossy,
+        None,
+        &clock,
+        &rules_reference::Passports::from_store(&store),
+    );
     assert_eq!(full.len(), 12, "twelve of the fifteen are not lossless");
     for order in [TrackListOrder::PathAsc, TrackListOrder::TitleAsc] {
         let mut seen = Vec::new();
@@ -10268,7 +10651,11 @@ fn test_an_unreadable_tree_is_refused_with_a_reason_and_never_as_an_empty_page()
             "{why}: the reason carries the offender's own id: {reason}"
         );
         assert!(
-            !rules_reference::can_read(&tree, &clock),
+            !rules_reference::can_read(
+                &tree,
+                &clock,
+                &rules_reference::Passports::from_store(&store)
+            ),
             "{why}: the independent walk refuses the same tree, so the store is not \
              refusing alone by accident"
         );
@@ -12452,7 +12839,7 @@ fn opening_a_pre_25_store_converts_to_incremental_auto_vacuum_once() {
         .expect("reading schema_migrations");
     assert_eq!(
         versions.last(),
-        Some(&36),
+        Some(&40),
         "the latest migration applies before the conversion in the same open"
     );
     let library_paths: Vec<String> = store
@@ -12991,6 +13378,15 @@ mod library_path_record_and_path_key_tests {
                      DROP TABLE track_source_tags;
                      ALTER TABLE app_settings DROP COLUMN load_profile;
                      ALTER TABLE app_settings DROP COLUMN language;
+                     ALTER TABLE app_settings DROP COLUMN fidelity_deep_verify;
+                     ALTER TABLE track_fidelity DROP COLUMN cutoff_hz;
+                     ALTER TABLE track_fidelity DROP COLUMN cutoff_stability_share;
+                     ALTER TABLE track_fidelity DROP COLUMN cutoff_spread_khz;
+                     ALTER TABLE track_fidelity DROP COLUMN spectral_hole_density;
+                     ALTER TABLE track_fidelity DROP COLUMN resample_fingerprint;
+                     ALTER TABLE track_fidelity DROP COLUMN deep_outcome;
+                     ALTER TABLE track_fidelity DROP COLUMN deep_version;
+                     ALTER TABLE track_fidelity DROP COLUMN deep_scanned_at_nanos;
                      DELETE FROM schema_migrations WHERE version >= 30;",
                 )
             })
@@ -14437,6 +14833,11 @@ fn the_flagged_page_shows_the_edited_title() {
         bandwidth_hz: Some(20_000.0),
         edge_db_per_octave: Some(6.0),
         dead_zone_share: Some(0.1),
+        cutoff_hz: None,
+        cutoff_stability_share: None,
+        cutoff_spread_khz: None,
+        spectral_hole_density: None,
+        resample_fingerprint: None,
         effective_bit_depth: Some(16),
         expected_frames: Some(1_000),
         decoded_frames: 1_000,
@@ -14452,18 +14853,17 @@ fn the_flagged_page_shows_the_edited_title() {
         facts: Some(facts),
         computed_at_nanos: 77,
         finding_mask: 1,
+        deep_outcome: None,
+        deep_version: None,
+        deep_scanned_at_nanos: None,
     };
     store
         .upsert_fidelity_batch(std::slice::from_ref(&row))
         .expect("the fidelity row lands");
 
     let before = store
-        .flagged_page(
-            riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION,
-            0,
-            10,
-        )
-        .expect("flagged page reads");
+        .flagged_rows(riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION)
+        .expect("flagged rows reads");
     assert_eq!(before.len(), 1);
     assert_eq!(before[0].track.metadata.title.as_deref(), Some("Old Title"));
 
@@ -14476,12 +14876,8 @@ fn the_flagged_page_shows_the_edited_title() {
         .expect("edit applies");
 
     let after = store
-        .flagged_page(
-            riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION,
-            0,
-            10,
-        )
-        .expect("flagged page reads");
+        .flagged_rows(riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION)
+        .expect("flagged rows reads");
     assert_eq!(after.len(), 1);
     assert_eq!(
         after[0].track.metadata.title.as_deref(),

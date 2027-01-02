@@ -833,6 +833,11 @@ mod tests {
             bandwidth_hz: Some(20_000.0),
             edge_db_per_octave: Some(120.0),
             dead_zone_share: Some(0.0),
+            cutoff_hz: Some(22_050.0),
+            cutoff_stability_share: Some(0.95),
+            cutoff_spread_khz: Some(0.4),
+            spectral_hole_density: Some(0.0),
+            resample_fingerprint: None,
             effective_bit_depth: Some(16),
             expected_frames: Some(441_000),
             decoded_frames: 441_000,
@@ -869,6 +874,8 @@ mod tests {
                 fidelity_store: Box::new(StubFidelityStore::default()),
                 root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
                 work_budget: budget,
+
+                deep_scanner: None,
             },
             PassServiceLevers::new(Arc::clone(&stop), progress, CancelToken::new()),
         );
@@ -1745,10 +1752,25 @@ mod tests {
         let (analyzer, calls) = ImmediateFidelityAnalyzer::new();
         let (service, stop, handle) =
             spawn_fidelity_on(budget, Box::new(analyzer), Box::new(library_of(3)));
-        service.submit(FidelityCommand::LibraryWide { force: false });
+        service.submit(FidelityCommand::LibraryWide {
+            force: false,
+            deep_verify: false,
+        });
+        // Wait until the worker is actually inside the pass: it calls
+        // `progress(0, total)` before blocking on the zero-permit budget, so
+        // `(0, 3)` proves the stop lever will land on the permit wait rather
+        // than on a worker that has not yet picked the command up (which
+        // would settle without publishing a report).
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !service.is_running() {
-            assert!(Instant::now() < deadline, "the pass is running");
+        loop {
+            let observed = service.poll_progress();
+            if observed == (0, 3) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the pass never reached the permit wait; last progress {observed:?}"
+            );
             thread::sleep(Duration::from_millis(2));
         }
         thread::sleep(Duration::from_millis(50));
@@ -1859,7 +1881,10 @@ mod tests {
         let (analyzer, entered_rx, release_tx) = gated_fidelity_analyzer(&["music/t00.flac"]);
         let (service, stop, handle) =
             spawn_fidelity_on(serial_budget(), Box::new(analyzer), Box::new(library_of(4)));
-        service.submit(FidelityCommand::LibraryWide { force: false });
+        service.submit(FidelityCommand::LibraryWide {
+            force: false,
+            deep_verify: false,
+        });
         expect_entered(&entered_rx, "music/t00.flac");
 
         for id in ["music/t01.flac", "music/t02.flac", "music/t03.flac"] {
@@ -1945,7 +1970,10 @@ mod tests {
             }),
             Box::new(library_of(1)),
         );
-        fid_service.submit(FidelityCommand::LibraryWide { force: false });
+        fid_service.submit(FidelityCommand::LibraryWide {
+            force: false,
+            deep_verify: false,
+        });
         expect_entered(&fid_entered_rx, "music/t00.flac");
 
         let (fp_entered_tx, fp_entered_rx) = unbounded();

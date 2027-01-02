@@ -16,6 +16,7 @@
 //! its first kind word.
 
 use nsh_core::prelude::*;
+use riff_backend::app::MutexExt;
 use riff_backend::app::fidelity_pass::FidelityCommand;
 use riff_backend::app::store::{FidelityCoverage, FidelityStatus, FlaggedTrack};
 use riff_backend::domain::messages::{FidelityKey, Key, LibraryKey, ModelKey};
@@ -291,6 +292,8 @@ fn flagged_kind_word(entry: &FlaggedTrack) -> Option<String> {
         4 => FidelityKey::FindingKindPossibleUpscale,
         5 => FidelityKey::FindingKindPossibleInflatedBitDepth,
         6 => FidelityKey::FindingKindUnreadable,
+        7 => FidelityKey::FindingKindPossibleNarrowBand,
+        8 => FidelityKey::FindingKindPossibleMixedSources,
         _ => return None,
     };
     Some(tr(key))
@@ -300,7 +303,9 @@ fn flagged_kind_word(entry: &FlaggedTrack) -> Option<String> {
 pub(crate) fn start_pass(model: Stored<UiModel>, state: UiState) {
     let force = state.fidelity_force.get_untracked();
     model.with(|m| {
-        m.rt.fidelity.submit(FidelityCommand::LibraryWide { force });
+        let deep_verify = m.rt.library.lock_or_recover().fidelity_prefs.deep_verify;
+        m.rt.fidelity
+            .submit(FidelityCommand::LibraryWide { force, deep_verify });
     });
 }
 

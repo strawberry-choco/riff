@@ -464,6 +464,7 @@ fn flagged(views: &mut SessionViews) -> Report {
                 status: row.status,
                 error: row.error.clone(),
                 finding_mask: row.finding_mask,
+                cutoff_hz: row.cutoff_hz,
             });
         }
     }
@@ -586,11 +587,30 @@ fn finding_parts(finding: &Finding) -> (&'static str, String) {
             format!("{decoded_frames} of {expected_frames} declared frames decoded"),
         ),
         Finding::PossibleTranscode {
+            sources,
             cutoff_hz,
             edge_db_per_octave,
         } => (
             "PossibleTranscode",
-            format!("spectrum stops at {cutoff_hz:.0} Hz ({edge_db_per_octave:.1} dB/oct)"),
+            match sources {
+                riff_backend::app::fidelity::TranscodeSource::Deep => {
+                    "deep verification found lossy-encoding evidence".to_string()
+                }
+                riff_backend::app::fidelity::TranscodeSource::SpectrumAndDeep => format!(
+                    "spectrum stops at {:.0} Hz ({:.1} dB/oct) and deep verification found lossy-encoding evidence",
+                    cutoff_hz.unwrap_or_default(),
+                    edge_db_per_octave.unwrap_or_default()
+                ),
+                riff_backend::app::fidelity::TranscodeSource::Spectrum => format!(
+                    "spectrum stops at {:.0} Hz ({:.1} dB/oct)",
+                    cutoff_hz.unwrap_or_default(),
+                    edge_db_per_octave.unwrap_or_default()
+                ),
+            },
+        ),
+        Finding::PossibleMixedSources => (
+            "PossibleMixedSources",
+            "deep verification found lossy and lossless content in one file".to_string(),
         ),
         Finding::PossibleUpscale {
             bandwidth_hz,
@@ -598,6 +618,20 @@ fn finding_parts(finding: &Finding) -> (&'static str, String) {
         } => (
             "PossibleUpscale",
             format!("bandwidth {bandwidth_hz:.0} Hz at a {sample_rate} Hz sample rate"),
+        ),
+        Finding::PossibleNarrowBand { cutoff_hz, reason } => (
+            "PossibleNarrowBand",
+            format!(
+                "spectrum narrows at {cutoff_hz:.0} Hz ({})",
+                match reason {
+                    riff_backend::app::fidelity::NarrowBandReason::AmbiguityBand => {
+                        "ambiguity band"
+                    }
+                    riff_backend::app::fidelity::NarrowBandReason::NarrowedWithoutStableSteepWall => {
+                        "narrowed without a stable steep wall"
+                    }
+                }
+            ),
         ),
         Finding::PossibleInflatedBitDepth {
             declared_bits,
@@ -628,6 +662,13 @@ fn facts_json(facts: &FidelityFacts) -> serde_json::Value {
         "bandwidth_hz": facts.bandwidth_hz,
         "edge_db_per_octave": facts.edge_db_per_octave,
         "dead_zone_share": facts.dead_zone_share,
+        "cutoff_hz": facts.cutoff_hz,
+        "cutoff_stability_share": facts.cutoff_stability_share,
+        "cutoff_spread_khz": facts.cutoff_spread_khz,
+        "spectral_hole_density": facts.spectral_hole_density,
+        "resample_fingerprint": facts
+            .resample_fingerprint
+            .map(riff_backend::app::store::ResampleFingerprint::as_str),
         "effective_bit_depth": facts.effective_bit_depth,
         "expected_frames": facts.expected_frames,
         "decoded_frames": facts.decoded_frames,

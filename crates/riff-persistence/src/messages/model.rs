@@ -211,6 +211,8 @@ key_enum! {
         FieldChannels => "model.field.channels",
         /// The matchable field Lossless.
         FieldLossless => "model.field.lossless",
+        /// The matchable field Content lossless.
+        FieldContentLossless => "model.field.content_lossless",
         /// The catalog row for a field with no answer.
         FieldUnanswered => "model.field.unanswered",
 

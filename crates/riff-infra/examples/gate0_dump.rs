@@ -60,6 +60,8 @@ fn dump() {
                     status: analysis.status,
                     facts: Some(&analysis.facts),
                     error: None,
+
+                    deep_outcome: None,
                 };
                 let facts = &analysis.facts;
                 json!({
@@ -81,6 +83,13 @@ fn dump() {
                     "bandwidth_hz": facts.bandwidth_hz,
                     "edge_db_per_octave": facts.edge_db_per_octave,
                     "dead_zone_share": facts.dead_zone_share,
+                    "cutoff_hz": facts.cutoff_hz,
+                    "cutoff_stability_share": facts.cutoff_stability_share,
+                    "cutoff_spread_khz": facts.cutoff_spread_khz,
+                    "spectral_hole_density": facts.spectral_hole_density,
+                    "resample_fingerprint": facts
+                        .resample_fingerprint
+                        .map(riff_persistence::fidelity::ResampleFingerprint::as_str),
                     "effective_bit_depth": facts.effective_bit_depth,
                     "expected_frames": facts.expected_frames,
                     "decoded_frames": facts.decoded_frames,
@@ -100,6 +109,8 @@ fn dump() {
                     status: FidelityStatus::Failed,
                     facts: None,
                     error: Some(&reason),
+
+                    deep_outcome: None,
                 };
                 json!({
                     "id": id,

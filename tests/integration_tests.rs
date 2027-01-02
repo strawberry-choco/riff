@@ -647,8 +647,10 @@ mod composition_root_tests {
                 album_values: true,
                 force: false,
             });
-        rt.fidelity
-            .submit(FidelityCommand::LibraryWide { force: false });
+        rt.fidelity.submit(FidelityCommand::LibraryWide {
+            force: false,
+            deep_verify: false,
+        });
         rt.fingerprints.submit(FingerprintCommand::RunPass);
         rt.fidelity_inspect
             .inspect(TrackId::from_path(&music.join("song_00.wav")));

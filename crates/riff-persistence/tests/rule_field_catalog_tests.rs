@@ -581,3 +581,83 @@ fn a_rule_can_test_losslessness_of_a_path_without_reading_a_file() {
         "a dotfile's 'extension' is its name, so it is not lossless"
     );
 }
+
+#[test]
+fn content_lossless_is_a_yes_no_field_with_a_stable_identity_of_its_own() {
+    // A separate Matchable Field from the suffix-based `Lossless`: its stored
+    // id, its model key and its label are its own, and it asks a yes/no
+    // question with no third state to fold absence into.
+    let row = spec(MatchableField::ContentLossless);
+    assert_eq!(
+        row.field().stored_id(),
+        "content_lossless",
+        "the stored id is the stable field identity a saved Rule is keyed on"
+    );
+    assert_eq!(
+        MatchableField::from_stored_id("content_lossless"),
+        Some(MatchableField::ContentLossless),
+        "a saved Rule naming the field reads back to the field itself, never an Unreadable Rule"
+    );
+    assert_eq!(
+        row.display_name(),
+        "Content lossless",
+        "the editor shows the field's word, not its stored id"
+    );
+    assert_eq!(
+        row.display_name_key(),
+        riff_persistence::messages::Key::Model(
+            riff_persistence::messages::ModelKey::FieldContentLossless
+        ),
+        "the typed model key is the row's own, so the 17 locale dictionaries can translate it"
+    );
+    assert_eq!(
+        row.value_type(),
+        ValueType::YesNo,
+        "a Content lossless answer is yes or no"
+    );
+    assert_eq!(
+        row.comparisons(),
+        &[Comparison::Is],
+        "a yes/no fact takes only `is` (with the negation of the Rule carrying `is not`)"
+    );
+    assert!(
+        !row.can_be_absent(),
+        "a missing Passport answers *no*, never *missing*, so there is no absence to ask about"
+    );
+    assert!(
+        !row.permits(Comparison::IsMissing),
+        "`is missing` is not offered on a field with no absent state"
+    );
+    assert!(
+        !row.is_pickable(),
+        "the editor draws a Yes/No control, never a value picker over the Library"
+    );
+    assert_eq!(
+        row.value_widgets(Comparison::Is),
+        &[ValueWidget::YesNo],
+        "the editor draws a Yes/No control for the one comparison the field permits"
+    );
+    // The field sits in the catalog after the suffix-based `Lossless`, and the
+    // enumeration and the catalog agree on that order.
+    let catalog: Vec<MatchableField> = fields().iter().map(FieldSpec::field).collect();
+    assert_eq!(catalog, MatchableField::ALL.to_vec());
+    let position = catalog
+        .iter()
+        .position(|field| *field == MatchableField::ContentLossless)
+        .expect("the catalog answers for the new field");
+    assert_eq!(
+        catalog[position - 1],
+        MatchableField::Lossless,
+        "the new field sits right after the suffix-based Lossless row in the editor's order"
+    );
+}
+
+#[test]
+fn content_lossless_is_a_boolean_field_with_one_reading() {
+    // `riff_gui_model::rules::is_boolean` asks the catalog these three things;
+    // restated here so the persistence suite pins them without the frontend.
+    let row = spec(MatchableField::ContentLossless);
+    assert_eq!(row.value_type(), ValueType::YesNo);
+    assert_eq!(row.comparisons(), &[Comparison::Is]);
+    assert!(!row.can_be_absent());
+}

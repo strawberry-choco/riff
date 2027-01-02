@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "Pasada de fidelidad",
   "settings.advanced.fidelity_after_scan": "Analizar después de cada análisis",
   "settings.advanced.fidelity_after_scan_detail": "Inicia una pasada de toda la biblioteca tras un análisis completado.",
+  "settings.advanced.fidelity_deep_verify": "Verificación profunda sin pérdida",
+  "settings.advanced.fidelity_deep_verify_detail": "Ejecuta una comprobación profunda de cada pista elegible tras la pasada; unos 2–4 segundos por minuto de audio, así que ejecútala en segundo plano o durante la noche.",
   "settings.advanced.fidelity_force": "Volver a analizar las pistas ya analizadas",
   "settings.advanced.fidelity_force_detail": "Ignora los pasaportes almacenados y vuelve a analizarlo todo.",
   "settings.library.load_profile": "Carga en segundo plano",

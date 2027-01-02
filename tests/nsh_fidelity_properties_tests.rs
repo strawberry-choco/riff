@@ -78,6 +78,9 @@ fn row(
             FidelityStatus::Failed => 1 << 6, // Unreadable.
             _ => 0,
         },
+        deep_outcome: None,
+        deep_version: None,
+        deep_scanned_at_nanos: None,
     }
 }
 
@@ -176,8 +179,11 @@ pub(crate) fn possible_transcode(id: &TrackId) -> TrackFidelity {
         IntegrityOutcome::Verified,
     );
     facts.bandwidth_hz = Some(18_000.0);
+    facts.cutoff_hz = Some(18_000.0);
     facts.edge_db_per_octave = Some(72.5);
     facts.dead_zone_share = Some(0.82);
+    facts.cutoff_stability_share = Some(0.9);
+    facts.cutoff_spread_khz = Some(0.3);
     facts.effective_bit_depth = Some(16);
     row(id, FidelityStatus::Ready, Some(facts), None)
 }
@@ -196,6 +202,7 @@ pub(crate) fn possible_upscale(id: &TrackId) -> TrackFidelity {
         IntegrityOutcome::Verified,
     );
     facts.bandwidth_hz = Some(28_000.0);
+    facts.cutoff_hz = Some(28_000.0);
     facts.edge_db_per_octave = Some(45.0);
     facts.dead_zone_share = Some(0.75);
     facts.effective_bit_depth = Some(24);

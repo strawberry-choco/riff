@@ -492,6 +492,9 @@ fn confirming_relocation_rewrites_all_paths_updates_session_and_rebinds_watcher(
         facts: None,
         computed_at_nanos: 42,
         finding_mask: 0,
+        deep_outcome: None,
+        deep_version: None,
+        deep_scanned_at_nanos: None,
     };
     pending
         .store
@@ -863,6 +866,9 @@ fn seed_full_relocation_facts(pending: &mut Pending) {
         facts: None,
         computed_at_nanos: 42,
         finding_mask: 0,
+        deep_outcome: None,
+        deep_version: None,
+        deep_scanned_at_nanos: None,
     };
     pending
         .store

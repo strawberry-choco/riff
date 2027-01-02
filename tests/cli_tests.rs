@@ -3149,6 +3149,7 @@ fn settings_list_carries_every_registry_key_and_no_layout_key() {
         "replaygain_pass_track",
         "replaygain_pass_album",
         "fidelity_pass_after_scan",
+        "fidelity_deep_verify",
         "reduce_motion",
         "system_notifications",
         "appearance",

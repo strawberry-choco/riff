@@ -8,6 +8,7 @@
   "model.field.album_artist": "Albüm Sanatçısı",
   "model.field.artist": "Sanatçı",
   "model.field.channels": "Kanallar",
+  "model.field.content_lossless": "İçerik kayıpsız",
   "model.field.comment": "Yorum",
   "model.field.composer": "Besteci",
   "model.field.date_added": "Eklenme tarihi",

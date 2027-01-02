@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "忠實度分析",
   "settings.advanced.fidelity_after_scan": "每次掃描後進行分析",
   "settings.advanced.fidelity_after_scan_detail": "掃描完成後啟動整個媒體庫的分析。",
+  "settings.advanced.fidelity_deep_verify": "深度無損校驗",
+  "settings.advanced.fidelity_deep_verify_detail": "在分析後對每首符合條件的曲目執行深度無損校驗；每音訊分鐘約需 2–4 秒，建議在背景或夜間執行。",
   "settings.advanced.fidelity_force": "重新分析已分析的曲目",
   "settings.advanced.fidelity_force_detail": "忽略已儲存的忠實度護照，重新分析全部曲目。",
   "settings.library.load_profile": "背景負載",

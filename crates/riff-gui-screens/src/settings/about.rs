@@ -7,6 +7,7 @@
 //! constants below.
 
 use nsh_core::prelude::*;
+use riff_backend::composition::deep_fidelity_available;
 use riff_backend::domain::messages::SettingsKey;
 
 use riff_gui_bridge::UiModel;
@@ -108,6 +109,29 @@ const LICENSE_NOTICES: [Notice; 4] = [
         url: None,
     },
 ];
+
+/// The deep lossless verification notice, listed only when the build compiled
+/// the feature in (its bundled component ships unmodified under MPL-2.0).
+/// The name is user-facing language, not the library's name.
+const DEEP_LOSS_VERIFICATION_NOTICE: Notice = Notice {
+    id: "about-notice-deep-loss-verification",
+    link_id: "about-notice-deep-loss-verification-license",
+    name: "Deep lossless verification",
+    license: "Mozilla Public License 2.0",
+    url: Some("https://www.mozilla.org/MPL/2.0/"),
+};
+
+/// The bundled components for this build: the static notices plus deep
+/// lossless verification when `deep-fidelity` is compiled in. The static
+/// notices keep their order and ids; a build without the feature omits deep
+/// lossless verification entirely.
+fn license_notices() -> Vec<Notice> {
+    let mut notices = LICENSE_NOTICES.to_vec();
+    if deep_fidelity_available() {
+        notices.push(DEEP_LOSS_VERIFICATION_NOTICE);
+    }
+    notices
+}
 
 /// One bundled component's notice row: the component's name on the left,
 /// the license's name on the right, opening its canonical text or the
@@ -321,7 +345,7 @@ pub fn page(model: Stored<UiModel>, state: UiState) -> AnyElement {
             state,
             "settings-about-licenses",
             SettingsKey::AboutBundled,
-            LICENSE_NOTICES
+            license_notices()
                 .iter()
                 .map(|notice| notice_row(state, notice).into_element()),
         ))

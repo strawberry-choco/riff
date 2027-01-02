@@ -737,7 +737,7 @@ impl FingerprintQueryStore for StubFingerprintQueryStore {
 /// The flagged predicate over typed rows, the store adapter's
 /// `FLAGGED_PREDICATE_SQL` in Rust form: a Passport row is flagged when it
 /// carries a Finding or its analysis failed. The coverage stub and the stub
-/// `flagged_page` both read it, so the stub's count and rows agree the way
+/// `flagged_rows` both read it, so the stub's count and rows agree the way
 /// the store's do.
 fn is_flagged(row: &TrackFidelity) -> bool {
     row.finding_mask != 0 || row.status == FidelityStatus::Failed
@@ -787,15 +787,23 @@ pub fn fidelity_stamps_of<S: std::hash::BuildHasher>(
                     analysis_version: row.analysis_version,
                     source_len: row.source_len,
                     source_mtime_nanos: row.source_mtime_nanos,
+                    status: row.status,
+                    codec_lossless: row
+                        .facts
+                        .as_ref()
+                        .is_some_and(|facts| facts.codec.is_lossless()),
+                    deep_outcome: row.deep_outcome,
+                    deep_version: row.deep_version,
+                    deep_scanned_at_nanos: row.deep_scanned_at_nanos,
                 },
             )
         })
         .collect()
 }
 
-/// The [`FlaggedTrack`] a stub flagged page serves for one stored Passport:
-/// the stub's minimal Track for the row's path plus the Passport's own
-/// summary fields, so stub and store adapters agree on the row shape.
+/// The [`FlaggedTrack`] a stub flagged listing serves for one stored
+/// Passport: the stub's minimal Track for the row's path plus the Passport's
+/// own summary fields, so stub and store adapters agree on the row shape.
 #[must_use]
 pub fn minimal_flagged_entry(row: &TrackFidelity) -> FlaggedTrack {
     FlaggedTrack {
@@ -803,10 +811,11 @@ pub fn minimal_flagged_entry(row: &TrackFidelity) -> FlaggedTrack {
         status: row.status,
         error: row.error.clone(),
         finding_mask: row.finding_mask,
+        cutoff_hz: row.facts.as_ref().and_then(|facts| facts.cutoff_hz),
     }
 }
 
-/// The minimal Track a stub flagged page serves: the stub stores only
+/// The minimal Track a stub flagged listing serves: the stub stores only
 /// Passport rows, no Track metadata, so a page row is the Track shape a scan
 /// of that path would produce — default metadata, no audio format facts.
 #[must_use]
@@ -835,11 +844,11 @@ pub fn minimal_flagged_track(path: &TrackId) -> Track {
 pub struct StubFidelityStore {
     rows: Arc<Mutex<HashMap<TrackId, TrackFidelity>>>,
     generation: StoreGeneration,
-    /// When set, every read this port serves fails. `flagged_page_failing`
-    /// gates the page read alone, so a probe can fail one listing's rows
-    /// while its coverage count keeps answering.
+    /// When set, every read this port serves fails. `flagged_rows_failing`
+    /// gates the flagged listing read alone, so a probe can fail one
+    /// listing's rows while its coverage count keeps answering.
     all_reads_failing: Arc<AtomicBool>,
-    flagged_page_failing: Arc<AtomicBool>,
+    flagged_rows_failing: Arc<AtomicBool>,
 }
 
 impl StubFidelityStore {
@@ -889,9 +898,9 @@ impl StubFidelityStore {
         self.all_reads_failing.store(failing, Ordering::Relaxed);
     }
 
-    /// Fail or recover the flagged page read alone.
-    pub fn set_flagged_page_failing(&self, failing: bool) {
-        self.flagged_page_failing.store(failing, Ordering::Relaxed);
+    /// Fail or recover the flagged listing read alone.
+    pub fn set_flagged_rows_failing(&self, failing: bool) {
+        self.flagged_rows_failing.store(failing, Ordering::Relaxed);
     }
 
     /// Bump the fidelity generation, as a committed batch does.
@@ -941,17 +950,12 @@ impl FidelityStore for StubFidelityStore {
         ))
     }
 
-    fn flagged_page(
-        &self,
-        analysis_version: u32,
-        offset: usize,
-        limit: usize,
-    ) -> Answer<Vec<FlaggedTrack>> {
+    fn flagged_rows(&self, analysis_version: u32) -> Answer<Vec<FlaggedTrack>> {
         if self.all_reads_failing.load(Ordering::Relaxed)
-            || self.flagged_page_failing.load(Ordering::Relaxed)
+            || self.flagged_rows_failing.load(Ordering::Relaxed)
         {
             return Err(StoreError::InvalidOperation(
-                "flagged page boom".to_string(),
+                "flagged rows boom".to_string(),
             ));
         }
         let rows = self.rows.lock().unwrap();
@@ -962,9 +966,7 @@ impl FidelityStore for StubFidelityStore {
             .map(minimal_flagged_entry)
             .collect();
         flagged.sort_by(|a, b| a.track.id.0.cmp(&b.track.id.0));
-        let start = offset.min(flagged.len());
-        let end = start.saturating_add(limit).min(flagged.len());
-        Ok(flagged[start..end].to_vec())
+        Ok(flagged)
     }
     fn fidelity_generation(&self) -> StoreGeneration {
         self.generation.clone()

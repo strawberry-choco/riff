@@ -8,6 +8,7 @@
   "model.field.album_artist": "アルバムアーティスト",
   "model.field.artist": "アーティスト",
   "model.field.channels": "チャンネル数",
+  "model.field.content_lossless": "内容が可逆圧縮",
   "model.field.comment": "コメント",
   "model.field.composer": "作曲者",
   "model.field.date_added": "追加日",

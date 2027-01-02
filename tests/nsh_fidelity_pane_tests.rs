@@ -100,6 +100,11 @@ pub(crate) fn base_facts(
         bandwidth_hz: None,
         edge_db_per_octave: None,
         dead_zone_share: None,
+        cutoff_hz: None,
+        cutoff_stability_share: None,
+        cutoff_spread_khz: None,
+        spectral_hole_density: None,
+        resample_fingerprint: None,
         effective_bit_depth: None,
         expected_frames: None,
         decoded_frames: 0,
@@ -128,6 +133,9 @@ pub(crate) fn row(
             FidelityStatus::Failed => 1 << 6, // Unreadable.
             _ => 0,
         },
+        deep_outcome: None,
+        deep_version: None,
+        deep_scanned_at_nanos: None,
     }
 }
 
@@ -154,6 +162,9 @@ pub(crate) fn ready_lossless(id: &str) -> TrackFidelity {
     facts.clipped_samples = 12;
     facts.clipped_runs = 2;
     facts.bandwidth_hz = Some(21_400.0);
+    facts.cutoff_hz = Some(21_400.0);
+    facts.cutoff_stability_share = Some(0.95);
+    facts.cutoff_spread_khz = Some(0.4);
     facts.effective_bit_depth = Some(24);
     row(
         id,
@@ -257,8 +268,11 @@ pub(crate) fn possible_transcode(id: &str) -> TrackFidelity {
         IntegrityOutcome::Verified,
     );
     facts.bandwidth_hz = Some(18_000.0);
+    facts.cutoff_hz = Some(18_000.0);
     facts.edge_db_per_octave = Some(72.5);
     facts.dead_zone_share = Some(0.82);
+    facts.cutoff_stability_share = Some(0.9);
+    facts.cutoff_spread_khz = Some(0.3);
     facts.effective_bit_depth = Some(16);
     row(
         id,
@@ -286,6 +300,7 @@ pub(crate) fn possible_upscale(id: &str) -> TrackFidelity {
         IntegrityOutcome::Verified,
     );
     facts.bandwidth_hz = Some(28_000.0);
+    facts.cutoff_hz = Some(28_000.0);
     facts.edge_db_per_octave = Some(45.0);
     facts.dead_zone_share = Some(0.75);
     facts.effective_bit_depth = Some(24);
@@ -799,20 +814,21 @@ fn ready_report_shows_every_measured_row_with_definition_tooltips() {
     wait_text(&mut app, "id:fidelity-track-title", "Probe Alpha");
     wait_text(&mut app, "id:fidelity-track-artist", "Probe Artist");
 
-    // The default view is the summary band plus the disclosure row: the ten
-    // measured rows wait behind `Measurements`, whose row carries the count.
+    // The default view is the summary band plus the disclosure row: the
+    // twelve measured rows wait behind `Measurements`, whose row carries the
+    // count.
     assert_eq!(
         row_count(&app),
         0,
         "the default report paints no measured row"
     );
     assert!(measurements_collapsed(&app));
-    wait_text(&mut app, "id:fidelity-measurements-count", "10 values");
+    wait_text(&mut app, "id:fidelity-measurements-count", "12 values");
     app.wait_for("id:fidelity-measurements-toggle >> text:Measurements")
         .unwrap();
 
     expand_measurements(&mut app);
-    assert_eq!(row_count(&app), 10, "Ready shows all ten measured rows");
+    assert_eq!(row_count(&app), 12, "Ready shows all twelve measured rows");
     // The expanded rows are grouped: the file facts first (Format, Integrity,
     // File size and duration), then the audio facts in their original order.
     let expected = [
@@ -825,6 +841,8 @@ fn ready_report_shows_every_measured_row_with_definition_tooltips() {
         ("Peak headroom", "13.8 LU"),
         ("Clipped samples", "12 samples, 2 runs"),
         ("Highest audible frequency", "21.4 kHz"),
+        ("Cutoff stability", "95%"),
+        ("Cutoff spread", "0.4 kHz"),
         ("Actual bit depth", "24-bit"),
     ];
     for (index, (label, value)) in expected.iter().enumerate() {
@@ -845,6 +863,8 @@ fn ready_report_shows_every_measured_row_with_definition_tooltips() {
         "True peak minus integrated loudness, in LU.",
         "Samples at or above full scale and runs of three or more clipped samples; lossless codecs only.",
         "Highest frequency within 60 dB of the average spectrum peak.",
+        "Share of frames whose highest loud frequency falls in the same 0.5 kHz band.",
+        "Spread of the highest loud frequency between frames (10th to 90th percentile).",
         "Bit depth the decoded samples actually use.",
     ];
     for (index, definition) in definitions.iter().enumerate() {
@@ -921,8 +941,12 @@ fn lossy_ready_reads_not_measured_and_clipping_not_applicable() {
     wait_value(&mut app, 7, "Not applicable");
     wait_label(&mut app, 8, "Highest audible frequency");
     wait_value(&mut app, 8, "Not measured");
-    wait_label(&mut app, 9, "Actual bit depth");
+    wait_label(&mut app, 9, "Cutoff stability");
     wait_value(&mut app, 9, "Not measured");
+    wait_label(&mut app, 10, "Cutoff spread");
+    wait_value(&mut app, 10, "Not measured");
+    wait_label(&mut app, 11, "Actual bit depth");
+    wait_value(&mut app, 11, "Not measured");
     // Never a zero or -Infinity for an undefined measurement. The scan is
     // scoped to the report so the probe's own button ids stay out of it.
     let texts = app
@@ -1124,8 +1148,8 @@ fn summary_band_leads_the_report_and_discloses_the_finding_evidence() {
     expand_measurements(&mut app);
     assert_eq!(
         row_count(&app),
-        10,
-        "the open measurements band shows all ten rows"
+        12,
+        "the open measurements band shows all twelve rows"
     );
     // No duplicate finding marker: the expanded rows render clean, and the
     // summary band owns the emphasis.
@@ -1253,9 +1277,9 @@ fn multiple_findings_read_one_line_each_from_the_shared_formatter() {
         0,
         "flagged rows render clean inside the measurements band"
     );
-    wait_text(&mut app, "id:fidelity-measurements-count", "10 values");
+    wait_text(&mut app, "id:fidelity-measurements-count", "12 values");
     expand_measurements(&mut app);
-    assert_eq!(row_count(&app), 10);
+    assert_eq!(row_count(&app), 12);
     wait_label(&mut app, 1, "Integrity");
     wait_value(&mut app, 1, "Checksum mismatch");
 }
@@ -1541,7 +1565,7 @@ fn unanalyzed_followed_selection_does_not_submit_and_explicit_open_analyzes() {
     // its count and the pane requests inspector data.
     app.press("id:probe-seed-ready-alpha").unwrap();
     app.wait_for("id:fidelity-measurements-toggle").unwrap();
-    wait_text(&mut app, "id:fidelity-measurements-count", "10 values");
+    wait_text(&mut app, "id:fidelity-measurements-count", "12 values");
     expand_measurements(&mut app);
     wait_value(
         &mut app,
@@ -2214,7 +2238,7 @@ fn inspector_loading_failure_and_result_states_keep_the_facts_visible() {
     app.press("id:probe-select-alpha").unwrap();
     open_fidelity(&mut app);
     app.wait_for("id:fidelity-measurements-toggle").unwrap();
-    wait_text(&mut app, "id:fidelity-measurements-count", "10 values");
+    wait_text(&mut app, "id:fidelity-measurements-count", "12 values");
     app.wait_for("id:fidelity-inspector-loading").unwrap();
     assert_eq!(
         row_count(&app),
@@ -2222,7 +2246,7 @@ fn inspector_loading_failure_and_result_states_keep_the_facts_visible() {
         "the facts sit behind the disclosure, whose count proves they landed"
     );
     expand_measurements(&mut app);
-    assert_eq!(row_count(&app), 10, "facts stay visible while loading");
+    assert_eq!(row_count(&app), 12, "facts stay visible while loading");
 
     app.press("id:probe-serve-fail-alpha").unwrap();
     app.wait_for("id:fidelity-inspector-error").unwrap();
@@ -2233,7 +2257,7 @@ fn inspector_loading_failure_and_result_states_keep_the_facts_visible() {
     );
     assert_eq!(
         row_count(&app),
-        10,
+        12,
         "facts stay visible on inspector failure"
     );
     assert_eq!(
@@ -2670,7 +2694,7 @@ fn both_disclosures_start_collapsed_and_toggle_open_and_closed() {
     app.wait_for("id:fidelity-spectrogram-image").unwrap();
     app.press("id:fidelity-measurements-toggle").unwrap();
     app.wait_for("id:fidelity-measurements").unwrap();
-    assert_eq!(row_count(&app), 10, "the open band shows all ten rows");
+    assert_eq!(row_count(&app), 12, "the open band shows all twelve rows");
     assert_eq!(
         app.screen().count("id:fidelity-histogram-bar").unwrap(),
         120,
@@ -2685,7 +2709,7 @@ fn both_disclosures_start_collapsed_and_toggle_open_and_closed() {
         0,
         "collapsing hides the histogram"
     );
-    wait_text(&mut app, "id:fidelity-measurements-count", "10 values");
+    wait_text(&mut app, "id:fidelity-measurements-count", "12 values");
 }
 
 #[test]
@@ -2700,7 +2724,7 @@ fn disclosure_state_resets_on_track_change_tab_leave_and_pane_fold() {
     // Expand both disclosures on Alpha.
     expand_measurements(&mut app);
     expand_findings(&mut app);
-    assert_eq!(row_count(&app), 10);
+    assert_eq!(row_count(&app), 12);
 
     // A Track change closes both. The track row goes through the real
     // selection path, which drops the held visuals and closes the

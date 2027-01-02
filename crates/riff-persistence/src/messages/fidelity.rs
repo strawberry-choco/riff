@@ -39,6 +39,10 @@ key_enum! {
         RowEffectiveBitDepth => "fidelity.row.effective_bit_depth",
         /// The file size and duration row's label.
         RowFile => "fidelity.row.file",
+        /// The cutoff stability row's label.
+        RowCutoffStability => "fidelity.row.cutoff_stability",
+        /// The cutoff spread row's label.
+        RowCutoffSpread => "fidelity.row.cutoff_spread",
 
         /// The Format row's definition.
         DefinitionFormat => "fidelity.definition.format",
@@ -60,6 +64,10 @@ key_enum! {
         DefinitionIntegrity => "fidelity.definition.integrity",
         /// The File size and duration row's definition.
         DefinitionFile => "fidelity.definition.file",
+        /// The cutoff stability row's definition.
+        DefinitionCutoffStability => "fidelity.definition.cutoff_stability",
+        /// The cutoff spread row's definition.
+        DefinitionCutoffSpread => "fidelity.definition.cutoff_spread",
 
         /// A loudness-range or peak-to-loudness value in LU.
         ValueLu => "fidelity.value.lu",
@@ -67,6 +75,8 @@ key_enum! {
         ValueKbps => "fidelity.value.kbps",
         /// A bit depth value in bits.
         ValueBitDepth => "fidelity.value.bit_depth",
+        /// A share value formatted as a percentage.
+        ValuePercent => "fidelity.value.percent",
         /// A row whose measurement does not apply to this codec.
         ValueNotApplicable => "fidelity.value.not_applicable",
 
@@ -184,9 +194,56 @@ key_enum! {
         /// The inflated-bit-depth finding's detail line; `declared` and
         /// `effective` are bit depths.
         FindingPossibleInflatedBitDepthDetail => "fidelity.finding.possible_inflated_bit_depth_detail",
+        /// The possible-narrow-band finding's line; `cutoff` is a formatted
+        /// frequency.
+        FindingPossibleNarrowBand => "fidelity.finding.possible_narrow_band",
+        /// The possible-transcode finding's line when the deep verification
+        /// produced it (the spectrum rule did not): names the deep scan as
+        /// the evidence.
+        FindingPossibleTranscodeDeep => "fidelity.finding.possible_transcode_deep",
+        /// The possible-transcode finding's detail line when the deep
+        /// verification produced it.
+        FindingPossibleTranscodeDeepDetail => "fidelity.finding.possible_transcode_deep_detail",
+        /// The possible-transcode finding's rule line when the deep
+        /// verification produced it.
+        FindingPossibleTranscodeDeepRule => "fidelity.finding.possible_transcode_deep_rule",
+        /// The possible-transcode finding's line when both the spectrum rule
+        /// and the deep verification produced it; `cutoff` is a formatted
+        /// frequency.
+        FindingPossibleTranscodeSpectrumAndDeep => "fidelity.finding.possible_transcode_spectrum_and_deep",
+        /// The possible-transcode finding's detail line when both the
+        /// spectrum rule and the deep verification produced it.
+        FindingPossibleTranscodeSpectrumAndDeepDetail => "fidelity.finding.possible_transcode_spectrum_and_deep_detail",
+        /// The possible-transcode finding's rule line when both the spectrum
+        /// rule and the deep verification produced it; `cutoff_limit`,
+        /// `edge_limit`, `share_limit`, `cutoff`, `edge` and `share` are the
+        /// rule's thresholds and the spectrum measurements.
+        FindingPossibleTranscodeSpectrumAndDeepRule => "fidelity.finding.possible_transcode_spectrum_and_deep_rule",
+        /// The possible-mixed-sources finding's line.
+        FindingPossibleMixedSources => "fidelity.finding.possible_mixed_sources",
+        /// The possible-mixed-sources finding's detail line.
+        FindingPossibleMixedSourcesDetail => "fidelity.finding.possible_mixed_sources_detail",
+        /// The possible-mixed-sources finding's rule line.
+        FindingPossibleMixedSourcesRule => "fidelity.finding.possible_mixed_sources_rule",
+        /// The possible-narrow-band finding's detail line for the ambiguity
+        /// band; `cutoff` is a formatted frequency.
+        FindingPossibleNarrowBandAmbiguityDetail => "fidelity.finding.possible_narrow_band_ambiguity_detail",
+        /// The possible-narrow-band finding's detail line for a narrowed
+        /// spectrum without a steep, stable wall; `cutoff` is a formatted
+        /// frequency.
+        FindingPossibleNarrowBandNarrowedDetail => "fidelity.finding.possible_narrow_band_narrowed_detail",
+        /// The possible-narrow-band rule line for the ambiguity band.
+        FindingPossibleNarrowBandAmbiguityRule => "fidelity.finding.possible_narrow_band_ambiguity_rule",
+        /// The possible-narrow-band rule line for a narrowed spectrum.
+        FindingPossibleNarrowBandNarrowedRule => "fidelity.finding.possible_narrow_band_narrowed_rule",
         /// The possible-transcode rule line: the rule's thresholds and the
         /// measured cutoff, edge steepness and dead-zone share.
         FindingPossibleTranscodeRule => "fidelity.finding.possible_transcode_rule",
+        /// The possible-transcode rule line when the spectrum rule fired
+        /// through the spectral-hole alternate route (no steep measured
+        /// edge): the rule's thresholds and the measured cutoff, dead-zone
+        /// share and hole density.
+        FindingPossibleTranscodeHoleRule => "fidelity.finding.possible_transcode_hole_rule",
         /// The possible-upscale rule line: the rule's thresholds and the
         /// measured bandwidth, sample rate and dead-zone share.
         FindingPossibleUpscaleRule => "fidelity.finding.possible_upscale_rule",
@@ -198,6 +255,9 @@ key_enum! {
         FindingBandLimitedNote => "fidelity.finding.band_limited_note",
         /// The unreadable finding's line; `reason` is the failure text.
         FindingUnreadable => "fidelity.finding.unreadable",
+        /// The abstention note for a narrow-band recording below the floor;
+        /// `bandwidth` is a formatted frequency.
+        FindingNarrowBandAbstention => "fidelity.finding.narrow_band_abstention",
 
         /// The flagged list's clipped finding kind word.
         FindingKindClipped => "fidelity.finding.kind.clipped",
@@ -211,6 +271,10 @@ key_enum! {
         FindingKindPossibleUpscale => "fidelity.finding.kind.possible_upscale",
         /// The flagged list's inflated-bit-depth finding kind word.
         FindingKindPossibleInflatedBitDepth => "fidelity.finding.kind.possible_inflated_bit_depth",
+        /// The flagged list's possible-narrow-band finding kind word.
+        FindingKindPossibleNarrowBand => "fidelity.finding.kind.possible_narrow_band",
+        /// The flagged list's possible-mixed-sources finding kind word.
+        FindingKindPossibleMixedSources => "fidelity.finding.kind.possible_mixed_sources",
         /// The flagged list's unreadable finding kind word.
         FindingKindUnreadable => "fidelity.finding.kind.unreadable",
 

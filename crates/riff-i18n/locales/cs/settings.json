@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "Průchod věrnosti",
   "settings.advanced.fidelity_after_scan": "Analyzovat po každém prohledání",
   "settings.advanced.fidelity_after_scan_detail": "Spustit průchod celou knihovnou po dokončeném prohledání.",
+  "settings.advanced.fidelity_deep_verify": "Hloubkové ověření bezztrátovosti",
+  "settings.advanced.fidelity_deep_verify_detail": "Po průchodu spustí hloubkovou kontrolu bezztrátovosti každé způsobilé stopy; přibližně 2–4 sekundy na minutu zvuku, proto jej pouštějte na pozadí nebo přes noc.",
   "settings.advanced.fidelity_force": "Znovu analyzovat již analyzované skladby",
   "settings.advanced.fidelity_force_detail": "Ignorovat uložené pasporty a analyzovat vše znovu.",
   "settings.library.load_profile": "Zátěž na pozadí",

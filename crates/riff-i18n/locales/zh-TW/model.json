@@ -8,6 +8,7 @@
   "model.field.album_artist": "專輯藝人",
   "model.field.artist": "藝人",
   "model.field.channels": "聲道",
+  "model.field.content_lossless": "內容無損",
   "model.field.comment": "註解",
   "model.field.composer": "作曲者",
   "model.field.date_added": "加入日期",

@@ -1490,6 +1490,14 @@ fn english_settings_and_smart_text_is_unchanged() {
             "Start a library-wide pass after a completed scan.",
         ),
         (
+            SettingsKey::AdvancedFidelityDeepVerify.into(),
+            "Deep lossless verification",
+        ),
+        (
+            SettingsKey::AdvancedFidelityDeepVerifyDetail.into(),
+            "Runs a deep lossless check on each eligible track after the pass; about 2–4 seconds per audio minute, so run it in the background or overnight.",
+        ),
+        (
             SettingsKey::AdvancedFidelityForce.into(),
             "Re-analyze analyzed tracks",
         ),

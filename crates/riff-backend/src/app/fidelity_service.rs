@@ -21,7 +21,9 @@
 //! cancelling the service token cancels both.
 
 use riff_library::app::fidelity_pass::{FidelityCommand, FidelityPass, FidelityReport};
-use riff_library::app::traits::{FidelityAnalyzer, FidelitySourceStamps, RootAvailability};
+use riff_library::app::traits::{
+    DeepFidelityScanner, FidelityAnalyzer, FidelitySourceStamps, RootAvailability,
+};
 use riff_load_balancer::app::cancel_token::CancelToken;
 use riff_load_balancer::app::work_budget::WorkBudget;
 use riff_load_balancer::app::work_runner::WorkPause;
@@ -78,6 +80,10 @@ pub struct FidelityServicePorts {
     pub root_availability: Arc<dyn RootAvailability>,
     /// The shared background/interactive permit budget.
     pub work_budget: WorkBudget,
+    /// The deep verification scanner, when the build carries the
+    /// `deep-fidelity` feature. `None` in a build without it: the deep phase
+    /// never runs.
+    pub deep_scanner: Option<Box<dyn DeepFidelityScanner + Send + Sync>>,
 }
 
 /// The [`FidelityService`] front end over the channels the worker reads.
@@ -141,6 +147,7 @@ impl FidelityPassService {
             fidelity_store,
             root_availability,
             work_budget,
+            deep_scanner,
         } = ports;
         let PassServiceLevers {
             stop,
@@ -172,13 +179,19 @@ impl FidelityPassService {
                 service_token,
                 budget: work_budget,
                 background_cancel,
-                pass: FidelityPass::new(
-                    analyzer,
-                    source_stamps,
-                    queries,
-                    fidelity_store,
-                    root_availability,
-                ),
+                pass: {
+                    let pass = FidelityPass::new(
+                        analyzer,
+                        source_stamps,
+                        queries,
+                        fidelity_store,
+                        root_availability,
+                    );
+                    match deep_scanner {
+                        Some(scanner) => pass.with_deep_scanner(Arc::from(scanner)),
+                        None => pass,
+                    }
+                },
             },
         )
     }
@@ -326,7 +339,9 @@ impl FidelityWorkerCore {
         }
         match command {
             FidelityCommand::Track(id) => self.handle_interactive(&id),
-            FidelityCommand::LibraryWide { force } => self.handle_background(force),
+            FidelityCommand::LibraryWide { force, deep_verify } => {
+                self.handle_background(force, deep_verify)
+            }
         }
     }
 
@@ -345,7 +360,7 @@ impl FidelityWorkerCore {
     /// interactive path (one at a work-unit boundary) and the background
     /// queue (runs after this pass finishes, in order).
     #[allow(clippy::too_many_lines)]
-    fn handle_background(&mut self, force: bool) -> Workflow<FidelityReport> {
+    fn handle_background(&mut self, force: bool, deep_verify: bool) -> Workflow<FidelityReport> {
         *self.progress.lock_or_recover() = (0, 0);
         let token = self.background_cancel.begin(&self.service_token);
         let progress_cell = Arc::clone(&self.progress);
@@ -383,7 +398,7 @@ impl FidelityWorkerCore {
             }
         };
         let report = self.pass.run_with_boundary(
-            &FidelityCommand::LibraryWide { force },
+            &FidelityCommand::LibraryWide { force, deep_verify },
             &token,
             &self.budget,
             &mut progress,
@@ -449,6 +464,11 @@ mod tests {
             bandwidth_hz: Some(20_000.0),
             edge_db_per_octave: Some(120.0),
             dead_zone_share: Some(0.0),
+            cutoff_hz: Some(22_050.0),
+            cutoff_stability_share: Some(0.95),
+            cutoff_spread_khz: Some(0.4),
+            spectral_hole_density: Some(0.0),
+            resample_fingerprint: None,
             effective_bit_depth: Some(16),
             expected_frames: Some(441_000),
             decoded_frames: 441_000,
@@ -621,6 +641,8 @@ mod tests {
                 fidelity_store: Box::new(store.clone()),
                 root_availability: Arc::new(riff_library::test_support::AlwaysAvailable),
                 work_budget: budget,
+
+                deep_scanner: None,
             },
             PassServiceLevers::new(
                 Arc::clone(&stop),
@@ -708,7 +730,10 @@ mod tests {
     }
 
     fn submit_wide(service: &FidelityPassService, force: bool) {
-        service.submit(FidelityCommand::LibraryWide { force });
+        service.submit(FidelityCommand::LibraryWide {
+            force,
+            deep_verify: false,
+        });
     }
 
     fn expect_entered(entered: &Receiver<String>, expected: &str) {

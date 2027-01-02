@@ -6,7 +6,7 @@
 use crate::app::errors::LibraryError;
 use crate::domain::TrackId;
 use crate::domain::volume::{VolumeChangeEvent, VolumeSnapshot};
-use riff_persistence::fidelity::{FidelityFacts, FidelityStatus};
+use riff_persistence::fidelity::{DeepFidelityOutcome, FidelityFacts, FidelityStatus};
 pub use riff_persistence::tag_edit::{
     ReplayGainTags, TagChange, TagEdit, TagField, TagOverride, TagValue,
 };
@@ -151,6 +151,66 @@ pub trait FidelitySourceStamps: Send + Sync {
     /// A metadata failure is a [`LibraryError::Fidelity`] carrying the path
     /// and reason.
     fn stamp(&self, path: &std::path::Path) -> Result<SourceStamp, LibraryError>;
+}
+
+/// What a deep verification scan measured beside its outcome.
+///
+/// Only the evidence riff presents in its own terms crosses this boundary:
+/// the measured cutoff frequency, whether a codec frame fingerprint was
+/// found. No choon wording, score, probability, or confidence reaches riff.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeepEvidence {
+    /// The measured cutoff frequency in hertz, when the scan measured one.
+    pub cutoff_hz: Option<f64>,
+    /// Whether the scan found a codec frame fingerprint in the samples.
+    pub grid_found: bool,
+}
+
+/// One deep verification scan's result: the typed outcome and its measured
+/// evidence.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeepScanResult {
+    /// The typed deep outcome the pass maps to Findings and the stored row.
+    pub outcome: DeepFidelityOutcome,
+    /// The measured evidence riff keeps from the scan.
+    pub evidence: DeepEvidence,
+}
+
+/// The per-scan controls a deep verification scanner honours.
+///
+/// The pass hands one instance per Track: the shared cancel token the scan
+/// observes, an optional deadline after which the scan returns what it has,
+/// and a progress callback reporting the scan's own progress in thousandths
+/// of its work.
+pub struct DeepScanOptions<'a> {
+    /// The shared cancel token; once cancelled the scan stops and reports
+    /// [`LibraryError`] (never an outcome).
+    pub cancel: &'a riff_load_balancer::app::cancel_token::CancelToken,
+    /// Optional wall-clock deadline after which the scan stops with what it
+    /// has.
+    pub deadline: Option<std::time::Duration>,
+    /// Reports the scan's progress, in thousandths (0..=1000) of its work.
+    pub progress: &'a mut dyn FnMut(u32),
+}
+
+/// Trait for deep lossless verification scanners (implemented by
+/// infrastructure over choon).
+///
+/// The scanner reads one file and returns a typed deep outcome plus the
+/// evidence riff keeps; a failure is a [`LibraryError::Fidelity`] carrying the
+/// path and reason. It never touches the Application Store, sessions, tags, or
+/// audio files: it opens the file read-only and nothing else.
+pub trait DeepFidelityScanner: Send + Sync {
+    /// Deep-scan one audio file.
+    ///
+    /// Returns the typed outcome on success; a read failure, an unsupported
+    /// file, a cancellation, or an exhausted deadline is a
+    /// [`LibraryError::Fidelity`] carrying the path and reason.
+    fn scan(
+        &self,
+        path: &std::path::Path,
+        options: DeepScanOptions<'_>,
+    ) -> Result<DeepScanResult, LibraryError>;
 }
 
 /// One Track's bounded spectrogram grid for the Fidelity pane.

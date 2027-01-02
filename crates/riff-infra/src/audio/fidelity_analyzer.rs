@@ -22,7 +22,9 @@ use realfft::num_complex::Complex;
 use realfft::{FftError, RealFftPlanner, RealToComplex};
 use riff_library::app::errors::LibraryError;
 use riff_library::infra::ports::{FidelityAnalyzer, TrackAnalysis};
-use riff_persistence::fidelity::{AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome};
+use riff_persistence::fidelity::{
+    AudioCodec, FidelityFacts, FidelityStatus, IntegrityOutcome, ResampleFingerprint,
+};
 use std::path::Path;
 use std::sync::Arc;
 use symphonia::core::audio::sample::{i24, u24};
@@ -58,6 +60,20 @@ const EDGE_FAR_DROP_DB: f64 = -60.0;
 /// A dead-zone frame passes when its strongest bin above the floor is at
 /// least this many dB below the frame peak.
 const DEAD_ZONE_DROP_DB: f64 = 75.0;
+/// Peak-relative cutoff: the highest bin whose averaged power is within this
+/// many dB of the averaged spectrum peak.
+const CUTOFF_DROP_DB: f64 = 65.0;
+/// Width of one cutoff-stability bucket in Hz.
+const STABILITY_BUCKET_HZ: f64 = 500.0;
+/// Spectral-hole analysis window in Hz.
+const HOLE_WINDOW_LOW_HZ: f64 = 4_000.0;
+const HOLE_WINDOW_HIGH_HZ: f64 = 16_000.0;
+/// A 0.5 kHz sub-band in 4–16 kHz is a hole when its averaged power is this
+/// many dB below the local envelope (the median of its neighbours' power).
+const HOLE_DROP_DB: f64 = 30.0;
+/// The resampling fingerprint accepts a cutoff within this fraction of the
+/// sample rate of 1/2 or 1/4 of the sample rate.
+const RESAMPLE_FINGERPRINT_TOLERANCE: f64 = 0.01;
 /// Clipping counts samples at or above this full-scale magnitude.
 const CLIP_THRESHOLD: f32 = 0.999;
 /// Consecutive clipped samples within one channel that make one run.
@@ -150,6 +166,11 @@ struct StftMetrics {
     bandwidth_hz: Option<f64>,
     edge_db_per_octave: Option<f64>,
     dead_zone_share: Option<f64>,
+    cutoff_hz: Option<f64>,
+    cutoff_stability_share: Option<f64>,
+    cutoff_spread_khz: Option<f64>,
+    spectral_hole_density: Option<f64>,
+    resample_fingerprint: Option<ResampleFingerprint>,
 }
 
 /// Streamed Hann-windowed STFT estimator with fixed-size buffers.
@@ -278,6 +299,11 @@ impl<'a> StftAccumulator<'a> {
             bandwidth_hz: None,
             edge_db_per_octave: None,
             dead_zone_share: None,
+            cutoff_hz: None,
+            cutoff_stability_share: None,
+            cutoff_spread_khz: None,
+            spectral_hole_density: None,
+            resample_fingerprint: None,
         };
         if self.frame_count == 0 {
             return empty;
@@ -322,12 +348,160 @@ impl<'a> StftAccumulator<'a> {
             Some(passing as f64 / self.frame_count as f64)
         };
 
+        let cutoff_hz = self
+            .avg_power
+            .iter()
+            .rposition(|&power| power >= peak * 10f64.powf(-CUTOFF_DROP_DB / 10.0))
+            .map(|bin| bin as f64 * bin_hz);
+        let (cutoff_stability_share, cutoff_spread_khz) = self.cutoff_stability(bin_hz);
+        let spectral_hole_density = self.spectral_hole_density(bin_hz);
+        let resample_fingerprint =
+            cutoff_hz.and_then(|cutoff| resample_fingerprint(cutoff, self.sample_rate));
+
         StftMetrics {
             bandwidth_hz: Some(bandwidth_hz),
             edge_db_per_octave: edge,
             dead_zone_share,
+            cutoff_hz,
+            cutoff_stability_share,
+            cutoff_spread_khz,
+            spectral_hole_density,
+            resample_fingerprint,
         }
     }
+
+    /// The cutoff stability share and spread from the per-frame highest-hot-bin
+    /// histogram: the share of non-silent frames whose highest hot bin falls in
+    /// the modal 0.5 kHz bucket, and the P10–P90 span in kHz of that bin across
+    /// frames. Both are `None` when no frame was analyzed.
+    #[allow(clippy::cast_precision_loss)]
+    fn cutoff_stability(&self, bin_hz: f64) -> (Option<f64>, Option<f64>) {
+        if self.frame_count == 0 {
+            return (None, None);
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let frames = self.frame_count as f64;
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss
+        )]
+        let bucket_of = |bin: usize| -> usize {
+            ((bin as f64 * bin_hz) / STABILITY_BUCKET_HZ).floor() as usize
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let bucket_bins = (STABILITY_BUCKET_HZ / bin_hz).ceil() as usize;
+        let bucket_count = STFT_HALF_SPECTRUM_BINS.div_ceil(bucket_bins.max(1));
+        let mut buckets = vec![0_u64; bucket_count.max(1)];
+        for (bin, &count) in self.hot_histogram.iter().enumerate() {
+            if count > 0 {
+                let index = bucket_of(bin).min(buckets.len() - 1);
+                buckets[index] += count;
+            }
+        }
+        let modal = buckets.iter().copied().max().unwrap_or(0);
+        #[allow(clippy::cast_precision_loss)]
+        let stability_share = modal as f64 / frames;
+        let target = |fraction: f64| -> u64 {
+            #[allow(
+                clippy::cast_precision_loss,
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss
+            )]
+            let rank = (fraction * self.frame_count as f64).ceil() as u64;
+            rank.max(1)
+        };
+        let percentile_bin = |fraction: f64| -> usize {
+            let mut seen = 0_u64;
+            for (bin, &count) in self.hot_histogram.iter().enumerate() {
+                seen = seen.saturating_add(count);
+                if seen >= target(fraction) {
+                    return bin;
+                }
+            }
+            STFT_HALF_SPECTRUM_BINS.saturating_sub(1)
+        };
+        let p10 = percentile_bin(0.10) as f64 * bin_hz / 1000.0;
+        let p90 = percentile_bin(0.90) as f64 * bin_hz / 1000.0;
+        (Some(stability_share), Some((p90 - p10).max(0.0)))
+    }
+
+    /// Spectral-hole density: the share of 0.5 kHz sub-bands inside 4–16 kHz
+    /// whose averaged power is at least [`HOLE_DROP_DB`] below the local
+    /// envelope. The envelope of a sub-band is the median power of the four
+    /// neighbours (two either side) so a narrow hole is judged against the
+    /// content around it, not the global peak.
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap
+    )]
+    fn spectral_hole_density(&self, bin_hz: f64) -> Option<f64> {
+        if self.frame_count == 0 {
+            return None;
+        }
+        let band_bins = (STABILITY_BUCKET_HZ / bin_hz).round().max(1.0) as usize;
+        let first_band = (HOLE_WINDOW_LOW_HZ / STABILITY_BUCKET_HZ) as usize;
+        let last_band = (HOLE_WINDOW_HIGH_HZ / STABILITY_BUCKET_HZ) as usize;
+        let mut powers = Vec::with_capacity(last_band - first_band);
+        for band in first_band..last_band {
+            let start = band * band_bins;
+            let end = (start + band_bins).min(STFT_HALF_SPECTRUM_BINS);
+            if start >= end {
+                continue;
+            }
+            powers.push(self.avg_power[start..end].iter().sum::<f64>() / (end - start) as f64);
+        }
+        if powers.len() < 5 {
+            return None;
+        }
+        let drop_ratio = 10f64.powf(-HOLE_DROP_DB / 10.0);
+        let mut holes = 0_usize;
+        for index in 0..powers.len() {
+            let mut neighbours: Vec<f64> = Vec::with_capacity(4);
+            for offset in [-2_isize, -1, 1, 2] {
+                let neighbour = index as isize + offset;
+                if neighbour >= 0
+                    && let Some(&power) = powers.get(neighbour as usize)
+                {
+                    neighbours.push(power);
+                }
+            }
+            neighbours.sort_by(f64::total_cmp);
+            let envelope = if neighbours.len().is_multiple_of(2) {
+                let mid = neighbours.len() / 2;
+                f64::midpoint(neighbours[mid - 1], neighbours[mid])
+            } else {
+                neighbours[neighbours.len() / 2]
+            };
+            if envelope > 0.0 && powers[index] <= envelope * drop_ratio {
+                holes += 1;
+            }
+        }
+        Some(holes as f64 / powers.len() as f64)
+    }
+}
+
+/// The resampling fingerprint: `HalfSampleRate` when the measured cutoff sits
+/// within [`RESAMPLE_FINGERPRINT_TOLERANCE`] of half the sample rate,
+/// `QuarterSampleRate` when it sits within tolerance of a quarter, and `None`
+/// when it matches neither. The two fractions never overlap, so the check
+/// order is not observable.
+fn resample_fingerprint(cutoff_hz: f64, sample_rate: u32) -> Option<ResampleFingerprint> {
+    if sample_rate == 0 || !cutoff_hz.is_finite() {
+        return None;
+    }
+    let rate = f64::from(sample_rate);
+    let half = rate / 2.0;
+    if (cutoff_hz - half).abs() <= RESAMPLE_FINGERPRINT_TOLERANCE * rate {
+        return Some(ResampleFingerprint::HalfSampleRate);
+    }
+    let quarter = rate / 4.0;
+    if (cutoff_hz - quarter).abs() <= RESAMPLE_FINGERPRINT_TOLERANCE * rate {
+        return Some(ResampleFingerprint::QuarterSampleRate);
+    }
+    None
 }
 
 /// The 4096-point Hann analysis window shared by the analyzer and inspector.
@@ -628,6 +802,11 @@ impl<'a> FidelityMeasurements<'a> {
                     bandwidth_hz: None,
                     edge_db_per_octave: None,
                     dead_zone_share: None,
+                    cutoff_hz: None,
+                    cutoff_stability_share: None,
+                    cutoff_spread_khz: None,
+                    spectral_hole_density: None,
+                    resample_fingerprint: None,
                     effective_bit_depth: None,
                     expected_frames,
                     decoded_frames,
@@ -683,6 +862,11 @@ impl<'a> FidelityMeasurements<'a> {
                 bandwidth_hz: stft_metrics.bandwidth_hz,
                 edge_db_per_octave: stft_metrics.edge_db_per_octave,
                 dead_zone_share: stft_metrics.dead_zone_share,
+                cutoff_hz: stft_metrics.cutoff_hz,
+                cutoff_stability_share: stft_metrics.cutoff_stability_share,
+                cutoff_spread_khz: stft_metrics.cutoff_spread_khz,
+                spectral_hole_density: stft_metrics.spectral_hole_density,
+                resample_fingerprint: stft_metrics.resample_fingerprint,
                 effective_bit_depth,
                 expected_frames,
                 decoded_frames,
@@ -1144,5 +1328,184 @@ mod tests {
             before, after,
             "the analyzer's forward plan must not be rebuilt"
         );
+    }
+    /// Build one mono tone at `frequency_hz`, 4 s at `sample_rate`.
+    fn tone_i16(sample_rate: u32, frequency_hz: f64, amplitude: f64) -> Vec<i16> {
+        let frames = sample_rate * 4;
+        (0..frames)
+            .map(|frame| {
+                let t = f64::from(frame) / f64::from(sample_rate);
+                let value = amplitude * (2.0 * std::f64::consts::PI * frequency_hz * t).sin();
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    (value * 32_767.0).round() as i16
+                }
+            })
+            .collect()
+    }
+
+    /// Run one signal through the analyzer's measurement path at a chosen
+    /// chunk size and return its facts.
+    fn measure_signal(
+        stft: &StftForward,
+        sample_rate: u32,
+        samples: &[i16],
+        chunk_size: usize,
+    ) -> FidelityFacts {
+        let frames = samples.len();
+        let format = DecodeFormat {
+            codec: AudioCodec::Pcm,
+            sample_rate,
+            channels: 1,
+            channels_usize: 1,
+            declared_bits: Some(16),
+            had_verification_check: false,
+            expected_frames: Some(u64::try_from(frames).expect("frames fit u64")),
+            lossless: true,
+        };
+        let f32_samples: Vec<f32> = samples
+            .iter()
+            .map(|sample| f32::from(*sample) / 32_768.0)
+            .collect();
+        let meter = EbuR128::new(1, sample_rate, Mode::I | Mode::LRA | Mode::TRUE_PEAK)
+            .expect("meter init");
+        let mut measurements = FidelityMeasurements::new(stft, &format, meter);
+        for chunk in f32_samples.chunks(chunk_size.max(1)) {
+            measurements
+                .feed(None, chunk, chunk.len())
+                .expect("feed chunk");
+        }
+        measurements
+            .finish(
+                format,
+                u64::try_from(frames).expect("frames fit u64"),
+                None,
+                IntegrityOutcome::NotApplicable,
+            )
+            .expect("finish measurement")
+            .facts
+    }
+
+    #[test]
+    fn test_cutoff_stability_and_spread_follow_the_modal_hot_bucket() {
+        let stft = StftForward::new();
+        let rate = 44_100;
+        let samples = tone_i16(rate, 4_000.0, 0.5);
+        let facts = measure_signal(&stft, rate, &samples, 1024);
+        let stability = facts
+            .cutoff_stability_share
+            .expect("a steady tone has a stability share");
+        assert!(
+            stability >= 0.99,
+            "a single tone puts every frame's highest hot bin in one bucket, got {stability}"
+        );
+        let spread = facts.cutoff_spread_khz.expect("a steady tone has a spread");
+        assert!(
+            spread <= 0.5,
+            "one bucket spans at most 0.5 kHz, got {spread}"
+        );
+
+        // Block-size independence: the same signal fed in different chunks
+        // settles to the same spectrum facts.
+        for chunk in [1_usize, 37, 4096] {
+            let other = measure_signal(&stft, rate, &samples, chunk);
+            assert_fact_close(facts.cutoff_hz, other.cutoff_hz, 1e-6, "cutoff");
+            assert_fact_close(
+                facts.cutoff_stability_share,
+                other.cutoff_stability_share,
+                1e-6,
+                "stability share",
+            );
+            assert_fact_close(
+                facts.cutoff_spread_khz,
+                other.cutoff_spread_khz,
+                1e-6,
+                "spread",
+            );
+            assert_fact_close(
+                facts.spectral_hole_density,
+                other.spectral_hole_density,
+                1e-6,
+                "hole density",
+            );
+            assert_eq!(facts.resample_fingerprint, other.resample_fingerprint);
+        }
+    }
+
+    #[test]
+    fn test_resample_fingerprint_matches_half_and_quarter_rate_cutoffs() {
+        assert_eq!(
+            resample_fingerprint(22_050.0, 44_100),
+            Some(ResampleFingerprint::HalfSampleRate)
+        );
+        assert_eq!(
+            resample_fingerprint(11_025.0, 44_100),
+            Some(ResampleFingerprint::QuarterSampleRate)
+        );
+        assert_eq!(resample_fingerprint(16_900.0, 44_100), None);
+        assert_eq!(resample_fingerprint(0.0, 0), None);
+        assert_eq!(resample_fingerprint(f64::NAN, 44_100), None);
+
+        let stft = StftForward::new();
+        let samples = tone_i16(44_100, 11_025.0, 0.5);
+        let facts = measure_signal(&stft, 44_100, &samples, 1024);
+        assert_eq!(
+            facts.resample_fingerprint,
+            Some(ResampleFingerprint::QuarterSampleRate),
+            "a tone at a quarter of the sample rate fingerprints as such"
+        );
+    }
+
+    #[test]
+    fn test_spectral_hole_density_counts_sub_bands_below_the_local_envelope() {
+        let stft = StftForward::new();
+        let rate = 44_100;
+        let dense = tone_i16(rate, 4_000.0, 0.5);
+        let dense_facts = measure_signal(&stft, rate, &dense, 1024);
+        let dense_density = dense_facts
+            .spectral_hole_density
+            .expect("a tone has a defined hole density");
+        assert!(
+            dense_density <= 0.1,
+            "a smooth tone creates no holes, got {dense_density}"
+        );
+
+        // A 4–16 kHz signal with a deep notch at 8 kHz: the notch sub-band
+        // falls far below the local envelope, so the density rises.
+        let frames = rate * 4;
+        let notched: Vec<i16> = (0..frames)
+            .map(|frame| {
+                let t = f64::from(frame) / f64::from(rate);
+                let two_pi = 2.0 * std::f64::consts::PI;
+                let value = 0.3 * (two_pi * 6_000.0 * t).sin()
+                    + 0.3 * (two_pi * 12_000.0 * t).sin()
+                    + 0.3 * (two_pi * 15_000.0 * t).sin();
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    (value * 32_767.0).round() as i16
+                }
+            })
+            .collect();
+        let notched_facts = measure_signal(&stft, rate, &notched, 1024);
+        let notched_density = notched_facts
+            .spectral_hole_density
+            .expect("a notched signal has a defined hole density");
+        assert!(
+            notched_density > dense_density,
+            "a notch creates a hole: {notched_density} > {dense_density}"
+        );
+    }
+
+    #[test]
+    fn test_silent_facts_keep_every_spectrum_fact_unset() {
+        let stft = StftForward::new();
+        let rate: u32 = 44_100;
+        let silence = vec![0_i16; rate as usize * 2];
+        let facts = measure_signal(&stft, rate, &silence, 1024);
+        assert!(facts.cutoff_hz.is_none());
+        assert!(facts.cutoff_stability_share.is_none());
+        assert!(facts.cutoff_spread_khz.is_none());
+        assert!(facts.spectral_hole_density.is_none());
+        assert!(facts.resample_fingerprint.is_none());
     }
 }

@@ -925,8 +925,11 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
     // Failed never reach this branch, and the library lock is already
     // released.
     if start_fidelity_pass && !rt.fidelity.is_running() {
-        rt.fidelity
-            .submit(FidelityCommand::LibraryWide { force: false });
+        let deep_verify = rt.library.lock_or_recover().fidelity_prefs.deep_verify;
+        rt.fidelity.submit(FidelityCommand::LibraryWide {
+            force: false,
+            deep_verify,
+        });
     }
     // 1c. The relocation worker's settled outcomes: a preview opens the
     //     relocation band, a confirmation closes it with the moved-root
@@ -1591,6 +1594,27 @@ fn tick(inputs: TickInputs<'_>) -> TickOutcome {
             report.cancelled,
             report.first_failure.as_deref(),
         ));
+        if report.deep_analyzed + report.deep_skipped + report.deep_failed > 0 {
+            let deep_line = tr_args(
+                CommonKey::FidelityDeepPassStatus,
+                &[
+                    (
+                        "analyzed",
+                        tr_plural(CommonKey::AnalyzedBefore, report.deep_analyzed as u64, &[]),
+                    ),
+                    (
+                        "skipped",
+                        tr_plural(CommonKey::SkippedBefore, report.deep_skipped as u64, &[]),
+                    ),
+                    (
+                        "failed",
+                        tr_plural(CommonKey::FailedBefore, report.deep_failed as u64, &[]),
+                    ),
+                ],
+            );
+            line.push('\n');
+            line.push_str(&deep_line);
+        }
         if cache.fidelity_status.as_deref() != Some(line.as_str()) {
             cache.fidelity_status = Some(line.clone());
             outcome.fidelity_status = Some(line);

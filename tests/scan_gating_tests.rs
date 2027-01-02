@@ -368,7 +368,10 @@ fn unavailable_removable_root_keeps_tracks_visible_and_gates_scan_and_passes() {
             .is_some_and(|reason| reason.contains("Library Path unavailable"))
     );
     let fidelity_wide = fidelity.run(
-        &FidelityCommand::LibraryWide { force: false },
+        &FidelityCommand::LibraryWide {
+            force: false,
+            deep_verify: false,
+        },
         &CancelToken::new(),
         &WorkBudget::with_cores(LoadProfile::Light, 1),
         &mut |_, _| {},

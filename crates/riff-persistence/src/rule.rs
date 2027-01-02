@@ -54,12 +54,17 @@ pub enum MatchableField {
     /// Whether the stored path's extension is one of the catalog's literal
     /// lossless formats.
     Lossless,
+    /// Whether the Track's current Fidelity Passport judges the audio's
+    /// content lossless: Ready or Silent, a lossless codec, and no provenance
+    /// `Possible` Finding set. A separate question from [`Self::Lossless`],
+    /// which reads only the stored path's suffix.
+    ContentLossless,
 }
 
 impl MatchableField {
     /// Every Matchable Field, in the order the editor lists them. The one
-    /// enumeration of the sixteen.
-    pub const ALL: [Self; 16] = [
+    /// enumeration of the seventeen.
+    pub const ALL: [Self; 17] = [
         Self::Genre,
         Self::Artist,
         Self::AlbumArtist,
@@ -76,6 +81,7 @@ impl MatchableField {
         Self::SampleRate,
         Self::Channels,
         Self::Lossless,
+        Self::ContentLossless,
     ];
 
     /// The stable id a Rule stores for this field — the value of
@@ -101,6 +107,7 @@ impl MatchableField {
             Self::SampleRate => "sample_rate",
             Self::Channels => "channels",
             Self::Lossless => "lossless",
+            Self::ContentLossless => "content_lossless",
         }
     }
 

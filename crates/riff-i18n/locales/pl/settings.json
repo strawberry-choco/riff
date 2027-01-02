@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "Przebieg wierności",
   "settings.advanced.fidelity_after_scan": "Analizuj po każdym skanowaniu",
   "settings.advanced.fidelity_after_scan_detail": "Uruchamiaj przebieg dla całej biblioteki po zakończonym skanowaniu.",
+  "settings.advanced.fidelity_deep_verify": "Głęboka weryfikacja bezstratności",
+  "settings.advanced.fidelity_deep_verify_detail": "Po przebiegu wykonuje głęboką kontrolę bezstratności każdego kwalifikującego się utworu; około 2–4 sekund na minutę dźwięku, więc uruchamiaj ją w tle lub przez noc.",
   "settings.advanced.fidelity_force": "Analizuj ponownie przeanalizowane utwory",
   "settings.advanced.fidelity_force_detail": "Ignoruj zapisane paszporty i analizuj wszystko od nowa.",
   "settings.library.load_profile": "Obciążenie w tle",

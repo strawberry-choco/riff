@@ -35,6 +35,7 @@
 //!
 //! [`RuleTree`]: riff_persistence::store::RuleTree
 
+use riff_library::app::fidelity::{FIDELITY_ANALYSIS_VERSION, PROVENANCE_FINDING_BITS};
 use riff_persistence::errors::StoreError;
 use riff_persistence::field_catalog;
 use riff_persistence::rule::{
@@ -58,6 +59,10 @@ const SECONDS_PER_DAY: u64 = 86_400;
 /// whole milliseconds and the column holds whole nanoseconds, and 1 ms = 1e6 ns
 /// is exact for every value either can carry.
 const NANOS_PER_MILLI: u64 = 1_000_000;
+
+/// The `track_fidelity.status` values whose measurements judge a Track's
+/// content. A `failed` row measured nothing, so it never matches.
+const FIDELITY_JUDGING_STATUSES: &[&str] = &["ready", "silent"];
 
 /// The reason every refusal carries, so a listing that cannot be computed is
 /// distinguishable from one that matched nothing. `StoreError` has one variant
@@ -303,12 +308,14 @@ impl Compiler {
             Fact::Integer | Fact::DurationNanos | Fact::HistoryNanos => {
                 format!("{} IS NULL", column.column)
             }
-            // The catalog never offers `is missing` for a flag or for a path
-            // suffix, and neither has an absent state to test: a `NOT NULL
-            // DEFAULT 0` column always has an answer, and a path always has an
-            // extension-or-not. Reaching here means a row that contradicts the
-            // catalog, which is a refusal, not a constant to invent.
-            Fact::Flag | Fact::LosslessSuffix => {
+            // The catalog never offers `is missing` for a flag, a path suffix
+            // or a Passport-backed fact, and none has an absent state to test:
+            // a `NOT NULL DEFAULT 0` column always has an answer, a path
+            // always has an extension-or-not, and a missing Passport is the
+            // *answer* (content is not judged lossless), not an absence.
+            // Reaching here means a row that contradicts the catalog, which is
+            // a refusal, not a constant to invent.
+            Fact::Flag | Fact::LosslessSuffix | Fact::ContentPassport => {
                 return Err(refusal(format!(
                     "the Rule tests \"{field_id}\" with \"{operator_id}\", but that field has no absent value"
                 )));
@@ -342,6 +349,9 @@ impl Compiler {
             ) => self.history_test(column, semantic, value, field_id, operator_id),
             (Fact::Flag | Fact::LosslessSuffix, Semantic::Equality) => {
                 self.yes_no_test(column, value, field_id, operator_id)
+            }
+            (Fact::ContentPassport, Semantic::Equality) => {
+                self.content_passport_test(value, field_id, operator_id)
             }
             _ => Err(refusal(format!(
                 "the Rule tests \"{field_id}\" with \"{operator_id}\" in a way this build cannot compile"
@@ -544,6 +554,71 @@ impl Compiler {
             format!("({lossless})")
         } else {
             format!("NOT ({lossless})")
+        })
+    }
+
+    /// The Content lossless test: does the Track have a **current-version**
+    /// Fidelity Passport whose measurements judge its content lossless?
+    ///
+    /// One correlated `EXISTS` over `track_fidelity`, keyed on `tracks.path`
+    /// and never a join — a join would multiply a Track by its rows and leak
+    /// into the listing's total. The predicate asks, in one row:
+    ///
+    /// * the row is the Track's own (`path = tracks.path`) and at the current
+    ///   [`FIDELITY_ANALYSIS_VERSION`], so a stale Passport is unanalyzed, the
+    ///   same reading the coverage header uses;
+    /// * its status is Ready or Silent, so a Failed row — which measured
+    ///   nothing — never matches;
+    /// * its codec is lossless;
+    /// * its `finding_mask` carries none of the
+    ///   [`PROVENANCE_FINDING_BITS`] (`Possible` transcode, upscale, inflated
+    ///   bit depth, narrow band, mixed sources). The direct measurements
+    ///   (clipped, integrity, truncated) are deliberately outside the mask: a
+    ///   clipped or truncated lossless file is still lossless content.
+    ///
+    /// `EXISTS` is two-valued by construction, so the positive answer is
+    /// `EXISTS(...)` and the negative is a literal `NOT EXISTS(...)` — never
+    /// `NOT (EXISTS(...) = ?)`, which would let a missing Passport read as
+    /// unknown and drop the Track from "is not". A Track with no Passport has
+    /// no judging row, so it answers *no* on the positive side and is swept
+    /// up by `is not` for free, exactly like an absent tag.
+    ///
+    /// The lossless-codec column is `codec_lossless`, an `INTEGER` flag: a
+    /// row whose flag is `NULL` cannot match `= 1`, and `IN` over an empty
+    /// status list would be false for every row — neither state is stored, and
+    /// both answer *no*.
+    fn content_passport_test(
+        &mut self,
+        value: &RuleValue,
+        field_id: &str,
+        operator_id: &str,
+    ) -> Result<String, StoreError> {
+        let RuleValue::YesNo(yes) = value else {
+            return Err(refusal(format!(
+                "the Rule testing \"{field_id}\" with \"{operator_id}\" needs a yes or a no"
+            )));
+        };
+        let version = self.bind(Bound::Integer(i64::from(FIDELITY_ANALYSIS_VERSION)));
+        let statuses = FIDELITY_JUDGING_STATUSES
+            .iter()
+            .map(|status| format!("'{status}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let provenance = self.bind(Bound::Integer(
+            i64::try_from(PROVENANCE_FINDING_BITS).unwrap_or(i64::MAX),
+        ));
+        let judged = format!(
+            "EXISTS (SELECT 1 FROM track_fidelity f \
+             WHERE f.path = tracks.path \
+               AND f.analysis_version = {version} \
+               AND f.status IN ({statuses}) \
+               AND f.codec_lossless = 1 \
+               AND (f.finding_mask & {provenance}) = 0)"
+        );
+        Ok(if *yes {
+            judged
+        } else {
+            format!("NOT {judged}")
         })
     }
 

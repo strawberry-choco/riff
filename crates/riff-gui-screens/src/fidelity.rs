@@ -1160,7 +1160,7 @@ fn analyzing_block(palette: Signal<Palette>) -> impl IntoElement {
 fn summary_band(state: UiState, palette: Signal<Palette>, flags: FlagsView) -> AnyElement {
     match flags {
         FlagsView::None => view().into_element(),
-        FlagsView::Clean => view()
+        FlagsView::Clean { abstention } => view()
             .flex_col()
             .gap(px(tokens::SPACE_XS))
             .test_id("fidelity-flags")
@@ -1176,6 +1176,13 @@ fn summary_band(state: UiState, palette: Signal<Palette>, flags: FlagsView) -> A
                     .text_color(move || palette.get().ink_3)
                     .test_id("fidelity-flags-note"),
             )
+            .children(abstention.map(|note| {
+                text(move || note.clone())
+                    .role_label()
+                    .text_color(move || palette.get().ink_2)
+                    .test_id("fidelity-flags-abstention")
+                    .into_element()
+            }))
             .into_element(),
         FlagsView::Findings(lines) => {
             let count = lines.len() as u64;

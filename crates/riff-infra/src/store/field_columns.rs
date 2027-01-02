@@ -64,6 +64,11 @@ pub enum Fact {
     /// Not a tagged column at all: a case-insensitive suffix match on the
     /// stored path against [`field_catalog::LOSSLESS_EXTENSIONS`].
     LosslessSuffix,
+    /// Not a tagged column at all: whether the Track's current Fidelity
+    /// Passport judges its content lossless. Answered by a correlated
+    /// `EXISTS` over `track_fidelity` in the compiler, never by a column of
+    /// `tracks`.
+    ContentPassport,
 }
 
 /// The fields the `Application Store` can answer a column-level read for.
@@ -174,6 +179,13 @@ pub const FIELD_COLUMNS: &[FieldColumn] = &[
         field: MatchableField::Lossless,
         column: "path",
         fact: Fact::LosslessSuffix,
+    },
+    FieldColumn {
+        // Not a `tracks` column: the compiler reads `track_fidelity` through
+        // a correlated subquery keyed on this path.
+        field: MatchableField::ContentLossless,
+        column: "path",
+        fact: Fact::ContentPassport,
     },
 ];
 

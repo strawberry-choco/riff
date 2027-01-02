@@ -215,6 +215,9 @@ pub struct PassPrefs {
 pub struct FidelityPrefs {
     /// A completed Library Scan starts a library-wide Fidelity Pass.
     pub analyze_after_scan: bool,
+    /// A library-wide Fidelity Pass continues into the deep lossless
+    /// verification phase after the fast phase completes. Defaults off.
+    pub deep_verify: bool,
 }
 
 /// The Background load preference (see [`LoadProfile`]): how much of the

@@ -153,6 +153,12 @@ key_enum! {
         AdvancedFidelityAfterScan => "settings.advanced.fidelity_after_scan",
         /// The Analyze after every scan toggle detail.
         AdvancedFidelityAfterScanDetail => "settings.advanced.fidelity_after_scan_detail",
+        /// The Deep lossless verification toggle label.
+        AdvancedFidelityDeepVerify => "settings.advanced.fidelity_deep_verify",
+        /// The Deep lossless verification toggle detail (approximate cost
+        /// and background/overnight guidance).
+        AdvancedFidelityDeepVerifyDetail => "settings.advanced.fidelity_deep_verify_detail",
+
         /// The Re-analyze analyzed tracks toggle label.
         AdvancedFidelityForce => "settings.advanced.fidelity_force",
         /// The Re-analyze analyzed tracks toggle detail.

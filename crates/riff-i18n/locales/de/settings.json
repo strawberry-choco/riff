@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "Fidelity-Durchlauf",
   "settings.advanced.fidelity_after_scan": "Nach jedem Scan analysieren",
   "settings.advanced.fidelity_after_scan_detail": "Nach einem abgeschlossenen Scan einen bibliotheksweiten Durchlauf starten.",
+  "settings.advanced.fidelity_deep_verify": "Tiefe Lossless-Prüfung",
+  "settings.advanced.fidelity_deep_verify_detail": "Führt nach dem Durchlauf eine tiefe Lossless-Prüfung für jede geeignete Spur aus; etwa 2–4 Sekunden pro Audiominute, daher im Hintergrund oder über Nacht laufen lassen.",
   "settings.advanced.fidelity_force": "Analysierte Titel erneut analysieren",
   "settings.advanced.fidelity_force_detail": "Gespeicherte Passporte ignorieren und alles neu analysieren.",
   "settings.library.load_profile": "Hintergrundlast",

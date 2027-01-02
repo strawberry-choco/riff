@@ -8,6 +8,7 @@
   "model.field.album_artist": "Artista do álbum",
   "model.field.artist": "Artista",
   "model.field.channels": "Canais",
+  "model.field.content_lossless": "Conteúdo sem perda",
   "model.field.comment": "Comentário",
   "model.field.composer": "Compositor",
   "model.field.date_added": "Data de adição",

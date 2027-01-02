@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "Pass di Fedeltà",
   "settings.advanced.fidelity_after_scan": "Analizza dopo ogni scansione",
   "settings.advanced.fidelity_after_scan_detail": "Avvia un pass sull'intera libreria dopo una scansione completata.",
+  "settings.advanced.fidelity_deep_verify": "Verifica profonda senza perdita",
+  "settings.advanced.fidelity_deep_verify_detail": "Esegue un controllo profondo senza perdita su ogni traccia idonea dopo il passaggio; circa 2–4 secondi per minuto di audio, quindi avvialo in background o durante la notte.",
   "settings.advanced.fidelity_force": "Rianalizza i brani analizzati",
   "settings.advanced.fidelity_force_detail": "Ignora i passaporti memorizzati e rianalizza tutto.",
   "settings.library.load_profile": "Carico in background",

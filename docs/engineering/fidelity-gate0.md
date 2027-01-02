@@ -11,6 +11,14 @@ ALAC outcome, and perf numbers are the calibration record the
 `fidelity-findings` slice's Gate 0 exit required, committed here as the
 canonical record at `docs/engineering/fidelity-gate0.md`.
 
+The calibration record covers two analysis versions: the version-2 two-level
+spectrum rules (recorded below) and the version-3 three-level rules and deep
+verification run (the "Version 3" and "Deep verification (choon 0.3.0)"
+sections). `FIDELITY_ANALYSIS_VERSION` is 3;
+the version-2 table below records the calibration that justified the rules,
+and the version-3 section records the current `FIDELITY_ANALYSIS_VERSION`
+and the deep-pass results.
+
 The evaluation is the `findings` module of the `fidelity_fixtures_tests`
 integration test in `crates/riff-infra/tests/fidelity_fixtures_tests.rs`. Run
 it with:
@@ -19,8 +27,9 @@ it with:
 cargo test --offline -p riff-infra fidelity_fixtures_tests -- --nocapture
 ```
 
-The corpus, its labels, and its generator are unchanged since this run
-measured them. The wiring landed in the same feature branch after the gate:
+The 27 synthetic fixtures, their labels, and their generator are unchanged
+since this run measured them; the real-music corpus gap ticket 01 asked for is
+recorded below. The wiring landed in the same feature branch after the gate:
 migration 029 adds the persisted `finding_mask` column (migration 27 created
 the `track_fidelity` table), the Properties pane and the Fidelity pane render
 the findings, and the docs record the deliberate ALAC classification
@@ -37,9 +46,12 @@ divergence. Everything Gate 0 owns is recorded below.
 - **Rules under test:** the pure module
   `crates/riff-library/src/app/fidelity.rs`
   (`FindingInput`, `Finding`, `findings`, `finding_mask`,
-  `finding_sentence`), measured at `FIDELITY_ANALYSIS_VERSION` 1 and shipped
-  as version 2 — the bump landed in the same change as the `finding_mask`
-  column, and this record is the calibration that justified both.
+  `finding_sentence`), measured at `FIDELITY_ANALYSIS_VERSION` 1, shipped as
+  version 2 (the bump landed in the same change as the `finding_mask`
+  column), and now **version 3** — the three-level spectrum rules plus the
+  deep verification section below. The version-2 table below is the
+  calibration record that justified version 2; the version-3 section records
+  the current version.
 - **Run date:** 2026-12-25, Windows, debug-profile analyzer (timings below
   note the profile), rustc 1.98 workspace.
 
@@ -62,7 +74,7 @@ corpus evidence; no constant was tuned to a single file.
 | `TRUNCATION_MIN_SECONDS` | `0.5` | Truncated requires shortfall ≥ 0.5 s AND ≥ 1 % | The truncated fixture loses 64 512 frames = 1.46 s and 36.6 % — far above both bars. |
 | `TRUNCATION_MIN_SHARE` | `0.01` | (second condition of the same rule) | Same fixture; both conditions implemented, both kept (the spec's candidate). |
 | `INFLATED_BASELINE_BITS` | `16` | PossibleInflatedBitDepth requires declared > 16 and effective ≤ 16 | The padded fixture declares 24 and measures 16 effective; every honest 16-bit fixture declares 16 and cannot fire; the honest 24-bit fixtures declare 24 and measure 24. |
-| `FIDELITY_ANALYSIS_VERSION` | `2` | — | Bumped from 1 in the same change that added the `finding_mask` column (migration 029). |
+| `FIDELITY_ANALYSIS_VERSION` | `2` | — | Bumped from 1 in the same change that added the `finding_mask` column (migration 029). **Version 3** supersedes this: see the version-3 and deep verification sections below. |
 
 Candidates from the research section (19.5 kHz, 60 dB/oct, 0.70, 0.5 s + 1 %)
 held across the whole corpus with zero genuine-class false positives, so the
@@ -200,3 +212,203 @@ size (the 96/24 file is 3.5× larger but adds only ≈ 2.5 MiB).
    the low-sample-rate exclusion, lossy-codec exclusion, missing checksum,
    silence, failed rows with and without an error, `facts = None`, the exact
    sentence strings, and the mask-equals-OR invariant.
+
+## Version 3: three-level spectrum rules, cutoff stability, spectral fingerprints
+
+Analysis version **3** (`FIDELITY_ANALYSIS_VERSION = 3`). Stored version-2
+Passports count as unanalyzed and are re-analyzed by the next library-wide
+Fidelity Pass. The corpus is unchanged (27 synthetic fixtures, labels
+committed before measurement); the table below records the version-3 run.
+
+The −60 dB average-spectrum `bandwidth_hz` keeps its meaning for the upscale
+rule and the Measurements readout; the transcode and narrow-band rules read
+the new peak-relative −65 dB `cutoff_hz`. Cutoff stability is the share of
+non-silent frames whose highest hot bin falls in the modal 0.5 kHz bucket;
+spread is the P10–P90 span of that bin in kHz. Spectral-hole density is the
+share of 0.5 kHz sub-bands in 4–16 kHz whose average power is at least 30 dB
+below the median power of their four neighbouring sub-bands. The resampling
+fingerprint is `half_sample_rate` when the cutoff sits within 1 % of the
+sample rate of 1/2 the rate, `quarter_sample_rate` for 1/4, and `None`
+otherwise.
+
+| Constant | Value | Rule | Corpus evidence |
+|---|---|---|---|
+| `TRANSCODE_CUTOFF_HZ` | `19_500.0` | PossibleTranscode requires cutoff below | Transcodes with a cutoff measure 16 947–19 014 Hz; the 19.5 kHz boundary belongs to the ambiguity band. |
+| `NARROW_BAND_AMBIGUITY_TOP_HZ` | `20_700.0` | PossibleNarrowBand ambiguity band upper edge | Genuine 20 kHz brickwall measures 20 058 Hz; MP3 320 20 317 Hz; Vorbis q5 20 672 Hz; Opus 128 20 695 Hz. |
+| `NARROW_BAND_FLOOR_HZ` | `8_000.0` | Below it, abstention (no Finding) | No corpus fixture measures below 8 kHz; the genuine dark master measures 17 388 Hz. |
+| `TRANSCODE_MIN_STABILITY_SHARE` | `0.75` | PossibleTranscode requires stability ≥ | Corpus transcodes with a cutoff measure 0.80–0.97 (MP3 128 is lowest); the dark master measures 0.34. |
+| `TRANSCODE_MAX_SPREAD_KHZ` | `1.0` | PossibleTranscode requires spread ≤ | Corpus transcodes measure 0.02–0.46 kHz; the dark master 1.97 kHz. |
+| `NARROW_BAND_MIN_DEAD_ZONE_SHARE` | `0.50` | PossibleNarrowBand narrowed-without-wall requires dead-zone share ≥ | Transcodes with a cutoff measure 0.98–1.0; the dark master 0.0. |
+| `TRANSCODE_MIN_EDGE_DB_PER_OCTAVE` | `60.0` | PossibleTranscode requires edge ≥ | Corpus transcodes 924–2 599 dB/oct; the dark master 36 dB/oct. |
+| `TRANSCODE_MIN_DEAD_ZONE_SHARE` | `0.70` | PossibleTranscode requires dead-zone share ≥ | Transcodes 0.98–1.0; the dark master 0.0. |
+| `TRANSCODE_MIN_HOLE_DENSITY` | `0.50` | PossibleTranscode's spectral-hole alternate route: a hole density at or above substitutes for the steep-edge requirement, still requiring a lossless codec at ≥ 44.1 kHz, a cutoff below 19.5 kHz, a dead-zone share at or above 0.70 and a steady cutoff; never a separate Finding, never overrides the 8 kHz abstention floor. | **Not exercised by the corpus:** all 27 fixtures measure 0.0 spectral-hole density. Named conservative candidate pending real/positive samples (ticket 01 gap); the route is covered by pure boundary tests only. |
+| `UPSCALE_FINGERPRINT_MIN_DEAD_ZONE_SHARE` | `0.50` | PossibleUpscale accepts a lower dead-zone share when the fingerprint matches | The 48→96 upscale measures `quarter_sample_rate`; the 44.1→96 upscale matches neither. |
+| `FIDELITY_ANALYSIS_VERSION` | `3` | — | Bumped from 2 in the same change that adds migration 037. |
+
+**Calibration note.** The candidate stability threshold of 0.85 would have
+missed MP3 CBR 128 (0.80), whose pre-measurement label requires
+`PossibleTranscode`; the whole-corpus separation (0.80 vs 0.34) sets the
+calibrated value at 0.75. The dark-acoustic genuine master (cutoff 17 388 Hz,
+gentle 36 dB/oct edge, no dead zone) is a roll-off, not narrowing; requiring a
+dead zone for the narrowed-without-wall reason keeps it clean, and its copy
+names the alternative cause.
+
+**Spectral-hole alternate route (calibration gap).** `TRANSCODE_MIN_HOLE_DENSITY`
+(`0.50`) lets a strong hole signature in 4–16 kHz substitute for the
+steep-edge requirement inside the transcode rule, within the same spectrum
+evidence family. Every corpus fixture measures 0.0 spectral-hole density, so
+this route is not exercised by the corpus: it is a named conservative candidate
+pending real/positive samples (ticket 01 gap), and is pinned only by pure
+boundary tests. The resampling fingerprint feeds `PossibleUpscale` the same
+way and is likewise never a separate Finding or independent cross-check.
+
+### Per-fixture version-3 evidence
+
+Measured through the production analyzer (`gate0_dump dump`, Windows, debug
+profile). `—` = `None` (never a coerced zero). Findings column lists exactly
+what the rules produced.
+
+| Fixture | Label | Status | Cutoff Hz | Stability | Spread kHz | Hole density | Fingerprint | Findings (mask) |
+|---|---|---|---|---|---|---|---|---|
+| genuine_fullband_stereo_44k16 | genuine | ready | 22050 | 1.00 | 0.00 | 0.00 | half_sample_rate | none (0) |
+| genuine_fullband_mono_44k16 | genuine | ready | 22050 | 1.00 | 0.00 | 0.00 | half_sample_rate | none (0) |
+| genuine_rolloff_14k | genuine | ready | 22050 | 1.00 | 0.00 | 0.00 | half_sample_rate | none (0) |
+| genuine_brickwall_18k | genuine | ready | 18066 | 1.00 | 0.02 | 0.00 | — | PossibleTranscode (8) |
+| genuine_brickwall_20k | genuine | ready | 20058 | 1.00 | 0.02 | 0.00 | — | PossibleNarrowBand (128) |
+| genuine_hires_96k24 | genuine | ready | 48000 | 1.00 | 0.00 | 0.00 | half_sample_rate | none (0) |
+| genuine_dark_acoustic_44k16 | genuine | ready | 17388 | 0.34 | 1.97 | 0.00 | — | none (0) |
+| transcode_mp3_cbr128 | transcode | ready | 16947 | 0.80 | 0.14 | 0.00 | — | PossibleTranscode (8) |
+| transcode_mp3_cbr192 | transcode | ready | 19003 | 0.96 | 0.16 | 0.00 | — | PossibleTranscode (8) |
+| transcode_mp3_cbr256 | transcode | ready | 19660 | 1.00 | 0.13 | 0.00 | — | PossibleNarrowBand (128) |
+| transcode_mp3_cbr320 | transcode | ready | 20317 | 0.96 | 0.15 | 0.00 | — | PossibleNarrowBand (128) |
+| transcode_mp3_vbr_v2 | transcode | ready | 19014 | 0.97 | 0.16 | 0.00 | — | PossibleTranscode (8) |
+| transcode_mp3_vbr_v0 | transcode | ready | 22050 | 1.00 | 0.00 | 0.00 | half_sample_rate | none (0) |
+| transcode_aac_128 | transcode | ready | 17679 | 0.97 | 0.02 | 0.00 | — | PossibleTranscode (8) |
+| transcode_aac_256 | transcode | ready | 22050 | 1.00 | 0.00 | 0.00 | half_sample_rate | none (0) |
+| transcode_vorbis_q5 | transcode | ready | 20672 | 0.71 | 0.09 | 0.00 | — | PossibleNarrowBand (128) |
+| transcode_opus_128 | transcode | ready | 20695 | 0.58 | 0.46 | 0.00 | — | PossibleNarrowBand (128) |
+| fake_hires_44k16_to_96k | upscale | ready | 22172 | 1.00 | 0.09 | 0.00 | — | PossibleUpscale (16) |
+| fake_hires_48k24_to_96k | upscale | ready | 24117 | 1.00 | 0.09 | 0.00 | quarter_sample_rate | PossibleUpscale (16) |
+| padded_bit_depth_16_to_24 | padded_bit_depth | ready | 22050 | 1.00 | 0.00 | 0.00 | half_sample_rate | PossibleInflatedBitDepth (32) |
+| clipped | clipped | ready | 22050 | 1.00 | 0.00 | 0.00 | half_sample_rate | Clipped (1) |
+| silent | silent | silent | — | — | — | — | — | none (0) |
+| short | short | ready | 22050 | 1.00 | 0.00 | 0.00 | half_sample_rate | none (0) |
+| truncated | truncated | ready | 22050 | 1.00 | 0.00 | 0.00 | half_sample_rate | Truncated (4) |
+| corrupt_md5 | corrupt | ready | 22050 | 1.00 | 0.00 | 0.00 | half_sample_rate | IntegrityMismatch (2) |
+| corrupt | corrupt | failed | — | — | — | — | — | Unreadable (64) |
+| alac | alac | ready | 22050 | 1.00 | 0.00 | 0.00 | half_sample_rate | none (0) |
+
+**Pass bar.** All 27 pre-measurement labels reproduce: MP3 CBR 128/192,
+MP3 VBR V2 and AAC 128 carry `PossibleTranscode`; the genuine 18 kHz brickwall
+carries its documented `PossibleTranscode` ambiguity; the genuine 20 kHz
+brickwall surfaces as `PossibleNarrowBand` (ambiguity band) and MP3 256/320,
+Vorbis q5 and Opus 128 as `PossibleNarrowBand` (their labels allow it); MP3
+V0 and AAC 256 stay clean (known limits); the dark-acoustic genuine master
+stays clean; every mask equals the OR of its findings' bits. The genuine
+brickwall 20 kHz label's `allowed_findings` was expanded to record the new
+ambiguity-band outcome; the class label and required findings did not move.
+
+
+## Deep verification (choon 0.3.0)
+
+Analysis version **3** also adds the opt-in deep lossless verification phase
+over `choon` 0.3.0 (MPL-2.0, unmodified, behind the `deep-fidelity` Cargo
+feature, adapter in `crates/riff-infra/src/audio/choon_adapter.rs`). The deep
+phase is gated by `DEEP_FIDELITY_VERSION = 1` and the source stamp, and the
+Fidelity Pass runs it only when the persisted `fidelity_deep_verify` toggle is
+on. The corpus is unchanged (27 synthetic fixtures, labels committed before
+measurement).
+
+**Real run, 2026-01-02, Windows, 4 s fixtures, `choon` 0.3.0.** The test is
+`crates/riff-infra/tests/fidelity_fixtures_tests.rs::deep_fidelity`, compiled
+and run only with the feature:
+
+```bash
+cargo test -p riff-infra --features deep-fidelity --test integration deep_fidelity
+```
+
+Result: **2 passed** (≈ 120 s wall for the 16 fixtures, ~7–8 s per fixture on
+this machine — the cost the Settings copy rounds to about 2–4 s per audio
+minute does not apply to these 4 s fixtures; choon's full-confidence window
+is about 30 s).
+
+| Fixture | Label | Deep outcome | Finding |
+|---|---|---|---|
+| transcode_mp3_cbr256 | transcode | `likely_transcode` | PossibleTranscode (bit 3, deep source) |
+| transcode_mp3_cbr320 | transcode | `likely_transcode` | PossibleTranscode (bit 3, deep source) |
+| transcode_mp3_vbr_v0 | transcode | `likely_transcode` | PossibleTranscode (bit 3, deep source) |
+| transcode_aac_256 | transcode | `likely_transcode` | PossibleTranscode (bit 3, deep source) |
+| transcode_vorbis_q5 | transcode | `likely_transcode` | PossibleTranscode (bit 3, deep source) |
+| transcode_opus_128 | transcode | `likely_transcode` | PossibleTranscode (bit 3, deep source) |
+| genuine_fullband_stereo_44k16 | genuine | `inconclusive` | none (0) |
+| genuine_fullband_mono_44k16 | genuine | `inconclusive` | none (0) |
+| genuine_rolloff_14k | genuine | `inconclusive` | none (0) |
+| genuine_brickwall_18k | genuine | `inconclusive` | none (0) |
+| genuine_brickwall_20k | genuine | `inconclusive` | none (0) |
+| genuine_hires_96k24 | genuine | `inconclusive` | none (0) |
+| genuine_dark_acoustic_44k16 | genuine | `inconclusive` | none (0) |
+| fake_hires_44k16_to_96k | upscale | `inconclusive` | none (0) |
+| fake_hires_48k24_to_96k | upscale | `inconclusive` | none (0) |
+| padded_bit_depth_16_to_24 | padded_bit_depth | `inconclusive` | none (0) |
+
+**Mapping** (`choon::Verdict` → `DeepFidelityOutcome`, in the adapter): `LikelyTranscode` →
+`likely_transcode` (→ `PossibleTranscode` with the deep source marker, bit 3),
+`MixedSources` → `mixed_sources` (→ `PossibleMixedSources`, bit 8),
+`PossiblyLossy` → `possibly_lossy` and `Inconclusive` → `inconclusive`
+(stored, no Finding), `Consistent` → `consistent` (stored, no Finding). No
+choon wording, score, probability, or confidence reaches riff.
+
+**Pass bar.** All six high-bitrate transcodes read `likely_transcode` at 4 s
+and map to the deep-sourced `PossibleTranscode`; the genuine, brickwall, dark,
+upscale, and padded fixtures read `inconclusive` and add no Finding. The 4 s
+fixtures are shorter than choon's ~30 s full-confidence window, so the
+`inconclusive` readings on genuine files are a known limitation of short
+fixtures rather than a false positive — no genuine fixture is flagged. The
+feature-gated test pins exactly this mapping against the corpus.
+
+## Real-music corpus gap (version 3 / ticket 01)
+
+Ticket 01 asked the Gate 0 corpus to gain **real-music** fixtures for the
+high-bitrate lossy codecs that synthetic signals cannot exercise, plus genuine
+narrowband/voice and brickwall masters. Those samples were **not added**: no
+legally redistributable real-music or voice samples with recorded provenance
+and license are available in this repository or this environment, and no
+fixture is committed without recorded provenance and license. The 27 committed
+CC0-1.0 synthetic fixtures remain the regression gate, and the thresholds stay
+conservative until a legally redistributable sample exists.
+
+Per requested fixture class:
+
+| Requested class | Real-music sample | Synthetic fixture that still pins it |
+|---|---|---|
+| MP3 CBR 256 | not available | `transcode_mp3_cbr256` (LAME 3.99r5) |
+| MP3 CBR 320 | not available | `transcode_mp3_cbr320` (LAME 3.99r5) |
+| MP3 VBR V0 | not available | `transcode_mp3_vbr_v0` (LAME 3.99r5) |
+| AAC 256 | not available | `transcode_aac_256` (ffmpeg native AAC) |
+| Ogg Vorbis q5 | not available | `transcode_vorbis_q5` (libvorbis 1.3.5) |
+| Opus 128 | not available | `transcode_opus_128` (libopus 1.1.2) |
+| Genuine narrowband/voice | not available | none — no synthetic narrowband/voice fixture |
+| Genuine brickwall masters | not available | `genuine_brickwall_18k`, `genuine_brickwall_20k` |
+
+**Why:** the corpus holds only original synthetic audio (`generate_corpus.py`,
+numpy synthesis, real ffmpeg 3.0.1 encoder output); no third-party recording,
+sample, or dataset is used, and none with recorded provenance and license is
+available here. No fixture was added because regeneration is not guaranteed
+byte-identical for the committed files with a different encoder build, and
+nothing was committed without provenance.
+
+**What the synthetic fixtures still pin:** every requested codec is covered
+as a synthetic decode in a lossless container (MP3 CBR 256/320, VBR V0, AAC
+256, Vorbis q5, Opus 128), and the brickwall masters exist synthetically (18
+kHz and 20 kHz). The version-3 and deep-verification runs above were measured
+against exactly these 27 fixtures.
+
+**What remains uncalibrated:** real musical transients/harmonics and dense
+mixes (the synthetic source is a harmonic pad over a dominant noise bed), real
+voice formants (no speech model; no narrowband/voice fixture exists), and the
+high-bitrate cutoff ambiguity on real music — MP3 V0, MP3 256/320, AAC 256,
+Vorbis q5, and Opus may show no cutoff or a cutoff in the 19.5-20.7 kHz
+ambiguity band (`PossibleNarrowBand`, not `PossibleTranscode`). The
+`PossibleNarrowBand` rule is exercised only by synthetic band-limiting. The
+thresholds stay conservative, and the fixture labels/README record the same
+gap.

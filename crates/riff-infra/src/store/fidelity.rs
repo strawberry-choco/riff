@@ -15,7 +15,8 @@
 
 use riff_persistence::errors::StoreError;
 use riff_persistence::fidelity::{
-    AudioCodec, FidelityFacts, FidelityStatus, FlaggedTrack, IntegrityOutcome, TrackFidelity,
+    AudioCodec, DeepFidelityOutcome, FidelityFacts, FidelityStatus, FlaggedTrack, IntegrityOutcome,
+    ResampleFingerprint, TrackFidelity,
 };
 use riff_persistence::store::{FidelityCoverage, FidelityStamp, FidelityStore, StoreGeneration};
 use riff_persistence::track::TrackId;
@@ -27,13 +28,17 @@ use super::sqlite::{
     SessionGeneration, SqliteStore, store_refusal, track_columns_lit, track_from_row,
 };
 
-/// The full `track_fidelity` projection, in schema column order.
+/// The full `track_fidelity` projection, in schema column order. The deep
+/// verification columns (`deep_outcome`, `deep_version`, `deep_scanned_at_nanos`)
+/// ride at the tail after the version-3 spectrum facts.
 const SELECT_BY_PATH_SQL: &str = "SELECT path, analysis_version, source_len,
         source_mtime_nanos, status, error, codec, codec_lossless, sample_rate,
         channels, bit_depth, bitrate_bps, loudness_lufs, true_peak_dbtp,
         sample_peak_dbfs, loudness_range_lu, plr_lu, clipped_samples, clipped_runs,
         bandwidth_hz, edge_db_per_octave, dead_zone_share, effective_bit_depth,
-        expected_frames, decoded_frames, integrity, computed_at_nanos, finding_mask
+        expected_frames, decoded_frames, integrity, computed_at_nanos, finding_mask,
+        cutoff_hz, cutoff_stability_share, cutoff_spread_khz, spectral_hole_density,
+        resample_fingerprint, deep_outcome, deep_version, deep_scanned_at_nanos
  FROM track_fidelity WHERE path = ?1";
 
 /// The flagged predicate, spelled once: a current-version Passport is
@@ -62,13 +67,17 @@ fn coverage_sql() -> String {
     )
 }
 
-/// Every current-version Passport's freshness stamp, without loading facts.
+/// Every current-version Passport's freshness stamp, without loading facts:
+/// the analysis version, source stamp, and the deep-phase planning facts
+/// (`status`, `codec_lossless`, `deep_outcome`, `deep_version`,
+/// `deep_scanned_at_nanos`).
 const STAMPS_SQL: &str = "SELECT path, analysis_version, source_len,
-        source_mtime_nanos
+        source_mtime_nanos, status, codec_lossless, deep_outcome, deep_version,
+        deep_scanned_at_nanos
  FROM track_fidelity WHERE analysis_version = ?1";
-/// One page of the flagged review list: the track rows whose Passport at
-/// `?1` is flagged, each joined to that Passport's summary — status,
-/// finding mask and error — through three correlated scalar subqueries at
+/// The whole flagged review list: the track rows whose Passport at `?1` is
+/// flagged, each joined to that Passport's summary — status, finding mask,
+/// error and measured cutoff — through four correlated scalar subqueries at
 /// the requested version. The flagged predicate is
 /// [`FLAGGED_PREDICATE_SQL`] — the one text [`coverage_sql`]'s flagged
 /// aggregate splices too — so the count and the rows can never disagree;
@@ -78,8 +87,10 @@ const STAMPS_SQL: &str = "SELECT path, analysis_version, source_len,
 /// subquery over the Passport instead, and the summary columns ride in
 /// correlated scalar subqueries over the same Passport row at `?1`.
 /// [`flagged_track_from_row`] reads the spliced columns positionally: the
-/// 23 track columns, then status (23), finding mask (24) and error (25).
-fn flagged_page_sql() -> String {
+/// 23 track columns, then status (23), finding mask (24), error (25) and
+/// cutoff (26). The read takes no offset or limit: the projection ranks the
+/// full list before slicing.
+fn flagged_rows_sql() -> String {
     format!(
         "SELECT {}, (
           SELECT f.status FROM track_fidelity f
@@ -90,6 +101,9 @@ fn flagged_page_sql() -> String {
         ), (
           SELECT f.error FROM track_fidelity f
           WHERE f.path = t.path AND f.analysis_version = ?1
+        ), (
+          SELECT f.cutoff_hz FROM track_fidelity f
+          WHERE f.path = t.path AND f.analysis_version = ?1
         )
      FROM tracks t
      WHERE EXISTS (
@@ -98,8 +112,7 @@ fn flagged_page_sql() -> String {
             AND f.analysis_version = ?1
             AND ({FLAGGED_PREDICATE_SQL})
         )
-     ORDER BY t.path ASC
-     LIMIT ?2 OFFSET ?3",
+     ORDER BY t.path ASC",
         track_columns_lit!()
     )
 }
@@ -110,9 +123,12 @@ const UPSERT_SQL: &str = "INSERT INTO track_fidelity (
         bit_depth, bitrate_bps, loudness_lufs, true_peak_dbtp, sample_peak_dbfs,
         loudness_range_lu, plr_lu, clipped_samples, clipped_runs, bandwidth_hz,
         edge_db_per_octave, dead_zone_share, effective_bit_depth, expected_frames,
-        decoded_frames, integrity, computed_at_nanos, finding_mask)
+        decoded_frames, integrity, computed_at_nanos, finding_mask, cutoff_hz,
+        cutoff_stability_share, cutoff_spread_khz, spectral_hole_density,
+        resample_fingerprint, deep_outcome, deep_version, deep_scanned_at_nanos)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-        ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)
+        ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30,
+        ?31, ?32, ?33, ?34, ?35, ?36)
      ON CONFLICT(path) DO UPDATE SET
         analysis_version = excluded.analysis_version,
         source_len = excluded.source_len,
@@ -140,7 +156,15 @@ const UPSERT_SQL: &str = "INSERT INTO track_fidelity (
         decoded_frames = excluded.decoded_frames,
         integrity = excluded.integrity,
         computed_at_nanos = excluded.computed_at_nanos,
-        finding_mask = excluded.finding_mask";
+        finding_mask = excluded.finding_mask,
+        cutoff_hz = excluded.cutoff_hz,
+        cutoff_stability_share = excluded.cutoff_stability_share,
+        cutoff_spread_khz = excluded.cutoff_spread_khz,
+        spectral_hole_density = excluded.spectral_hole_density,
+        resample_fingerprint = excluded.resample_fingerprint,
+        deep_outcome = excluded.deep_outcome,
+        deep_version = excluded.deep_version,
+        deep_scanned_at_nanos = excluded.deep_scanned_at_nanos";
 
 impl FidelityStore for SqliteStore {
     fn upsert_fidelity_batch(&self, rows: &[TrackFidelity]) -> Result<(), StoreError> {
@@ -198,6 +222,11 @@ impl FidelityStore for SqliteStore {
                         analysis_version: u32_column(row, 1, "analysis_version")?,
                         source_len: u64_column(row, 2, "source_len")?,
                         source_mtime_nanos: row.get(3)?,
+                        status: decode_status(row, 4)?,
+                        codec_lossless: row.get::<_, Option<i64>>(5)?.unwrap_or(0) != 0,
+                        deep_outcome: decode_deep_outcome(row, 6)?,
+                        deep_version: optional_u32_column(row, 7, "deep_version")?,
+                        deep_scanned_at_nanos: row.get(8)?,
                     },
                 ))
             })?;
@@ -210,22 +239,10 @@ impl FidelityStore for SqliteStore {
         })
     }
 
-    fn flagged_page(
-        &self,
-        analysis_version: u32,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<FlaggedTrack>, StoreError> {
+    fn flagged_rows(&self, analysis_version: u32) -> Result<Vec<FlaggedTrack>, StoreError> {
         self.with_connection(|conn| {
-            let mut stmt = conn.prepare_cached(&flagged_page_sql())?;
-            let rows = stmt.query_map(
-                params![
-                    i64::from(analysis_version),
-                    i64::try_from(limit).unwrap_or(i64::MAX),
-                    i64::try_from(offset).unwrap_or(i64::MAX),
-                ],
-                flagged_track_from_row,
-            )?;
+            let mut stmt = conn.prepare_cached(&flagged_rows_sql())?;
+            let rows = stmt.query_map([i64::from(analysis_version)], flagged_track_from_row)?;
             rows.collect()
         })
     }
@@ -267,6 +284,8 @@ fn upsert_fidelity_batch_in_tx(conn: &Connection, rows: &[TrackFidelity]) -> rus
             .map(|facts| int_param(facts.decoded_frames, "decoded_frames"))
             .transpose()?;
         let integrity = facts.map(|facts| facts.integrity.as_str());
+        let deep_outcome = row.deep_outcome.map(DeepFidelityOutcome::as_str);
+        let deep_version = row.deep_version.map(i64::from);
 
         stmt.execute(params![
             row.path.0,
@@ -297,6 +316,14 @@ fn upsert_fidelity_batch_in_tx(conn: &Connection, rows: &[TrackFidelity]) -> rus
             integrity,
             row.computed_at_nanos,
             int_param(row.finding_mask, "finding_mask")?,
+            facts.and_then(|facts| facts.cutoff_hz),
+            facts.and_then(|facts| facts.cutoff_stability_share),
+            facts.and_then(|facts| facts.cutoff_spread_khz),
+            facts.and_then(|facts| facts.spectral_hole_density),
+            facts.and_then(|facts| facts.resample_fingerprint.map(ResampleFingerprint::as_str)),
+            deep_outcome,
+            deep_version,
+            row.deep_scanned_at_nanos,
         ])?;
     }
     Ok(())
@@ -317,9 +344,10 @@ fn validate_row(row: &TrackFidelity) -> rusqlite::Result<()> {
     }
 }
 
-/// Decode one row selected with [`flagged_page_sql`]: the 23 track columns
+/// Decode one row selected with [`flagged_rows_sql`]: the 23 track columns
 /// through [`track_from_row`], then the flagged Passport's summary at the
-/// requested version — status (23), finding mask (24) and error (25).
+/// requested version — status (23), finding mask (24), error (25) and
+/// measured cutoff (26).
 fn flagged_track_from_row(row: &Row<'_>) -> rusqlite::Result<FlaggedTrack> {
     let track = track_from_row(row)?;
     let status_raw: String = row.get(23)?;
@@ -327,11 +355,13 @@ fn flagged_track_from_row(row: &Row<'_>) -> rusqlite::Result<FlaggedTrack> {
         .ok_or_else(|| invalid_column(23, "track_fidelity.status", Type::Text))?;
     let finding_mask = u64_column(row, 24, "finding_mask")?;
     let error: Option<String> = row.get(25)?;
+    let cutoff_hz: Option<f64> = row.get(26)?;
     Ok(FlaggedTrack {
         track,
         status,
         error,
         finding_mask,
+        cutoff_hz,
     })
 }
 
@@ -361,10 +391,37 @@ fn decode_row(row: &Row<'_>) -> rusqlite::Result<TrackFidelity> {
         facts,
         computed_at_nanos,
         finding_mask,
+        deep_outcome: decode_deep_outcome(row, 33)?,
+        deep_version: optional_u32_column(row, 34, "deep_version")?,
+        deep_scanned_at_nanos: row.get(35)?,
     })
 }
 
-/// Decode columns 7 through 25 of a `Ready`/`Silent` row into its facts.
+/// Decode the stored `status` column, refusing a spelling outside the
+/// schema's `CHECK` list.
+fn decode_status(row: &Row<'_>, index: usize) -> rusqlite::Result<FidelityStatus> {
+    let status_raw: String = row.get(index)?;
+    FidelityStatus::from_stored(&status_raw)
+        .ok_or_else(|| invalid_column(index, "track_fidelity.status", Type::Text))
+}
+
+/// Decode the stored deep verification outcome, refusing a spelling outside
+/// the schema's `CHECK` list.
+fn decode_deep_outcome(
+    row: &Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<DeepFidelityOutcome>> {
+    let raw: Option<String> = row.get(index)?;
+    raw.map(|value| {
+        DeepFidelityOutcome::from_stored(&value)
+            .ok_or_else(|| invalid_column(index, "track_fidelity.deep_outcome", Type::Text))
+    })
+    .transpose()
+}
+
+/// Decode the fact columns of a `Ready`/`Silent` row into its facts: the
+/// codec (6), the measured facts (7–25), and the version-3 spectrum facts
+/// (28–32).
 fn decode_facts(row: &Row<'_>) -> rusqlite::Result<FidelityFacts> {
     let codec_name: Option<String> = row.get(6)?;
     let codec_name =
@@ -396,7 +453,26 @@ fn decode_facts(row: &Row<'_>) -> rusqlite::Result<FidelityFacts> {
         expected_frames: optional_u64_column(row, 23, "expected_frames")?,
         decoded_frames: u64_column(row, 24, "decoded_frames")?,
         integrity,
+        cutoff_hz: row.get(28)?,
+        cutoff_stability_share: row.get(29)?,
+        cutoff_spread_khz: row.get(30)?,
+        spectral_hole_density: row.get(31)?,
+        resample_fingerprint: decode_resample_fingerprint(row, 32)?,
     })
+}
+
+/// Decode the stored resampling fingerprint, refusing a spelling outside the
+/// schema's `CHECK` list.
+fn decode_resample_fingerprint(
+    row: &Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<ResampleFingerprint>> {
+    let raw: Option<String> = row.get(index)?;
+    raw.map(|value| {
+        ResampleFingerprint::from_stored(&value)
+            .ok_or_else(|| invalid_column(index, "track_fidelity.resample_fingerprint", Type::Text))
+    })
+    .transpose()
 }
 
 fn invalid_column(index: usize, column: &str, ty: Type) -> rusqlite::Error {
@@ -439,6 +515,19 @@ fn u32_column(row: &Row<'_>, index: usize, column: &'static str) -> rusqlite::Re
     let raw: i64 = row.get(index)?;
     u32::try_from(raw)
         .map_err(|_| invalid_column(index, &format!("track_fidelity.{column}"), Type::Integer))
+}
+
+fn optional_u32_column(
+    row: &Row<'_>,
+    index: usize,
+    column: &'static str,
+) -> rusqlite::Result<Option<u32>> {
+    let raw: Option<i64> = row.get(index)?;
+    raw.map(|value| {
+        u32::try_from(value)
+            .map_err(|_| invalid_column(index, &format!("track_fidelity.{column}"), Type::Integer))
+    })
+    .transpose()
 }
 
 fn u16_column(row: &Row<'_>, index: usize, column: &'static str) -> rusqlite::Result<u16> {

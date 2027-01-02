@@ -8,6 +8,7 @@
   "model.field.album_artist": "Albumartist",
   "model.field.artist": "Artist",
   "model.field.channels": "Kanaler",
+  "model.field.content_lossless": "Innehåll förlustfritt",
   "model.field.comment": "Kommentar",
   "model.field.composer": "Kompositör",
   "model.field.date_added": "Tillagd",

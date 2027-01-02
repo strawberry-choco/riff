@@ -69,6 +69,8 @@
   "settings.advanced.fidelity": "Проход достоверности",
   "settings.advanced.fidelity_after_scan": "Анализировать после каждого сканирования",
   "settings.advanced.fidelity_after_scan_detail": "Запускать проход по всей библиотеке после завершения сканирования.",
+  "settings.advanced.fidelity_deep_verify": "Глубокая проверка без потерь",
+  "settings.advanced.fidelity_deep_verify_detail": "После прохода выполняет глубокую проверку каждого подходящего трека; около 2–4 секунд на минуту аудио, поэтому запускайте её в фоне или на ночь.",
   "settings.advanced.fidelity_force": "Повторно анализировать проанализированные треки",
   "settings.advanced.fidelity_force_detail": "Игнорировать сохранённые паспорта и анализировать всё заново.",
   "settings.library.load_profile": "Фоновая нагрузка",

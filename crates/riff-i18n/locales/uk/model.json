@@ -8,6 +8,7 @@
   "model.field.album_artist": "Виконавець альбому",
   "model.field.artist": "Виконавець",
   "model.field.channels": "Канали",
+  "model.field.content_lossless": "Вміст без втрат",
   "model.field.comment": "Коментар",
   "model.field.composer": "Композитор",
   "model.field.date_added": "Дата додавання",

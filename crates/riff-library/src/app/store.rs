@@ -8,7 +8,7 @@ pub use riff_persistence::fingerprint::{
 };
 pub use riff_persistence::store::{
     FullScanSummary, GenerationCache, LOST_GEMS_THRESHOLD, LibraryCounts, LibraryMutationStore,
-    LibraryQueryStore, Page, PlaylistEntry, PlaylistStore, RuleTree, ScalarSettings, Settings,
-    SmartPlaylistTree, SortDirection, StoreChanged, StoreGeneration, TagEditCommit, TrackListOrder,
-    UnreadableRule,
+    LibraryQueryStore, ListingAnchor, ListingWindow, Page, PlaylistEntry, PlaylistStore, RuleTree,
+    ScalarSettings, Settings, SmartPlaylistTree, SortDirection, StoreChanged, StoreGeneration,
+    TagEditCommit, TrackListOrder, UnreadableRule,
 };

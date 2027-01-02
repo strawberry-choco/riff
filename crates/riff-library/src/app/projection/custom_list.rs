@@ -53,9 +53,10 @@
 
 use crate::app::projection::windowed_list::WindowedListProjection;
 use crate::app::store::{
-    GenerationCache, Page, RuleTree, SmartPlaylistTree, StoreError, StoreGeneration, TrackListOrder,
+    GenerationCache, ListingWindow, RuleTree, SmartPlaylistTree, StoreError, StoreGeneration,
+    TrackListOrder,
 };
-use crate::domain::{PlaylistId, Track};
+use crate::domain::{PlaylistId, Track, TrackId};
 use std::sync::Arc;
 
 /// The query signature a Custom list's cached windows were computed for.
@@ -136,16 +137,43 @@ fn gone_reason(id: &PlaylistId) -> String {
     format!("Custom Smart Playlist {id:?} is gone, so its listing matches nothing")
 }
 
-/// The bounded Listing Page reader both Custom reads share: the port read's
-/// shape, taking the compiled tree, the order, the needle, and the window
-/// the `WindowedListProjection` house asks for.
-type PageReader<'a> = &'a mut dyn FnMut(
+/// The count reader a Custom read shares: the compiled tree, the order, the
+/// needle, and the listing's total — the port's keyset Listing Page asked for
+/// the listing start with limit zero (a zero-row read, never a window).
+type CountReader<'a> =
+    &'a mut dyn FnMut(&RuleTree, TrackListOrder, Option<&str>) -> Result<usize, StoreError>;
+
+/// The identity-only key-page reader: the compiled tree, the order, the
+/// needle, the anchor window, and the chunk size — the port's keyset key page
+/// (ordered Track paths, never a decoded row).
+type KeyPageReader<'a> = &'a mut dyn FnMut(
     &RuleTree,
     TrackListOrder,
     Option<&str>,
+    &ListingWindow,
     usize,
+) -> Result<Vec<TrackId>, StoreError>;
+
+/// The anchored window reader: the compiled tree, the order, the needle, the
+/// anchor window, and the limit — the port's keyset window (decoded rows).
+type WindowReader<'a> = &'a mut dyn FnMut(
+    &RuleTree,
+    TrackListOrder,
+    Option<&str>,
+    &ListingWindow,
     usize,
-) -> Result<Page<Track>, StoreError>;
+) -> Result<Vec<Track>, StoreError>;
+
+/// The two readers a keyset Custom Smart Playlist row read needs — the
+/// identity-only key-page walk a cold jump runs, and the anchored window
+/// fetch that decodes the target window — bundled so a read signature stays
+/// readable.
+pub struct AnchorReaders<'a> {
+    /// The key-page walk: ordered Track paths, never a decoded row.
+    pub walk: KeyPageReader<'a>,
+    /// The anchored window fetch: the decoded target window.
+    pub fetch: WindowReader<'a>,
+}
 
 /// The bounded window-plus-count projection over Custom Smart Playlist
 /// listings, plus the generation-cached tree read those rows compile from
@@ -282,7 +310,7 @@ impl CustomPlaylistProjection {
         order: TrackListOrder,
         needle: Option<&str>,
         load_tree: &mut dyn FnMut(&PlaylistId) -> Result<Option<SmartPlaylistTree>, StoreError>,
-        read_page: PageReader<'_>,
+        read_count: CountReader<'_>,
     ) -> Result<usize, CustomListDegraded<usize>> {
         let key = match self.query(id, order, needle, load_tree) {
             Ok(Some(key)) => key,
@@ -307,7 +335,7 @@ impl CustomPlaylistProjection {
         };
         self.queried_for = Some(id.clone());
         let total = self.windows.count(key.clone(), &mut || {
-            read_page(&key.tree, key.order, needle, 0, 0).map(|page| page.total())
+            read_count(&key.tree, key.order, needle)
         });
         match total {
             Ok(total) => Ok(total),
@@ -339,7 +367,7 @@ impl CustomPlaylistProjection {
         needle: Option<&str>,
         index: usize,
         load_tree: &mut dyn FnMut(&PlaylistId) -> Result<Option<SmartPlaylistTree>, StoreError>,
-        read_page: PageReader<'_>,
+        readers: AnchorReaders<'_>,
     ) -> Result<Option<Arc<Track>>, CustomListDegraded<Option<Arc<Track>>>> {
         let key = match self.query(id, order, needle, load_tree) {
             Ok(Some(key)) => key,
@@ -363,9 +391,18 @@ impl CustomPlaylistProjection {
             }
         };
         self.queried_for = Some(id.clone());
-        let row = self.windows.row(key.clone(), index, &mut |offset, limit| {
-            read_page(&key.tree, key.order, needle, offset, limit).map(Page::into_rows)
-        });
+        let anchor_of = |row: &Track| row.id.0.clone();
+        let AnchorReaders { walk, fetch } = readers;
+        let row = self.windows.row(
+            key.clone(),
+            index,
+            &anchor_of,
+            &mut |window, limit| {
+                walk(&key.tree, key.order, needle, window, limit)
+                    .map(|ids| ids.into_iter().map(|id| id.0).collect())
+            },
+            &mut |window, limit| fetch(&key.tree, key.order, needle, window, limit),
+        );
         match row {
             Ok(row) => Ok(row),
             Err(error) => {
@@ -454,7 +491,7 @@ impl CustomPlaylistProjection {
     pub fn count_tree(
         &mut self,
         tree: &SmartPlaylistTree,
-        read_page: PageReader<'_>,
+        read_count: CountReader<'_>,
     ) -> Result<usize, CustomListDegraded<usize>> {
         let Some(shape) = RuleTree::from_smart_playlist_tree(tree) else {
             return Err(CustomListDegraded {
@@ -466,7 +503,7 @@ impl CustomPlaylistProjection {
         let result = self.tree_counts.level(
             &(),
             |held| held.count(&shape),
-            || read_page(&shape, TrackListOrder::default(), None, 0, 0).map(|page| page.total()),
+            || read_count(&shape, TrackListOrder::default(), None),
             |held, count| {
                 held.hold(held_shape, count);
                 count

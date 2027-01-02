@@ -46,13 +46,13 @@
 //! last good value beside the reason — the typed-outcome precedent every other
 //! visible failure already uses. `degrade` is unchanged everywhere else.
 
-use crate::app::projection::{BrowseList, BrowseProjectionKey};
 use crate::app::projection::{
-    BrowsingProjection, CustomListDegraded, CustomPlaylistProjection, DuplicateProjection,
-    FlaggedListProjection, FlaggedProjectionKey, FolderProjection, GenreProjection, HitProjection,
-    PlaylistProjection, ProjectionKey, SmartPlaylistsProjection, TrackListProjection,
-    WindowedListProjection,
+    AnchorReaders, BrowsingProjection, CustomListDegraded, CustomPlaylistProjection,
+    DuplicateProjection, FlaggedListProjection, FlaggedProjectionKey, FolderProjection,
+    GenreProjection, HitProjection, PlaylistProjection, ProjectionKey, SmartPlaylistsProjection,
+    TrackListProjection, WindowedListProjection,
 };
+use crate::app::projection::{BrowseList, BrowseProjectionKey};
 // The playlist and duplicate view shapes are part of the seam's public
 // surface: the projection module itself is private, so UI code imports these
 // from here.
@@ -65,8 +65,8 @@ pub use crate::app::projection::{
 use crate::app::state::TrackSort;
 use crate::app::store::{
     CustomSmartPlaylist, FidelityCoverage, FidelityStore, FingerprintQueryStore, LibraryCounts,
-    LibraryQueryStore, PlaylistStore, SmartPlaylistTree, SortDirection, StoreGeneration,
-    TrackListOrder,
+    LibraryQueryStore, ListingWindow, PlaylistStore, SmartPlaylistTree, SortDirection,
+    StoreGeneration, TrackListOrder, album_anchor_id,
 };
 use crate::domain::{
     Album, Artist, GenreCount, MatchableField, Playlist, PlaylistId, SmartPlaylistKind, Track,
@@ -86,21 +86,6 @@ use std::time::SystemTime;
 /// exists to keep the artists root's cover thumbnails off per-row projection
 /// work; a cap keeps it bounded regardless of library size.
 const ARTIST_FIRST_TRACK_CACHE_CAP: usize = 1000;
-
-/// The number of rows a count read asks the listing's store page read for:
-/// **none**. A count is its own read, so it asks for the listing's total
-/// alone rather than for a window whose rows it would immediately throw
-/// away. The store still takes its connection once for the whole read, and
-/// the total it returns is the listing's own.
-const COUNT_ROWS: usize = 0;
-
-/// The row bound the genre-scoped hit listings are read with. Both store
-/// reads behind them (`hit_artists_in_genre`, `hit_albums_in_genre`)
-/// materialize the genre's hit keys and slice in Rust, so there is no page
-/// to walk: the seam reads the whole list once per (genre, query) and
-/// caches it, exactly like the genre projection's own levels. The Genres
-/// section builds a whole column from one of these lists either way.
-const EVERY_ROW: usize = usize::MAX;
 
 /// The counts read model behind every sidebar row (design-handoff issue
 /// 05). Library-side fields carry the store's answer as of the latest
@@ -325,22 +310,13 @@ fn degrade<T, E: std::fmt::Display>(
     }
 }
 
-/// Generate one paged listing's `*_count` / `*_row` method pair — the shape
-/// the "Paged listings" section comment inside [`SessionViews`] describes.
-/// Both arms delegate their store-error policy to the module's one
-/// [`degrade`] combinator, so the paged and hand-written reads cannot drift.
-///
-/// - `$count` / `$row`: the two method names.
-/// - `args`: the parameters both take; `$row` takes the same list plus the
-///   row `index` last.
-/// - `projection`: the projection field the pair reads through.
-/// - `key`: the projection key expression, built from the args.
-/// - `page`: the store query method and its leading arguments; the macro
-///   appends the `(offset, limit)` window and routes it through
-///   `self.queries`.
-/// - `listing`: the human label interpolated into the warn logs — a
-///   `format!` over the args, evaluated on the error path only.
-macro_rules! paged_listing {
+/// Generate one paged listing's `*_count` / `*_row` method pair on the
+/// **keyset anchor protocol**. The count read asks the store's
+/// anchor page for the listing start with limit zero; the row read delegates
+/// to [`WindowedListProjection::row`] with an identity-only key-page
+/// walk and one anchored window fetch. The `$identity` expression names a
+/// row's tiebreak identity in the shape the store's key pages return.
+macro_rules! anchor_paged_listing {
     (
         $(#[$count_meta:meta])* ; $(#[$row_meta:meta])* ;
         $count:ident, $row:ident, $ret:ty,
@@ -348,14 +324,16 @@ macro_rules! paged_listing {
         projection $proj:ident,
         key $key:expr,
         page $page:ident ($($parg:expr),* $(,)?),
+        keys $keys:ident ($($karg:expr),* $(,)?),
         window $window:ident,
+        identity $identity:expr,
         listing $listing:expr $(,)?
     ) => {
         $(#[$count_meta])*
         pub fn $count(&mut self, $($arg: $arg_ty),*) -> usize {
             let result = self.$proj.count($key, &mut || {
                 self.queries
-                    .$page($($parg,)* 0, COUNT_ROWS)
+                    .$page($($parg,)* ListingWindow::Start, 0)
                     .map(|page| page.total())
             });
             degrade(
@@ -367,9 +345,18 @@ macro_rules! paged_listing {
 
         $(#[$row_meta])*
         pub fn $row(&mut self, $($arg: $arg_ty,)* index: usize) -> Option<$ret> {
-            let result = self.$proj.row($key, index, &mut |offset, limit| {
-                self.queries.$window($($parg,)* offset, limit)
-            });
+            let anchor_of = $identity;
+            let result = self.$proj.row(
+                $key,
+                index,
+                &anchor_of,
+                &mut |window, limit| {
+                    self.queries.$keys($($karg,)* window.clone(), limit)
+                },
+                &mut |window, limit| {
+                    self.queries.$window($($parg,)* window.clone(), limit)
+                },
+            );
             degrade(
                 result,
                 || format!("Failed to refresh {} from the store", $listing),
@@ -573,9 +560,13 @@ impl SessionViews {
         let (key, order) = Self::track_key(query, sort);
         let result = self.tracks.count(key, &mut || {
             let page = if query.is_empty() {
-                self.queries.tracks_page(order, 0, COUNT_ROWS)
+                // The count read is the listing start with limit zero on the
+                // anchor protocol — never a window.
+                self.queries
+                    .tracks_anchor_page(order, ListingWindow::Start, 0)
             } else {
-                self.queries.search_page(query, order, 0, COUNT_ROWS)
+                self.queries
+                    .search_anchor_page(query, order, ListingWindow::Start, 0)
             };
             page.map(|page| page.total())
         });
@@ -604,13 +595,37 @@ impl SessionViews {
     /// offset, a window start, or a window boundary.
     pub fn track_row(&mut self, query: &str, sort: TrackSort, index: usize) -> Option<Arc<Track>> {
         let (key, order) = Self::track_key(query, sort);
-        let result = self.tracks.row(key, index, &mut |offset, limit| {
-            if query.is_empty() {
-                self.queries.tracks_window(order, offset, limit)
-            } else {
-                self.queries.search_window(query, order, offset, limit)
-            }
-        });
+        // Both listings are on the keyset anchor protocol (ticket 03 for the
+        // flat list, ticket 04 for the search): an adjacent window is one
+        // anchored read, a cold jump walks identity-only key pages and fetches
+        // only the target window by anchor. The search predicate is applied
+        // before the keyset window by the store, so the walk stays over the
+        // filtered listing.
+        let anchor_of = |row: &Track| row.id.0.clone();
+        let result = self.tracks.row(
+            key,
+            index,
+            &anchor_of,
+            &mut |window, limit| {
+                let ids = if query.is_empty() {
+                    self.queries
+                        .tracks_keys_page(order, window.clone(), limit)?
+                } else {
+                    self.queries
+                        .search_keys_page(query, order, window.clone(), limit)?
+                };
+                Ok(ids.into_iter().map(|id| id.0).collect())
+            },
+            &mut |window, limit| {
+                if query.is_empty() {
+                    self.queries
+                        .tracks_anchor_window(order, window.clone(), limit)
+                } else {
+                    self.queries
+                        .search_anchor_window(query, order, window.clone(), limit)
+                }
+            },
+        );
         degrade(
             result,
             || {
@@ -627,7 +642,7 @@ impl SessionViews {
 
     // --- Entity hit roots (search across Library sections) ------------------
 
-    paged_listing! {
+    anchor_paged_listing! {
         /// How many rows the hit-albums listing for `query` has — what the
         /// Albums root renders under a query. Its own read, cached per query
         /// per generation; a failed read keeps the last good total.
@@ -642,12 +657,14 @@ impl SessionViews {
         args (query: &str),
         projection hit_albums,
         key query.to_string(),
-        page hit_albums_page(query),
-        window hit_albums_window,
+        page hit_albums_anchor_page(query),
+        keys hit_albums_keys_page(query),
+        window hit_albums_anchor_window,
+        identity |row: &Album| album_anchor_id(&row.artist, &row.title),
         listing format!("the hit-albums list (query {query:?})"),
     }
 
-    paged_listing! {
+    anchor_paged_listing! {
         /// How many rows the hit-artists listing for `query` has — what the
         /// Artists root renders under a query. Its own read, cached per query
         /// per generation; a failed read keeps the last good total.
@@ -659,14 +676,16 @@ impl SessionViews {
         args (query: &str),
         projection hit_artists,
         key query.to_string(),
-        page hit_artists_page(query),
-        window hit_artists_window,
+        page hit_artists_anchor_page(query),
+        keys hit_artists_keys_page(query),
+        window hit_artists_anchor_window,
+        identity |row: &Artist| row.name.clone(),
         listing format!("the hit-artists list (query {query:?})"),
     }
 
     // --- Browse roots --------------------------------------------------------
 
-    paged_listing! {
+    anchor_paged_listing! {
         /// How many rows the Artists root has, name-ascending or
         /// name-descending per `direction`. Its own read, cached per query
         /// signature per generation; a failed read keeps the last good total.
@@ -679,12 +698,14 @@ impl SessionViews {
         args (direction: SortDirection),
         projection artists_pages,
         key BrowseProjectionKey { list: BrowseList::Artists, direction },
-        page artists_page(direction),
-        window artists_window,
+        page artists_anchor_page(direction),
+        keys artists_keys_page(direction),
+        window artists_anchor_window,
+        identity |row: &Artist| row.name.clone(),
         listing format!("the artists list (direction {direction:?})"),
     }
 
-    paged_listing! {
+    anchor_paged_listing! {
         /// How many rows the Albums root has over the flat browsing order (or
         /// its exact reversal per `direction`). Its own read, cached per query
         /// signature per generation; a failed read keeps the last good total.
@@ -698,12 +719,14 @@ impl SessionViews {
         args (direction: SortDirection),
         projection albums_pages,
         key BrowseProjectionKey { list: BrowseList::Albums, direction },
-        page albums_page(direction),
-        window albums_window,
+        page albums_anchor_page(direction),
+        keys albums_keys_page(direction),
+        window albums_anchor_window,
+        identity |row: &Album| album_anchor_id(&row.artist, &row.title),
         listing format!("the albums list (direction {direction:?})"),
     }
 
-    paged_listing! {
+    anchor_paged_listing! {
         /// How many rows the Genres root has, name-ascending or name-descending
         /// per `direction`. Its own read, cached per query signature per
         /// generation; a failed read keeps the last good total.
@@ -716,14 +739,16 @@ impl SessionViews {
         args (direction: SortDirection),
         projection genres_pages,
         key BrowseProjectionKey { list: BrowseList::Genres, direction },
-        page genres_page(direction),
-        window genres_window,
+        page genres_anchor_page(direction),
+        keys genres_keys_page(direction),
+        window genres_anchor_window,
+        identity |row: &GenreCount| row.genre.clone(),
         listing format!("the genres list (direction {direction:?})"),
     }
 
     // --- Genre drill-downs ---------------------------------------------------
 
-    paged_listing! {
+    anchor_paged_listing! {
         /// How many artists `genre` has, name-ascending or name-descending per
         /// `direction`. Its own read; a genre change retargets the projection,
         /// dropping the previous genre's total even at an unchanged generation.
@@ -741,12 +766,14 @@ impl SessionViews {
             list: BrowseList::ArtistsInGenre(genre.to_string()),
             direction,
         },
-        page artists_in_genre_page(genre, direction),
-        window artists_in_genre_window,
+        page artists_in_genre_anchor_page(genre, direction),
+        keys artists_in_genre_keys_page(genre, direction),
+        window artists_in_genre_anchor_window,
+        identity |row: &Artist| row.name.clone(),
         listing format!("the artists list in genre {genre:?} (direction {direction:?})"),
     }
 
-    paged_listing! {
+    anchor_paged_listing! {
         /// How many albums `artist` has within `genre`, in canonical browsing
         /// order or its exact reversal per `direction`. Its own read; a genre or
         /// artist change retargets the projection.
@@ -767,8 +794,10 @@ impl SessionViews {
             },
             direction,
         },
-        page artist_albums_in_genre_page(artist, genre, direction),
-        window artist_albums_in_genre_window,
+        page artist_albums_in_genre_anchor_page(artist, genre, direction),
+        keys artist_albums_in_genre_keys_page(artist, genre, direction),
+        window artist_albums_in_genre_anchor_window,
+        identity |row: &Album| album_anchor_id(&row.artist, &row.title),
         listing format!("the albums list for {artist} in genre {genre:?} (direction {direction:?})"),
     }
 
@@ -895,7 +924,7 @@ impl SessionViews {
     /// renders under a query. Empty on a store error.
     pub fn hit_genre_artists(&mut self, genre: &str, query: &str) -> Arc<[Artist]> {
         let result = self.hits.genre_artists(genre, query, &mut |g, q| {
-            self.queries.hit_artists_in_genre(g, q, 0, EVERY_ROW)
+            self.queries.hit_artists_in_genre(g, q)
         });
         degrade(
             result,
@@ -915,7 +944,7 @@ impl SessionViews {
     /// Empty on a store error.
     pub fn hit_genre_albums(&mut self, genre: &str, query: &str) -> Arc<[Album]> {
         let result = self.hits.genre_albums(genre, query, &mut |g, q| {
-            self.queries.hit_albums_in_genre(g, q, 0, EVERY_ROW)
+            self.queries.hit_albums_in_genre(g, q)
         });
         degrade(
             result,
@@ -1188,9 +1217,10 @@ impl SessionViews {
             Self::track_list_order(sort),
             needle,
             &mut |id| self.queries.smart_playlist_tree(id),
-            &mut |tree, order, needle, offset, limit| {
+            &mut |tree, order, needle| {
                 self.queries
-                    .custom_smart_playlist_page(tree, order, needle, offset, limit)
+                    .custom_smart_playlist_anchor_page(tree, order, needle, ListingWindow::Start, 0)
+                    .map(|page| page.total())
             },
         )
     }
@@ -1219,9 +1249,25 @@ impl SessionViews {
             needle,
             index,
             &mut |id| self.queries.smart_playlist_tree(id),
-            &mut |tree, order, needle, offset, limit| {
-                self.queries
-                    .custom_smart_playlist_page(tree, order, needle, offset, limit)
+            AnchorReaders {
+                walk: &mut |tree, order, needle, window, limit| {
+                    self.queries.custom_smart_playlist_keys_page(
+                        tree,
+                        order,
+                        needle,
+                        window.clone(),
+                        limit,
+                    )
+                },
+                fetch: &mut |tree, order, needle, window, limit| {
+                    self.queries.custom_smart_playlist_anchor_window(
+                        tree,
+                        order,
+                        needle,
+                        window.clone(),
+                        limit,
+                    )
+                },
             },
         )
     }
@@ -1250,9 +1296,10 @@ impl SessionViews {
         tree: &SmartPlaylistTree,
     ) -> Result<usize, CustomListDegraded<usize>> {
         self.custom_lists
-            .count_tree(tree, &mut |tree, order, needle, offset, limit| {
+            .count_tree(tree, &mut |tree, order, needle| {
                 self.queries
-                    .custom_smart_playlist_page(tree, order, needle, offset, limit)
+                    .custom_smart_playlist_anchor_page(tree, order, needle, ListingWindow::Start, 0)
+                    .map(|page| page.total())
             })
     }
 
@@ -1723,9 +1770,11 @@ impl SessionViews {
     /// is about to draw: the Track beside its Passport status, error, and
     /// finding mask. `None` when the listing has no row at that index.
     ///
-    /// The rows come from the Fidelity store port's `flagged_page` (current
-    /// version, the flagged predicate, `path ASC`), through the shared
-    /// bounded-window projection: the first window fetch loads at most one
+    /// The rows come from the Fidelity store port's keyset `flagged_page`
+    /// (current version, the flagged predicate, `path ASC`), through the
+    /// shared bounded-window projection: an adjacent window is one anchored
+    /// read after/before a held boundary row, a cold jump walks identity-only
+    /// key pages (`flagged_keys_page`) and then fetches only the target
     /// window, a row inside the window in hand costs no store read, and a
     /// failed fetch keeps the previous window — the degrade fallback the
     /// other listings take, so the screen keeps its last good rows rather
@@ -1734,10 +1783,23 @@ impl SessionViews {
     /// one coverage read per pair of generations sizes the listing.
     pub fn flagged_window(&mut self, index: usize) -> Option<Arc<FlaggedTrack>> {
         let key = FlaggedProjectionKey::at(&self.library_generation);
-        let result = self.flagged.row(key.clone(), index, &mut |offset, limit| {
-            self.fidelity_queries
-                .flagged_page(FIDELITY_ANALYSIS_VERSION, offset, limit)
-        });
+        let anchor_of = |row: &FlaggedTrack| row.track.id.0.clone();
+        let result = self.flagged.row(
+            key.clone(),
+            index,
+            &anchor_of,
+            &mut |window, limit| {
+                self.fidelity_queries.flagged_keys_page(
+                    FIDELITY_ANALYSIS_VERSION,
+                    window.clone(),
+                    limit,
+                )
+            },
+            &mut |window, limit| {
+                self.fidelity_queries
+                    .flagged_page(FIDELITY_ANALYSIS_VERSION, window.clone(), limit)
+            },
+        );
         let total = self.flagged.count(key, &mut || {
             fresh_coverage(
                 &self.fidelity_cache,

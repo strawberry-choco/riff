@@ -98,6 +98,49 @@ pub fn sequence(len: usize, seed: u64) -> Vec<u32> {
         .collect()
 }
 
+// --- Keyset window slicing (stub flagged page) ------------------------------
+
+use riff_persistence::store::ListingWindow;
+
+/// One keyset window of `rows` already in listing order — the stub's Rust
+/// form of the adapter's keyset predicate: strict inequality on the anchor's
+/// path, `before` returned in listing order (not reversed), capped by
+/// `limit`. `key` reads a row's tiebreak identity (its path).
+///
+/// Shared by the flagged-page fakes so a stub page and a stub key page slice
+/// exactly like the real store's `flagged_page` / `flagged_keys_page`.
+#[must_use]
+pub fn listing_window<T: Clone>(
+    rows: &[T],
+    window: &ListingWindow,
+    limit: usize,
+    key: impl Fn(&T) -> &str,
+) -> Vec<T> {
+    let slice = match window {
+        ListingWindow::Start => {
+            let end = limit.min(rows.len());
+            &rows[..end]
+        }
+        ListingWindow::After(anchor) => {
+            let start = rows
+                .iter()
+                .position(|row| key(row) > anchor.id.as_str())
+                .unwrap_or(rows.len());
+            let end = start.saturating_add(limit).min(rows.len());
+            &rows[start..end]
+        }
+        ListingWindow::Before(anchor) => {
+            let end = rows
+                .iter()
+                .position(|row| key(row) >= anchor.id.as_str())
+                .unwrap_or(rows.len());
+            let start = end.saturating_sub(limit);
+            &rows[start..end]
+        }
+    };
+    slice.to_vec()
+}
+
 // --- Track fixture ----------------------------------------------------------
 
 use riff_persistence::track::{Track, TrackId, TrackMetadata};

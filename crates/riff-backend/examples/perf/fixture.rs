@@ -16,7 +16,8 @@
 use riff_infra::filesystem::AudioFileScanner;
 use riff_infra::store::SqliteStore;
 use riff_persistence::store::{
-    LibraryMutationStore, LibraryQueryStore, ScanOptions, StoreChanged, TrackListOrder,
+    LibraryMutationStore, LibraryQueryStore, ListingWindow, ScanOptions, StoreChanged,
+    TrackListOrder,
 };
 use riff_persistence::track::{Track, TrackId, TrackMetadata};
 use serde::{Deserialize, Serialize};
@@ -635,7 +636,7 @@ fn seed_query_fixture(dir: &Path, count: usize) -> Result<(), String> {
             .map_err(|error| format!("cannot seed the query fixture store: {error}"))?;
     }
     let total = store
-        .tracks_page(TrackListOrder::PathAsc, 0, 0)
+        .tracks_anchor_page(TrackListOrder::PathAsc, ListingWindow::Start, 0)
         .map_err(|error| format!("cannot count the seeded query fixture: {error}"))?
         .total();
     if total != count {
@@ -700,6 +701,10 @@ mod tests {
         assert_ne!(marker, stale);
     }
 
+    #[allow(
+        clippy::assert_is_empty,
+        reason = "assert! reads clearer than assert_eq! against an empty collection"
+    )]
     #[test]
     fn fixture_marker_builder_round_trips_and_detects_each_changed_field() {
         let marker = FixtureMarker::new("fidelity-views", 10_000)

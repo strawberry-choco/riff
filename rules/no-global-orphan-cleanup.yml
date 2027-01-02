@@ -1,0 +1,61 @@
+# The global whole-table orphan cleanup (`SqliteStore::delete_orphaned_parents`)
+# is for bulk removals only: remove tracks, remove library path, clear library.
+# The per-batch scan and tag-edit refresh path must use the scoped cleanup
+# (`delete_orphaned_affected_parents` through `refresh_albums_in_tx`), so a
+# 10-track scan batch never re-checks every Album and Artist in the library
+# (see .scratch/scan-orphan-and-paging/spec.md, "Scoped orphan cleanup").
+#
+# Match the call shape, not the import: the rule catches the method form
+# (`Self::delete_orphaned_parents(conn)`), the qualified path form
+# (`SqliteStore::delete_orphaned_parents(conn)`) and a free call through an
+# alias (`use SqliteStore as S; S::delete_orphaned_parents(conn)`), wherever it
+# sits inside a function. Only a `fn remove_tracks`, `fn remove_library_path`
+# or `fn clear_library` body may call it.
+#
+# Inline `#[cfg(test)]` modules are exempt: a test may exercise the global
+# sweep directly. Only a bare `#[cfg(test)]` attribute directly attached to the
+# module is exempt; `#[cfg(all(test, ...))]` and a `#[cfg(test)]` on an earlier
+# item are not (same convention as no-raw-mutex-lock.yml).
+id: no-global-orphan-cleanup
+language: Rust
+severity: error
+message: the global whole-table orphan cleanup is for bulk removals only — the scan-batch and tag-edit refresh path must use the scoped cleanup
+note: |
+  `SqliteStore::delete_orphaned_parents` runs whole-table `NOT EXISTS`
+  deletes over `albums` and `artists`; calling it per scan batch or tag edit
+  makes a scan quadratic in library size. Bulk removals (remove tracks,
+  remove library path, clear library) keep the global sweep; the per-batch
+  refresh path (`refresh_albums_in_tx`) uses the scoped
+  `delete_orphaned_affected_parents`.
+files:
+  - "crates/riff-infra/src/store/**"
+rule:
+  all:
+    - any:
+        # Self::delete_orphaned_parents(conn)
+        - pattern: Self::delete_orphaned_parents($$$A)
+        # qualified path form (including an alias type: `S::delete_orphaned_parents(conn)`)
+        - pattern: $T::delete_orphaned_parents($$$A)
+        # bare call through an imported or aliased function name
+        - pattern: delete_orphaned_parents($$$A)
+    # NOT inside one of the three allowed bulk-removal functions. `stopBy:
+    # {kind: function_item}` stops the ancestor walk at the NEAREST enclosing
+    # function, so a nested helper inside `remove_tracks` is not exempt — only
+    # a call that sits directly in the bulk function's own body.
+    - not:
+        inside:
+          kind: function_item
+          regex: 'fn\s+(remove_tracks|remove_library_path|clear_library)\b'
+          stopBy:
+            kind: function_item
+    # NOT inside an inline #[cfg(test)] module
+    - not:
+        inside:
+          kind: mod_item
+          follows:
+            kind: attribute_item
+            regex: 'cfg\s*\(\s*test\s*\)'
+            stopBy:
+              not:
+                kind: attribute_item
+          stopBy: end

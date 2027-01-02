@@ -17,7 +17,7 @@ use riff_load_balancer::app::cancel_token::CancelToken;
 use riff_load_balancer::app::work_budget::WorkBudget;
 use riff_load_balancer::domain::load::LoadProfile;
 use riff_persistence::store::{
-    LibraryMutationStore, LibraryQueryStore, ScanOptions, TrackListOrder,
+    LibraryMutationStore, LibraryQueryStore, ListingWindow, ScanOptions, TrackListOrder,
 };
 use riff_persistence::track::{METADATA_VERSION, TrackId};
 use std::collections::HashMap;
@@ -105,7 +105,7 @@ fn checkpoint(store: &SqliteStore) -> Result<(), String> {
 
 fn scan_track_total(store: &SqliteStore) -> Result<usize, String> {
     store
-        .tracks_page(TrackListOrder::PathAsc, 0, 0)
+        .tracks_anchor_page(TrackListOrder::PathAsc, ListingWindow::Start, 0)
         .map(|page| page.total())
         .map_err(|error| format!("cannot count stored tracks: {error}"))
 }

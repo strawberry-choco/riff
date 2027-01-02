@@ -2008,12 +2008,27 @@ pub mod mocks {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum LibraryQueryCall {
         GetTrack(TrackId),
-        TracksPage(riff_persistence::store::TrackListOrder, usize, usize),
+        TracksAnchorPage(
+            riff_persistence::store::TrackListOrder,
+            riff_persistence::store::ListingWindow,
+            usize,
+        ),
+        TracksKeysPage(
+            riff_persistence::store::TrackListOrder,
+            riff_persistence::store::ListingWindow,
+            usize,
+        ),
         AllTrackIds,
-        SearchPage(
+        SearchAnchorPage(
             String,
             riff_persistence::store::TrackListOrder,
+            riff_persistence::store::ListingWindow,
             usize,
+        ),
+        SearchKeysPage(
+            String,
+            riff_persistence::store::TrackListOrder,
+            riff_persistence::store::ListingWindow,
             usize,
         ),
         AllArtists,
@@ -2033,27 +2048,63 @@ pub mod mocks {
         ArtistsInGenre(String),
         ArtistAlbumsInGenre(String, String),
         AlbumTracksInGenre(String, String, String),
-        HitAlbumsPage(String, usize, usize),
-        HitArtistsPage(String, usize, usize),
+        HitAlbumsAnchorPage(String, riff_persistence::store::ListingWindow, usize),
+        HitAlbumsKeysPage(String, riff_persistence::store::ListingWindow, usize),
+        HitArtistsAnchorPage(String, riff_persistence::store::ListingWindow, usize),
+        HitArtistsKeysPage(String, riff_persistence::store::ListingWindow, usize),
         AlbumHitTracks(String, String),
         AlbumIsNameHit(String, String),
         ArtistIsNameHit(String),
-        HitAlbumsInGenre(String, usize, usize),
-        HitArtistsInGenre(String, usize, usize),
+        HitAlbumsInGenre(String, String),
+        HitArtistsInGenre(String, String),
         AlbumHitTracksInGenre(String, String, String),
         HitGenreCounts,
-        ArtistsPage(SortDirection, usize, usize),
-        AlbumsPage(SortDirection, usize, usize),
-        GenresPage(SortDirection, usize, usize),
-        ArtistsInGenrePage(String, SortDirection, usize, usize),
-        ArtistAlbumsInGenrePage(String, String, SortDirection, usize, usize),
+        ArtistsAnchorPage(SortDirection, riff_persistence::store::ListingWindow, usize),
+        ArtistsKeysPage(SortDirection, riff_persistence::store::ListingWindow, usize),
+        AlbumsAnchorPage(SortDirection, riff_persistence::store::ListingWindow, usize),
+        AlbumsKeysPage(SortDirection, riff_persistence::store::ListingWindow, usize),
+        GenresAnchorPage(SortDirection, riff_persistence::store::ListingWindow, usize),
+        GenresKeysPage(SortDirection, riff_persistence::store::ListingWindow, usize),
+        ArtistsInGenreAnchorPage(
+            String,
+            SortDirection,
+            riff_persistence::store::ListingWindow,
+            usize,
+        ),
+        ArtistsInGenreKeysPage(
+            String,
+            SortDirection,
+            riff_persistence::store::ListingWindow,
+            usize,
+        ),
+        ArtistAlbumsInGenreAnchorPage(
+            String,
+            String,
+            SortDirection,
+            riff_persistence::store::ListingWindow,
+            usize,
+        ),
+        ArtistAlbumsInGenreKeysPage(
+            String,
+            String,
+            SortDirection,
+            riff_persistence::store::ListingWindow,
+            usize,
+        ),
         PickerTexts(String, usize),
         PickerNumbers(String, usize),
-        CustomSmartPlaylistPage(
+        CustomSmartPlaylistAnchorPage(
             riff_persistence::store::RuleTree,
             riff_persistence::store::TrackListOrder,
             Option<String>,
+            riff_persistence::store::ListingWindow,
             usize,
+        ),
+        CustomSmartPlaylistKeysPage(
+            riff_persistence::store::RuleTree,
+            riff_persistence::store::TrackListOrder,
+            Option<String>,
+            riff_persistence::store::ListingWindow,
             usize,
         ),
         SmartPlaylistTree(PlaylistId),
@@ -2349,16 +2400,98 @@ pub mod mocks {
                 .unwrap()
                 .iter()
                 .filter_map(|call| match call {
-                    LibraryQueryCall::TracksPage(_, offset, limit)
-                    | LibraryQueryCall::SearchPage(_, _, offset, limit)
-                    | LibraryQueryCall::ArtistsPage(_, offset, limit)
-                    | LibraryQueryCall::AlbumsPage(_, offset, limit)
-                    | LibraryQueryCall::GenresPage(_, offset, limit)
-                    | LibraryQueryCall::ArtistsInGenrePage(_, _, offset, limit)
-                    | LibraryQueryCall::ArtistAlbumsInGenrePage(_, _, _, offset, limit)
-                    | LibraryQueryCall::CustomSmartPlaylistPage(_, _, _, offset, limit) => {
-                        (*limit > 0).then_some((*offset, *limit))
+                    // A keyset window resolves its anchor to the row offset in
+                    // the listing, so a window read reports the same
+                    // `(offset, limit)` pair a positional read would.
+                    LibraryQueryCall::TracksAnchorPage(_, window, limit) if *limit > 0 => {
+                        Some((self.flat_anchor_offset(window, *limit), *limit))
                     }
+                    LibraryQueryCall::SearchAnchorPage(_, _, window, limit) if *limit > 0 => {
+                        Some((anchor_offset(&self.search, window, *limit), *limit))
+                    }
+                    LibraryQueryCall::CustomSmartPlaylistAnchorPage(_, _, _, window, limit)
+                        if *limit > 0 =>
+                    {
+                        Some((anchor_offset(&self.custom_page, window, *limit), *limit))
+                    }
+                    // The browse and hit anchor windows resolve their anchor to
+                    // the row offset in the listing order (direction applied),
+                    // so they report the same `(offset, limit)` pair the offset
+                    // read would; key pages are walks, not window reads.
+                    LibraryQueryCall::HitAlbumsAnchorPage(_, window, limit) if *limit > 0 => {
+                        Some((
+                            anchor_offset_by(&self.hit_albums, window, *limit, album_identity),
+                            *limit,
+                        ))
+                    }
+                    LibraryQueryCall::HitArtistsAnchorPage(_, window, limit) if *limit > 0 => {
+                        Some((
+                            anchor_offset_by(&self.hit_artists, window, *limit, artist_identity),
+                            *limit,
+                        ))
+                    }
+                    LibraryQueryCall::ArtistsAnchorPage(direction, window, limit) if *limit > 0 => {
+                        Some((
+                            anchor_offset_by(
+                                &self.listing_rows(&self.artists, *direction),
+                                window,
+                                *limit,
+                                artist_identity,
+                            ),
+                            *limit,
+                        ))
+                    }
+                    LibraryQueryCall::AlbumsAnchorPage(direction, window, limit) if *limit > 0 => {
+                        Some((
+                            anchor_offset_by(
+                                &self.listing_rows(&self.paged_albums, *direction),
+                                window,
+                                *limit,
+                                album_identity,
+                            ),
+                            *limit,
+                        ))
+                    }
+                    LibraryQueryCall::ArtistAlbumsInGenreAnchorPage(
+                        _,
+                        _,
+                        direction,
+                        window,
+                        limit,
+                    ) if *limit > 0 => Some((
+                        anchor_offset_by(
+                            &self.listing_rows(&self.genre_albums, *direction),
+                            window,
+                            *limit,
+                            album_identity,
+                        ),
+                        *limit,
+                    )),
+                    LibraryQueryCall::GenresAnchorPage(direction, window, limit) if *limit > 0 => {
+                        Some((
+                            anchor_offset_by(
+                                &self.listing_rows(&self.paged_genres, *direction),
+                                window,
+                                *limit,
+                                genre_identity,
+                            ),
+                            *limit,
+                        ))
+                    }
+                    LibraryQueryCall::ArtistsInGenreAnchorPage(_, direction, window, limit)
+                        if *limit > 0 =>
+                    {
+                        Some((
+                            anchor_offset_by(
+                                &self.listing_rows(&self.genre_artists, *direction),
+                                window,
+                                *limit,
+                                artist_identity,
+                            ),
+                            *limit,
+                        ))
+                    }
+                    // Key pages are identity-only walks, not window reads.
                     _ => None,
                 })
                 .collect()
@@ -2375,17 +2508,91 @@ pub mod mocks {
                 .unwrap()
                 .iter()
                 .filter_map(|call| match call {
-                    LibraryQueryCall::TracksPage(_, offset, limit)
-                    | LibraryQueryCall::SearchPage(_, _, offset, limit)
-                    | LibraryQueryCall::HitAlbumsPage(_, offset, limit)
-                    | LibraryQueryCall::HitArtistsPage(_, offset, limit)
-                    | LibraryQueryCall::ArtistsPage(_, offset, limit)
-                    | LibraryQueryCall::AlbumsPage(_, offset, limit)
-                    | LibraryQueryCall::GenresPage(_, offset, limit)
-                    | LibraryQueryCall::ArtistsInGenrePage(_, _, offset, limit)
-                    | LibraryQueryCall::ArtistAlbumsInGenrePage(_, _, _, offset, limit)
-                    | LibraryQueryCall::CustomSmartPlaylistPage(_, _, _, offset, limit) => {
-                        (*limit == 0).then_some((*offset, *limit))
+                    LibraryQueryCall::TracksAnchorPage(_, window, limit) if *limit == 0 => {
+                        Some((self.flat_anchor_offset(window, *limit), *limit))
+                    }
+                    LibraryQueryCall::SearchAnchorPage(_, _, window, limit) if *limit == 0 => {
+                        Some((anchor_offset(&self.search, window, *limit), *limit))
+                    }
+                    LibraryQueryCall::CustomSmartPlaylistAnchorPage(_, _, _, window, limit)
+                        if *limit == 0 =>
+                    {
+                        Some((anchor_offset(&self.custom_page, window, *limit), *limit))
+                    }
+                    LibraryQueryCall::HitAlbumsAnchorPage(_, window, limit) if *limit == 0 => {
+                        Some((
+                            anchor_offset_by(&self.hit_albums, window, *limit, album_identity),
+                            *limit,
+                        ))
+                    }
+                    LibraryQueryCall::HitArtistsAnchorPage(_, window, limit) if *limit == 0 => {
+                        Some((
+                            anchor_offset_by(&self.hit_artists, window, *limit, artist_identity),
+                            *limit,
+                        ))
+                    }
+                    LibraryQueryCall::ArtistsAnchorPage(direction, window, limit)
+                        if *limit == 0 =>
+                    {
+                        Some((
+                            anchor_offset_by(
+                                &self.listing_rows(&self.artists, *direction),
+                                window,
+                                *limit,
+                                artist_identity,
+                            ),
+                            *limit,
+                        ))
+                    }
+                    LibraryQueryCall::AlbumsAnchorPage(direction, window, limit) if *limit == 0 => {
+                        Some((
+                            anchor_offset_by(
+                                &self.listing_rows(&self.paged_albums, *direction),
+                                window,
+                                *limit,
+                                album_identity,
+                            ),
+                            *limit,
+                        ))
+                    }
+                    LibraryQueryCall::ArtistAlbumsInGenreAnchorPage(
+                        _,
+                        _,
+                        direction,
+                        window,
+                        limit,
+                    ) if *limit == 0 => Some((
+                        anchor_offset_by(
+                            &self.listing_rows(&self.genre_albums, *direction),
+                            window,
+                            *limit,
+                            album_identity,
+                        ),
+                        *limit,
+                    )),
+                    LibraryQueryCall::GenresAnchorPage(direction, window, limit) if *limit == 0 => {
+                        Some((
+                            anchor_offset_by(
+                                &self.listing_rows(&self.paged_genres, *direction),
+                                window,
+                                *limit,
+                                genre_identity,
+                            ),
+                            *limit,
+                        ))
+                    }
+                    LibraryQueryCall::ArtistsInGenreAnchorPage(_, direction, window, limit)
+                        if *limit == 0 =>
+                    {
+                        Some((
+                            anchor_offset_by(
+                                &self.listing_rows(&self.genre_artists, *direction),
+                                window,
+                                *limit,
+                                artist_identity,
+                            ),
+                            *limit,
+                        ))
                     }
                     _ => None,
                 })
@@ -2423,9 +2630,21 @@ pub mod mocks {
                 .unwrap()
                 .iter()
                 .filter_map(|call| match call {
-                    LibraryQueryCall::CustomSmartPlaylistPage(_, order, needle, offset, limit) => {
-                        Some((*order, needle.clone(), *offset, *limit))
-                    }
+                    // The Custom window resolves its anchor to the row offset
+                    // in `custom_page`; key pages are identity-only walks, not
+                    // windows.
+                    LibraryQueryCall::CustomSmartPlaylistAnchorPage(
+                        _,
+                        order,
+                        needle,
+                        window,
+                        limit,
+                    ) => Some((
+                        *order,
+                        needle.clone(),
+                        anchor_offset(&self.custom_page, window, *limit),
+                        *limit,
+                    )),
                     _ => None,
                 })
                 .collect()
@@ -2484,19 +2703,170 @@ pub mod mocks {
         /// the shared backing of the paged browse listing reads
         /// (artists, albums, genres, and the genre drill-downs all serve
         /// their canned list).
-        fn window_rows<T: Clone>(
+        /// The row offset a keyset window's anchor names in `flat` (the
+        /// mock's listing order), so `window_calls` reports the same
+        /// `(offset, limit)` pair the offset read would: `Start` is 0, an
+        /// `after` anchor is one past its row, a `before` anchor is `limit`
+        /// rows before it.
+        fn flat_anchor_offset(
             &self,
-            rows: &[T],
-            direction: SortDirection,
-            offset: usize,
+            window: &riff_persistence::store::ListingWindow,
             limit: usize,
-        ) -> Vec<T> {
+        ) -> usize {
+            anchor_offset(&self.flat, window, limit)
+        }
+
+        /// One keyset window of the canned `flat` rows, treated as already in
+        /// the listing order: the rows after an anchor path, the rows before
+        /// one returned in listing order, or the listing start, capped by
+        /// `limit`. Mirrors the adapter's keyset predicate in Rust form.
+        fn flat_anchor_window(
+            &self,
+            window: &riff_persistence::store::ListingWindow,
+            limit: usize,
+        ) -> Vec<Track> {
+            anchor_slice(&self.flat, window, limit)
+        }
+
+        /// `rows` in the listing order for `direction`: the canned list is
+        /// ascending, so a descending read is its exact reversal.
+        fn listing_rows<T: Clone>(&self, rows: &[T], direction: SortDirection) -> Vec<T> {
             let mut rows = rows.to_vec();
             if direction == SortDirection::Descending {
                 rows.reverse();
             }
-            rows.into_iter().skip(offset).take(limit).collect()
+            rows
         }
+    }
+
+    /// One keyset window of `rows` treated as already in listing order: the
+    /// rows after an anchor path, the rows before one returned in listing
+    /// order, or the listing start, capped by `limit`. The mock's Rust form of
+    /// the adapter's keyset predicate, shared by the flat, search and Custom
+    /// Smart Playlist anchor reads.
+    fn anchor_slice(
+        rows: &[Track],
+        window: &riff_persistence::store::ListingWindow,
+        limit: usize,
+    ) -> Vec<Track> {
+        use riff_persistence::store::ListingWindow;
+        let (start, end) = match window {
+            ListingWindow::Start => (0, limit.min(rows.len())),
+            ListingWindow::After(anchor) => {
+                let start = anchor_position(rows, &anchor.id);
+                (start, start.saturating_add(limit).min(rows.len()))
+            }
+            ListingWindow::Before(anchor) => {
+                let end = rows
+                    .iter()
+                    .position(|track| track.id.0 == anchor.id)
+                    .unwrap_or(rows.len());
+                (end.saturating_sub(limit), end)
+            }
+        };
+        rows[start..end].to_vec()
+    }
+
+    /// The row offset an anchor names in `rows` (treated as listing order):
+    /// `Start` is 0, an `after` anchor is one past its row, a `before` anchor
+    /// is `limit` rows before it.
+    fn anchor_offset(
+        rows: &[Track],
+        window: &riff_persistence::store::ListingWindow,
+        limit: usize,
+    ) -> usize {
+        use riff_persistence::store::ListingWindow;
+        match window {
+            ListingWindow::Start => 0,
+            ListingWindow::After(anchor) => anchor_position(rows, &anchor.id),
+            ListingWindow::Before(anchor) => {
+                let end = rows
+                    .iter()
+                    .position(|track| track.id.0 == anchor.id)
+                    .unwrap_or(rows.len());
+                end.saturating_sub(limit)
+            }
+        }
+    }
+
+    /// The index one past the row the anchor names, or the listing end when
+    /// the anchor is absent.
+    fn anchor_position(rows: &[Track], anchor: &str) -> usize {
+        rows.iter()
+            .position(|track| track.id.0 == anchor)
+            .map_or(rows.len(), |position| position + 1)
+    }
+
+    /// One keyset window of `rows` (treated as already in listing order) by a
+    /// caller-supplied identity function: the rows after an anchor, the rows
+    /// before one returned in listing order, or the listing start, capped by
+    /// `limit`. Shared by the browse and hit anchor reads.
+    fn anchor_slice_by<T: Clone>(
+        rows: &[T],
+        window: &riff_persistence::store::ListingWindow,
+        limit: usize,
+        identity: impl Fn(&T) -> String,
+    ) -> Vec<T> {
+        use riff_persistence::store::ListingWindow;
+        let (start, end) = match window {
+            ListingWindow::Start => (0, limit.min(rows.len())),
+            ListingWindow::After(anchor) => {
+                let start = rows
+                    .iter()
+                    .position(|row| identity(row) == anchor.id)
+                    .map_or(rows.len(), |position| position + 1);
+                (start, start.saturating_add(limit).min(rows.len()))
+            }
+            ListingWindow::Before(anchor) => {
+                let end = rows
+                    .iter()
+                    .position(|row| identity(row) == anchor.id)
+                    .unwrap_or(rows.len());
+                (end.saturating_sub(limit), end)
+            }
+        };
+        rows[start..end].to_vec()
+    }
+
+    /// The row offset an anchor names in `rows` by a caller-supplied identity
+    /// function: `Start` is 0, an `after` anchor is one past its row, a
+    /// `before` anchor is `limit` rows before it.
+    fn anchor_offset_by<T>(
+        rows: &[T],
+        window: &riff_persistence::store::ListingWindow,
+        limit: usize,
+        identity: impl Fn(&T) -> String,
+    ) -> usize {
+        use riff_persistence::store::ListingWindow;
+        match window {
+            ListingWindow::Start => 0,
+            ListingWindow::After(anchor) => rows
+                .iter()
+                .position(|row| identity(row) == anchor.id)
+                .map_or(rows.len(), |position| position + 1),
+            ListingWindow::Before(anchor) => {
+                let end = rows
+                    .iter()
+                    .position(|row| identity(row) == anchor.id)
+                    .unwrap_or(rows.len());
+                end.saturating_sub(limit)
+            }
+        }
+    }
+
+    /// The album identity the browse and hit album anchor reads name rows by.
+    fn album_identity(album: &Album) -> String {
+        riff_persistence::store::album_anchor_id(&album.artist, &album.title)
+    }
+
+    /// The artist identity the browse and hit artist anchor reads name rows by.
+    fn artist_identity(artist: &Artist) -> String {
+        artist.name.clone()
+    }
+
+    /// The genre identity the Genres root anchor reads name rows by.
+    fn genre_identity(entry: &GenreCount) -> String {
+        entry.genre.clone()
     }
 
     impl LibraryQueryStore for MockLibraryQueryStore {
@@ -2521,19 +2891,44 @@ pub mod mocks {
             Ok(riff_persistence::track::METADATA_VERSION)
         }
 
-        fn tracks_page(
+        fn tracks_anchor_page(
             &self,
             order: riff_persistence::store::TrackListOrder,
-            offset: usize,
+            window: riff_persistence::store::ListingWindow,
             limit: usize,
         ) -> Result<riff_persistence::store::Page<Track>, StoreError> {
-            self.record(LibraryQueryCall::TracksPage(order, offset, limit));
+            self.record(LibraryQueryCall::TracksAnchorPage(
+                order,
+                window.clone(),
+                limit,
+            ));
             if self.page_fails(FailingQuery::TracksWindow, FailingQuery::TracksCount, limit) {
                 return Err(StoreError::InvalidOperation("loader boom".to_string()));
             }
             let total = self.flat.len();
-            let rows = self.flat.iter().skip(offset).take(limit).cloned().collect();
+            let rows = self.flat_anchor_window(&window, limit);
             Ok(riff_persistence::store::Page::new(total, rows))
+        }
+
+        fn tracks_keys_page(
+            &self,
+            order: riff_persistence::store::TrackListOrder,
+            window: riff_persistence::store::ListingWindow,
+            limit: usize,
+        ) -> Result<Vec<TrackId>, StoreError> {
+            self.record(LibraryQueryCall::TracksKeysPage(
+                order,
+                window.clone(),
+                limit,
+            ));
+            if self.page_fails(FailingQuery::TracksWindow, FailingQuery::TracksCount, limit) {
+                return Err(StoreError::InvalidOperation("loader boom".to_string()));
+            }
+            Ok(self
+                .flat_anchor_window(&window, limit)
+                .into_iter()
+                .map(|track| track.id)
+                .collect())
         }
 
         fn library_counts(&self) -> Result<riff_backend::app::store::LibraryCounts, StoreError> {
@@ -2553,17 +2948,17 @@ pub mod mocks {
             Ok(self.duplicate_ignores.lock().unwrap().clone())
         }
 
-        fn search_page(
+        fn search_anchor_page(
             &self,
             query: &str,
             order: riff_persistence::store::TrackListOrder,
-            offset: usize,
+            window: riff_persistence::store::ListingWindow,
             limit: usize,
         ) -> Result<riff_persistence::store::Page<Track>, StoreError> {
-            self.record(LibraryQueryCall::SearchPage(
+            self.record(LibraryQueryCall::SearchAnchorPage(
                 query.to_string(),
                 order,
-                offset,
+                window.clone(),
                 limit,
             ));
             if self.page_fails(FailingQuery::SearchWindow, FailingQuery::SearchCount, limit) {
@@ -2573,29 +2968,48 @@ pub mod mocks {
                 return Ok(riff_persistence::store::Page::new(0, Vec::new()));
             }
             let total = self.search.len();
-            let rows = self
-                .search
-                .iter()
-                .skip(offset)
-                .take(limit)
-                .cloned()
-                .collect();
+            let rows = anchor_slice(&self.search, &window, limit);
             Ok(riff_persistence::store::Page::new(total, rows))
         }
 
-        fn custom_smart_playlist_page(
+        fn search_keys_page(
+            &self,
+            query: &str,
+            order: riff_persistence::store::TrackListOrder,
+            window: riff_persistence::store::ListingWindow,
+            limit: usize,
+        ) -> Result<Vec<TrackId>, StoreError> {
+            self.record(LibraryQueryCall::SearchKeysPage(
+                query.to_string(),
+                order,
+                window.clone(),
+                limit,
+            ));
+            if self.page_fails(FailingQuery::SearchWindow, FailingQuery::SearchCount, limit) {
+                return Err(StoreError::InvalidOperation("search boom".to_string()));
+            }
+            if !self.search_matches(query) {
+                return Ok(Vec::new());
+            }
+            Ok(anchor_slice(&self.search, &window, limit)
+                .into_iter()
+                .map(|track| track.id)
+                .collect())
+        }
+
+        fn custom_smart_playlist_anchor_page(
             &self,
             tree: &riff_persistence::store::RuleTree,
             order: riff_persistence::store::TrackListOrder,
             needle: Option<&str>,
-            offset: usize,
+            window: riff_persistence::store::ListingWindow,
             limit: usize,
         ) -> Result<riff_persistence::store::Page<Track>, StoreError> {
-            self.record(LibraryQueryCall::CustomSmartPlaylistPage(
+            self.record(LibraryQueryCall::CustomSmartPlaylistAnchorPage(
                 tree.clone(),
                 order,
                 needle.map(str::to_string),
-                offset,
+                window.clone(),
                 limit,
             ));
             if self.page_fails(
@@ -2607,19 +3021,39 @@ pub mod mocks {
                     "custom smart playlist boom".to_string(),
                 ));
             }
-            // The canned rows slice into windows exactly like the flat list's
-            // do, which is the page mechanics a port-contract test pins.
-            // Which Tracks a tree actually matches is the store seam's
-            // proof, never this double's.
             let total = self.custom_page.len();
-            let rows = self
-                .custom_page
-                .iter()
-                .skip(offset)
-                .take(limit)
-                .cloned()
-                .collect();
+            let rows = anchor_slice(&self.custom_page, &window, limit);
             Ok(riff_persistence::store::Page::new(total, rows))
+        }
+
+        fn custom_smart_playlist_keys_page(
+            &self,
+            tree: &riff_persistence::store::RuleTree,
+            order: riff_persistence::store::TrackListOrder,
+            needle: Option<&str>,
+            window: riff_persistence::store::ListingWindow,
+            limit: usize,
+        ) -> Result<Vec<TrackId>, StoreError> {
+            self.record(LibraryQueryCall::CustomSmartPlaylistKeysPage(
+                tree.clone(),
+                order,
+                needle.map(str::to_string),
+                window.clone(),
+                limit,
+            ));
+            if self.page_fails(
+                FailingQuery::CustomSmartPlaylistWindow,
+                FailingQuery::CustomSmartPlaylistCount,
+                limit,
+            ) {
+                return Err(StoreError::InvalidOperation(
+                    "custom smart playlist boom".to_string(),
+                ));
+            }
+            Ok(anchor_slice(&self.custom_page, &window, limit)
+                .into_iter()
+                .map(|track| track.id)
+                .collect())
         }
 
         fn all_artists(&self) -> Result<Vec<Artist>, StoreError> {
@@ -2782,15 +3216,15 @@ pub mod mocks {
             Ok(self.genre_album_tracks.clone())
         }
 
-        fn hit_albums_page(
+        fn hit_albums_anchor_page(
             &self,
             query: &str,
-            offset: usize,
+            window: riff_persistence::store::ListingWindow,
             limit: usize,
         ) -> Result<riff_persistence::store::Page<Album>, StoreError> {
-            self.record(LibraryQueryCall::HitAlbumsPage(
+            self.record(LibraryQueryCall::HitAlbumsAnchorPage(
                 query.to_string(),
-                offset,
+                window.clone(),
                 limit,
             ));
             if self.page_fails(FailingQuery::HitAlbums, FailingQuery::HitAlbumsCount, limit) {
@@ -2800,25 +3234,44 @@ pub mod mocks {
                 return Ok(riff_persistence::store::Page::new(0, Vec::new()));
             }
             let total = self.hit_albums.len();
-            let rows = self
-                .hit_albums
-                .iter()
-                .skip(offset)
-                .take(limit)
-                .cloned()
-                .collect();
+            let rows = anchor_slice_by(&self.hit_albums, &window, limit, album_identity);
             Ok(riff_persistence::store::Page::new(total, rows))
         }
 
-        fn hit_artists_page(
+        fn hit_albums_keys_page(
             &self,
             query: &str,
-            offset: usize,
+            window: riff_persistence::store::ListingWindow,
+            limit: usize,
+        ) -> Result<Vec<String>, StoreError> {
+            self.record(LibraryQueryCall::HitAlbumsKeysPage(
+                query.to_string(),
+                window.clone(),
+                limit,
+            ));
+            if self.page_fails(FailingQuery::HitAlbums, FailingQuery::HitAlbumsCount, limit) {
+                return Err(StoreError::InvalidOperation("hit albums boom".to_string()));
+            }
+            if !self.search_matches(query) {
+                return Ok(Vec::new());
+            }
+            Ok(
+                anchor_slice_by(&self.hit_albums, &window, limit, album_identity)
+                    .into_iter()
+                    .map(|album| album_identity(&album))
+                    .collect(),
+            )
+        }
+
+        fn hit_artists_anchor_page(
+            &self,
+            query: &str,
+            window: riff_persistence::store::ListingWindow,
             limit: usize,
         ) -> Result<riff_persistence::store::Page<Artist>, StoreError> {
-            self.record(LibraryQueryCall::HitArtistsPage(
+            self.record(LibraryQueryCall::HitArtistsAnchorPage(
                 query.to_string(),
-                offset,
+                window.clone(),
                 limit,
             ));
             if self.page_fails(
@@ -2832,14 +3285,37 @@ pub mod mocks {
                 return Ok(riff_persistence::store::Page::new(0, Vec::new()));
             }
             let total = self.hit_artists.len();
-            let rows = self
-                .hit_artists
-                .iter()
-                .skip(offset)
-                .take(limit)
-                .cloned()
-                .collect();
+            let rows = anchor_slice_by(&self.hit_artists, &window, limit, artist_identity);
             Ok(riff_persistence::store::Page::new(total, rows))
+        }
+
+        fn hit_artists_keys_page(
+            &self,
+            query: &str,
+            window: riff_persistence::store::ListingWindow,
+            limit: usize,
+        ) -> Result<Vec<String>, StoreError> {
+            self.record(LibraryQueryCall::HitArtistsKeysPage(
+                query.to_string(),
+                window.clone(),
+                limit,
+            ));
+            if self.page_fails(
+                FailingQuery::HitArtists,
+                FailingQuery::HitArtistsCount,
+                limit,
+            ) {
+                return Err(StoreError::InvalidOperation("hit artists boom".to_string()));
+            }
+            if !self.search_matches(query) {
+                return Ok(Vec::new());
+            }
+            Ok(
+                anchor_slice_by(&self.hit_artists, &window, limit, artist_identity)
+                    .into_iter()
+                    .map(|artist| artist_identity(&artist))
+                    .collect(),
+            )
         }
 
         fn album_hit_tracks(
@@ -2899,17 +3375,10 @@ pub mod mocks {
             Ok(self.artist_name_hits.contains(&artist.to_string()))
         }
 
-        fn hit_albums_in_genre(
-            &self,
-            genre: &str,
-            query: &str,
-            offset: usize,
-            limit: usize,
-        ) -> Result<Vec<Album>, StoreError> {
+        fn hit_albums_in_genre(&self, genre: &str, query: &str) -> Result<Vec<Album>, StoreError> {
             self.record(LibraryQueryCall::HitAlbumsInGenre(
                 genre.to_string(),
-                offset,
-                limit,
+                query.to_string(),
             ));
             if self.failing.contains(&FailingQuery::HitAlbumsInGenre) {
                 return Err(StoreError::InvalidOperation(
@@ -2919,26 +3388,17 @@ pub mod mocks {
             if !self.search_matches(query) {
                 return Ok(Vec::new());
             }
-            Ok(self
-                .hit_albums_in_genre
-                .iter()
-                .skip(offset)
-                .take(limit)
-                .cloned()
-                .collect())
+            Ok(self.hit_albums_in_genre.clone())
         }
 
         fn hit_artists_in_genre(
             &self,
             genre: &str,
             query: &str,
-            offset: usize,
-            limit: usize,
         ) -> Result<Vec<Artist>, StoreError> {
             self.record(LibraryQueryCall::HitArtistsInGenre(
                 genre.to_string(),
-                offset,
-                limit,
+                query.to_string(),
             ));
             if self.failing.contains(&FailingQuery::HitArtistsInGenre) {
                 return Err(StoreError::InvalidOperation(
@@ -2948,13 +3408,7 @@ pub mod mocks {
             if !self.search_matches(query) {
                 return Ok(Vec::new());
             }
-            Ok(self
-                .hit_artists_in_genre
-                .iter()
-                .skip(offset)
-                .take(limit)
-                .cloned()
-                .collect())
+            Ok(self.hit_artists_in_genre.clone())
         }
 
         fn album_hit_tracks_in_genre(
@@ -2993,13 +3447,17 @@ pub mod mocks {
             Ok(self.hit_genre_counts.clone())
         }
 
-        fn artists_page(
+        fn artists_anchor_page(
             &self,
             direction: SortDirection,
-            offset: usize,
+            window: riff_persistence::store::ListingWindow,
             limit: usize,
         ) -> Result<riff_persistence::store::Page<Artist>, StoreError> {
-            self.record(LibraryQueryCall::ArtistsPage(direction, offset, limit));
+            self.record(LibraryQueryCall::ArtistsAnchorPage(
+                direction,
+                window.clone(),
+                limit,
+            ));
             if self.page_fails(
                 FailingQuery::ArtistsWindow,
                 FailingQuery::ArtistsCount,
@@ -3010,55 +3468,163 @@ pub mod mocks {
                 ));
             }
             let total = self.artists.len();
-            let rows = self.window_rows(&self.artists, direction, offset, limit);
+            let rows = anchor_slice_by(
+                &self.listing_rows(&self.artists, direction),
+                &window,
+                limit,
+                artist_identity,
+            );
             Ok(riff_persistence::store::Page::new(total, rows))
         }
 
-        fn albums_page(
+        fn artists_keys_page(
             &self,
             direction: SortDirection,
-            offset: usize,
+            window: riff_persistence::store::ListingWindow,
+            limit: usize,
+        ) -> Result<Vec<String>, StoreError> {
+            self.record(LibraryQueryCall::ArtistsKeysPage(
+                direction,
+                window.clone(),
+                limit,
+            ));
+            if self.page_fails(
+                FailingQuery::ArtistsWindow,
+                FailingQuery::ArtistsCount,
+                limit,
+            ) {
+                return Err(StoreError::InvalidOperation(
+                    "artists listing boom".to_string(),
+                ));
+            }
+            Ok(anchor_slice_by(
+                &self.listing_rows(&self.artists, direction),
+                &window,
+                limit,
+                artist_identity,
+            )
+            .into_iter()
+            .map(|artist| artist_identity(&artist))
+            .collect())
+        }
+
+        fn albums_anchor_page(
+            &self,
+            direction: SortDirection,
+            window: riff_persistence::store::ListingWindow,
             limit: usize,
         ) -> Result<riff_persistence::store::Page<Album>, StoreError> {
-            self.record(LibraryQueryCall::AlbumsPage(direction, offset, limit));
+            self.record(LibraryQueryCall::AlbumsAnchorPage(
+                direction,
+                window.clone(),
+                limit,
+            ));
             if self.page_fails(FailingQuery::AlbumsWindow, FailingQuery::AlbumsCount, limit) {
                 return Err(StoreError::InvalidOperation(
                     "albums listing boom".to_string(),
                 ));
             }
             let total = self.paged_albums.len();
-            let rows = self.window_rows(&self.paged_albums, direction, offset, limit);
+            let rows = anchor_slice_by(
+                &self.listing_rows(&self.paged_albums, direction),
+                &window,
+                limit,
+                album_identity,
+            );
             Ok(riff_persistence::store::Page::new(total, rows))
         }
 
-        fn genres_page(
+        fn albums_keys_page(
             &self,
             direction: SortDirection,
-            offset: usize,
+            window: riff_persistence::store::ListingWindow,
+            limit: usize,
+        ) -> Result<Vec<String>, StoreError> {
+            self.record(LibraryQueryCall::AlbumsKeysPage(
+                direction,
+                window.clone(),
+                limit,
+            ));
+            if self.page_fails(FailingQuery::AlbumsWindow, FailingQuery::AlbumsCount, limit) {
+                return Err(StoreError::InvalidOperation(
+                    "albums listing boom".to_string(),
+                ));
+            }
+            Ok(anchor_slice_by(
+                &self.listing_rows(&self.paged_albums, direction),
+                &window,
+                limit,
+                album_identity,
+            )
+            .into_iter()
+            .map(|album| album_identity(&album))
+            .collect())
+        }
+
+        fn genres_anchor_page(
+            &self,
+            direction: SortDirection,
+            window: riff_persistence::store::ListingWindow,
             limit: usize,
         ) -> Result<riff_persistence::store::Page<GenreCount>, StoreError> {
-            self.record(LibraryQueryCall::GenresPage(direction, offset, limit));
+            self.record(LibraryQueryCall::GenresAnchorPage(
+                direction,
+                window.clone(),
+                limit,
+            ));
             if self.page_fails(FailingQuery::GenresWindow, FailingQuery::GenresCount, limit) {
                 return Err(StoreError::InvalidOperation(
                     "genres listing boom".to_string(),
                 ));
             }
             let total = self.paged_genres.len();
-            let rows = self.window_rows(&self.paged_genres, direction, offset, limit);
+            let rows = anchor_slice_by(
+                &self.listing_rows(&self.paged_genres, direction),
+                &window,
+                limit,
+                genre_identity,
+            );
             Ok(riff_persistence::store::Page::new(total, rows))
         }
 
-        fn artists_in_genre_page(
+        fn genres_keys_page(
+            &self,
+            direction: SortDirection,
+            window: riff_persistence::store::ListingWindow,
+            limit: usize,
+        ) -> Result<Vec<String>, StoreError> {
+            self.record(LibraryQueryCall::GenresKeysPage(
+                direction,
+                window.clone(),
+                limit,
+            ));
+            if self.page_fails(FailingQuery::GenresWindow, FailingQuery::GenresCount, limit) {
+                return Err(StoreError::InvalidOperation(
+                    "genres listing boom".to_string(),
+                ));
+            }
+            Ok(anchor_slice_by(
+                &self.listing_rows(&self.paged_genres, direction),
+                &window,
+                limit,
+                genre_identity,
+            )
+            .into_iter()
+            .map(|entry| genre_identity(&entry))
+            .collect())
+        }
+
+        fn artists_in_genre_anchor_page(
             &self,
             genre: &str,
             direction: SortDirection,
-            offset: usize,
+            window: riff_persistence::store::ListingWindow,
             limit: usize,
         ) -> Result<riff_persistence::store::Page<Artist>, StoreError> {
-            self.record(LibraryQueryCall::ArtistsInGenrePage(
+            self.record(LibraryQueryCall::ArtistsInGenreAnchorPage(
                 genre.to_string(),
                 direction,
-                offset,
+                window.clone(),
                 limit,
             ));
             if self.page_fails(
@@ -3071,23 +3637,61 @@ pub mod mocks {
                 ));
             }
             let total = self.genre_artists.len();
-            let rows = self.window_rows(&self.genre_artists, direction, offset, limit);
+            let rows = anchor_slice_by(
+                &self.listing_rows(&self.genre_artists, direction),
+                &window,
+                limit,
+                artist_identity,
+            );
             Ok(riff_persistence::store::Page::new(total, rows))
         }
 
-        fn artist_albums_in_genre_page(
+        fn artists_in_genre_keys_page(
+            &self,
+            genre: &str,
+            direction: SortDirection,
+            window: riff_persistence::store::ListingWindow,
+            limit: usize,
+        ) -> Result<Vec<String>, StoreError> {
+            self.record(LibraryQueryCall::ArtistsInGenreKeysPage(
+                genre.to_string(),
+                direction,
+                window.clone(),
+                limit,
+            ));
+            if self.page_fails(
+                FailingQuery::ArtistsInGenreWindow,
+                FailingQuery::ArtistsInGenreCount,
+                limit,
+            ) {
+                return Err(StoreError::InvalidOperation(
+                    "genre artists listing boom".to_string(),
+                ));
+            }
+            Ok(anchor_slice_by(
+                &self.listing_rows(&self.genre_artists, direction),
+                &window,
+                limit,
+                artist_identity,
+            )
+            .into_iter()
+            .map(|artist| artist_identity(&artist))
+            .collect())
+        }
+
+        fn artist_albums_in_genre_anchor_page(
             &self,
             artist: &str,
             genre: &str,
             direction: SortDirection,
-            offset: usize,
+            window: riff_persistence::store::ListingWindow,
             limit: usize,
         ) -> Result<riff_persistence::store::Page<Album>, StoreError> {
-            self.record(LibraryQueryCall::ArtistAlbumsInGenrePage(
+            self.record(LibraryQueryCall::ArtistAlbumsInGenreAnchorPage(
                 artist.to_string(),
                 genre.to_string(),
                 direction,
-                offset,
+                window.clone(),
                 limit,
             ));
             if self.page_fails(
@@ -3100,8 +3704,48 @@ pub mod mocks {
                 ));
             }
             let total = self.genre_albums.len();
-            let rows = self.window_rows(&self.genre_albums, direction, offset, limit);
+            let rows = anchor_slice_by(
+                &self.listing_rows(&self.genre_albums, direction),
+                &window,
+                limit,
+                album_identity,
+            );
             Ok(riff_persistence::store::Page::new(total, rows))
+        }
+
+        fn artist_albums_in_genre_keys_page(
+            &self,
+            artist: &str,
+            genre: &str,
+            direction: SortDirection,
+            window: riff_persistence::store::ListingWindow,
+            limit: usize,
+        ) -> Result<Vec<String>, StoreError> {
+            self.record(LibraryQueryCall::ArtistAlbumsInGenreKeysPage(
+                artist.to_string(),
+                genre.to_string(),
+                direction,
+                window.clone(),
+                limit,
+            ));
+            if self.page_fails(
+                FailingQuery::ArtistAlbumsInGenreWindow,
+                FailingQuery::ArtistAlbumsInGenreCount,
+                limit,
+            ) {
+                return Err(StoreError::InvalidOperation(
+                    "genre album listing boom".to_string(),
+                ));
+            }
+            Ok(anchor_slice_by(
+                &self.listing_rows(&self.genre_albums, direction),
+                &window,
+                limit,
+                album_identity,
+            )
+            .into_iter()
+            .map(|album| album_identity(&album))
+            .collect())
         }
 
         /// Records the field id and the bound it was asked for, so a suite can

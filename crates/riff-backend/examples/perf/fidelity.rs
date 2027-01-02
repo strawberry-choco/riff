@@ -9,7 +9,8 @@ use crate::notes::peak_rss;
 use riff_backend::app::fidelity::{FIDELITY_ANALYSIS_VERSION, FindingInput, finding_mask};
 use riff_backend::app::fidelity_pass::{FidelityCommand, FidelityPass, FidelityReport};
 use riff_backend::app::store::{
-    FidelityCoverage, FidelityStore, LibraryMutationStore, LibraryQueryStore, PlaylistStore,
+    FidelityCoverage, FidelityStore, LibraryMutationStore, LibraryQueryStore, ListingWindow,
+    PlaylistStore,
 };
 use riff_backend::app::traits::FidelityInspector;
 use riff_backend::app::views::{SessionViews, TrackFidelityRead};
@@ -830,7 +831,7 @@ fn verify_pass_report(
         ));
     }
     let flagged = store
-        .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, tracks)
+        .flagged_page(FIDELITY_ANALYSIS_VERSION, ListingWindow::Start, tracks)
         .map_err(|error| format!("cannot read pass flagged rows: {error}"))?;
     if flagged.len() != expected.flagged {
         return Err(format!(

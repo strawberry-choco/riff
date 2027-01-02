@@ -33,8 +33,9 @@ use crate::fingerprint::{
 use crate::playlist::{Playlist, PlaylistId};
 use crate::store::{
     CustomSmartPlaylist, FidelityCoverage, FidelityStamp, FidelityStore, FullScanSummary,
-    LibraryCounts, LibraryMutationStore, LibraryQueryStore, Page, PlaylistEntry, PlaylistStore,
-    RuleTree, SmartPlaylistTree, SortDirection, StoreGeneration, TagEditCommit, TrackListOrder,
+    LibraryCounts, LibraryMutationStore, LibraryQueryStore, ListingWindow, Page, PlaylistEntry,
+    PlaylistStore, RuleTree, SmartPlaylistTree, SortDirection, StoreGeneration, TagEditCommit,
+    TrackListOrder,
 };
 use crate::tag_edit::{ReplayGainTags, TagEdit};
 use crate::thumbnail::{EncodedThumbnail, ThumbnailBox, ThumbnailCache};
@@ -188,13 +189,22 @@ impl LibraryQueryStore for StubLibraryQueryStore {
         self.answer(|| Ok(METADATA_VERSION))
     }
 
-    fn tracks_page(
+    fn tracks_anchor_page(
         &self,
         _order: TrackListOrder,
-        _offset: usize,
+        _window: ListingWindow,
         _limit: usize,
     ) -> Answer<Page<Track>> {
         self.answer(|| Ok(Page::new(0, Vec::new())))
+    }
+
+    fn tracks_keys_page(
+        &self,
+        _order: TrackListOrder,
+        _window: ListingWindow,
+        _limit: usize,
+    ) -> Answer<Vec<TrackId>> {
+        self.answer(|| Ok(Vec::new()))
     }
 
     fn library_counts(&self) -> Answer<LibraryCounts> {
@@ -209,25 +219,46 @@ impl LibraryQueryStore for StubLibraryQueryStore {
         self.answer(|| Ok((self.all_track_ids)()))
     }
 
-    fn search_page(
+    fn search_anchor_page(
         &self,
         _query: &str,
         _order: TrackListOrder,
-        _offset: usize,
+        _window: ListingWindow,
         _limit: usize,
     ) -> Answer<Page<Track>> {
         self.answer(|| Ok(Page::new(0, Vec::new())))
     }
 
-    fn custom_smart_playlist_page(
+    fn search_keys_page(
+        &self,
+        _query: &str,
+        _order: TrackListOrder,
+        _window: ListingWindow,
+        _limit: usize,
+    ) -> Answer<Vec<TrackId>> {
+        self.answer(|| Ok(Vec::new()))
+    }
+
+    fn custom_smart_playlist_anchor_page(
         &self,
         _tree: &RuleTree,
         _order: TrackListOrder,
         _needle: Option<&str>,
-        _offset: usize,
+        _window: ListingWindow,
         _limit: usize,
     ) -> Answer<Page<Track>> {
         self.answer(|| Ok(Page::new(0, Vec::new())))
+    }
+
+    fn custom_smart_playlist_keys_page(
+        &self,
+        _tree: &RuleTree,
+        _order: TrackListOrder,
+        _needle: Option<&str>,
+        _window: ListingWindow,
+        _limit: usize,
+    ) -> Answer<Vec<TrackId>> {
+        self.answer(|| Ok(Vec::new()))
     }
 
     fn all_artists(&self) -> Answer<Vec<Artist>> {
@@ -295,17 +326,40 @@ impl LibraryQueryStore for StubLibraryQueryStore {
         self.answer(|| Ok(Vec::new()))
     }
 
-    fn hit_albums_page(&self, _query: &str, _offset: usize, _limit: usize) -> Answer<Page<Album>> {
+    fn hit_albums_anchor_page(
+        &self,
+        _query: &str,
+        _window: ListingWindow,
+        _limit: usize,
+    ) -> Answer<Page<Album>> {
         self.answer(|| Ok(Page::new(0, Vec::new())))
     }
 
-    fn hit_artists_page(
+    fn hit_albums_keys_page(
         &self,
         _query: &str,
-        _offset: usize,
+        _window: ListingWindow,
+        _limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.answer(|| Ok(Vec::new()))
+    }
+
+    fn hit_artists_anchor_page(
+        &self,
+        _query: &str,
+        _window: ListingWindow,
         _limit: usize,
     ) -> Answer<Page<Artist>> {
         self.answer(|| Ok(Page::new(0, Vec::new())))
+    }
+
+    fn hit_artists_keys_page(
+        &self,
+        _query: &str,
+        _window: ListingWindow,
+        _limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.answer(|| Ok(Vec::new()))
     }
 
     fn album_hit_tracks(
@@ -330,23 +384,11 @@ impl LibraryQueryStore for StubLibraryQueryStore {
         self.answer(|| Ok(false))
     }
 
-    fn hit_albums_in_genre(
-        &self,
-        _genre: &str,
-        _query: &str,
-        _offset: usize,
-        _limit: usize,
-    ) -> Answer<Vec<Album>> {
+    fn hit_albums_in_genre(&self, _genre: &str, _query: &str) -> Answer<Vec<Album>> {
         self.answer(|| Ok(Vec::new()))
     }
 
-    fn hit_artists_in_genre(
-        &self,
-        _genre: &str,
-        _query: &str,
-        _offset: usize,
-        _limit: usize,
-    ) -> Answer<Vec<Artist>> {
+    fn hit_artists_in_genre(&self, _genre: &str, _query: &str) -> Answer<Vec<Artist>> {
         self.answer(|| Ok(Vec::new()))
     }
 
@@ -364,52 +406,100 @@ impl LibraryQueryStore for StubLibraryQueryStore {
         self.answer(|| Ok(Vec::new()))
     }
 
-    fn artists_page(
+    fn artists_anchor_page(
         &self,
         _direction: SortDirection,
-        _offset: usize,
+        _window: ListingWindow,
         _limit: usize,
     ) -> Answer<Page<Artist>> {
         self.answer(|| Ok(Page::new(0, Vec::new())))
     }
 
-    fn albums_page(
+    fn artists_keys_page(
         &self,
         _direction: SortDirection,
-        _offset: usize,
+        _window: ListingWindow,
+        _limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.answer(|| Ok(Vec::new()))
+    }
+
+    fn albums_anchor_page(
+        &self,
+        _direction: SortDirection,
+        _window: ListingWindow,
         _limit: usize,
     ) -> Answer<Page<Album>> {
         self.answer(|| Ok(Page::new(0, Vec::new())))
     }
 
-    fn genres_page(
+    fn albums_keys_page(
         &self,
         _direction: SortDirection,
-        _offset: usize,
+        _window: ListingWindow,
+        _limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.answer(|| Ok(Vec::new()))
+    }
+
+    fn genres_anchor_page(
+        &self,
+        _direction: SortDirection,
+        _window: ListingWindow,
         _limit: usize,
     ) -> Answer<Page<GenreCount>> {
         self.answer(|| Ok(Page::new(0, Vec::new())))
     }
 
-    fn artists_in_genre_page(
+    fn genres_keys_page(
+        &self,
+        _direction: SortDirection,
+        _window: ListingWindow,
+        _limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.answer(|| Ok(Vec::new()))
+    }
+
+    fn artists_in_genre_anchor_page(
         &self,
         _genre: &str,
         _direction: SortDirection,
-        _offset: usize,
+        _window: ListingWindow,
         _limit: usize,
     ) -> Answer<Page<Artist>> {
         self.answer(|| Ok(Page::new(0, Vec::new())))
     }
 
-    fn artist_albums_in_genre_page(
+    fn artists_in_genre_keys_page(
+        &self,
+        _genre: &str,
+        _direction: SortDirection,
+        _window: ListingWindow,
+        _limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.answer(|| Ok(Vec::new()))
+    }
+
+    fn artist_albums_in_genre_anchor_page(
         &self,
         _artist: &str,
         _genre: &str,
         _direction: SortDirection,
-        _offset: usize,
+        _window: ListingWindow,
         _limit: usize,
     ) -> Answer<Page<Album>> {
         self.answer(|| Ok(Page::new(0, Vec::new())))
+    }
+
+    fn artist_albums_in_genre_keys_page(
+        &self,
+        _artist: &str,
+        _genre: &str,
+        _direction: SortDirection,
+        _window: ListingWindow,
+        _limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.answer(|| Ok(Vec::new()))
     }
 
     fn picker_texts(&self, _field_id: &str, _limit: usize) -> Answer<Vec<String>> {
@@ -793,6 +883,36 @@ pub fn fidelity_stamps_of<S: std::hash::BuildHasher>(
         .collect()
 }
 
+/// One keyset window of `rows` (already in listing order): the rows after an
+/// anchor, the rows before one returned in listing order, or the listing
+/// start, capped by `limit`. The stub's slice in Rust form of the adapter's
+/// keyset predicate — strict inequality on the anchor's tiebreak identity.
+/// `key` reads a row's tiebreak identity (its path).
+fn flagged_window<T: Clone>(
+    rows: &[T],
+    window: ListingWindow,
+    limit: usize,
+    key: impl Fn(&T) -> &str,
+) -> Vec<T> {
+    let start = match window {
+        ListingWindow::Start => 0,
+        ListingWindow::After(anchor) => rows
+            .iter()
+            .position(|row| key(row) > anchor.id.as_str())
+            .unwrap_or(rows.len()),
+        ListingWindow::Before(anchor) => {
+            let end = rows
+                .iter()
+                .position(|row| key(row) >= anchor.id.as_str())
+                .unwrap_or(rows.len());
+            let begin = end.saturating_sub(limit);
+            return rows[begin..end].to_vec();
+        }
+    };
+    let end = start.saturating_add(limit).min(rows.len());
+    rows[start..end].to_vec()
+}
+
 /// The [`FlaggedTrack`] a stub flagged page serves for one stored Passport:
 /// the stub's minimal Track for the row's path plus the Passport's own
 /// summary fields, so stub and store adapters agree on the row shape.
@@ -894,6 +1014,20 @@ impl StubFidelityStore {
         self.flagged_page_failing.store(failing, Ordering::Relaxed);
     }
 
+    /// The flagged-page failure knobs shared by both flagged reads: a failing
+    /// store fails the window read and the key-page read alike, as one read
+    /// path.
+    fn check_flagged_page_failing(&self) -> Answer<()> {
+        if self.all_reads_failing.load(Ordering::Relaxed)
+            || self.flagged_page_failing.load(Ordering::Relaxed)
+        {
+            return Err(StoreError::InvalidOperation(
+                "flagged page boom".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Bump the fidelity generation, as a committed batch does.
     pub fn bump(&self) {
         self.generation.bump();
@@ -944,16 +1078,10 @@ impl FidelityStore for StubFidelityStore {
     fn flagged_page(
         &self,
         analysis_version: u32,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Answer<Vec<FlaggedTrack>> {
-        if self.all_reads_failing.load(Ordering::Relaxed)
-            || self.flagged_page_failing.load(Ordering::Relaxed)
-        {
-            return Err(StoreError::InvalidOperation(
-                "flagged page boom".to_string(),
-            ));
-        }
+        self.check_flagged_page_failing()?;
         let rows = self.rows.lock().unwrap();
         let mut flagged: Vec<FlaggedTrack> = rows
             .values()
@@ -962,9 +1090,27 @@ impl FidelityStore for StubFidelityStore {
             .map(minimal_flagged_entry)
             .collect();
         flagged.sort_by(|a, b| a.track.id.0.cmp(&b.track.id.0));
-        let start = offset.min(flagged.len());
-        let end = start.saturating_add(limit).min(flagged.len());
-        Ok(flagged[start..end].to_vec())
+        Ok(flagged_window(&flagged, window, limit, |row| {
+            row.track.id.0.as_str()
+        }))
+    }
+
+    fn flagged_keys_page(
+        &self,
+        analysis_version: u32,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.check_flagged_page_failing()?;
+        let rows = self.rows.lock().unwrap();
+        let mut flagged: Vec<String> = rows
+            .values()
+            .filter(|row| row.analysis_version == analysis_version)
+            .filter(|row| is_flagged(row))
+            .map(|row| row.path.0.clone())
+            .collect();
+        flagged.sort();
+        Ok(flagged_window(&flagged, window, limit, String::as_str))
     }
     fn fidelity_generation(&self) -> StoreGeneration {
         self.generation.clone()
@@ -1064,13 +1210,24 @@ impl<T: LibraryQueryStore + ?Sized> LibraryQueryStore for Arc<Mutex<T>> {
         self.lock().unwrap().metadata_version()
     }
 
-    fn tracks_page(
+    fn tracks_anchor_page(
         &self,
         order: TrackListOrder,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Answer<Page<Track>> {
-        self.lock().unwrap().tracks_page(order, offset, limit)
+        self.lock()
+            .unwrap()
+            .tracks_anchor_page(order, window, limit)
+    }
+
+    fn tracks_keys_page(
+        &self,
+        order: TrackListOrder,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Vec<TrackId>> {
+        self.lock().unwrap().tracks_keys_page(order, window, limit)
     }
 
     fn library_counts(&self) -> Answer<LibraryCounts> {
@@ -1085,29 +1242,54 @@ impl<T: LibraryQueryStore + ?Sized> LibraryQueryStore for Arc<Mutex<T>> {
         self.lock().unwrap().all_track_ids()
     }
 
-    fn search_page(
+    fn search_anchor_page(
         &self,
         query: &str,
         order: TrackListOrder,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Answer<Page<Track>> {
         self.lock()
             .unwrap()
-            .search_page(query, order, offset, limit)
+            .search_anchor_page(query, order, window, limit)
     }
 
-    fn custom_smart_playlist_page(
+    fn search_keys_page(
+        &self,
+        query: &str,
+        order: TrackListOrder,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Vec<TrackId>> {
+        self.lock()
+            .unwrap()
+            .search_keys_page(query, order, window, limit)
+    }
+
+    fn custom_smart_playlist_anchor_page(
         &self,
         tree: &RuleTree,
         order: TrackListOrder,
         needle: Option<&str>,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Answer<Page<Track>> {
         self.lock()
             .unwrap()
-            .custom_smart_playlist_page(tree, order, needle, offset, limit)
+            .custom_smart_playlist_anchor_page(tree, order, needle, window, limit)
+    }
+
+    fn custom_smart_playlist_keys_page(
+        &self,
+        tree: &RuleTree,
+        order: TrackListOrder,
+        needle: Option<&str>,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Vec<TrackId>> {
+        self.lock()
+            .unwrap()
+            .custom_smart_playlist_keys_page(tree, order, needle, window, limit)
     }
 
     fn all_artists(&self) -> Answer<Vec<Artist>> {
@@ -1177,12 +1359,48 @@ impl<T: LibraryQueryStore + ?Sized> LibraryQueryStore for Arc<Mutex<T>> {
             .album_tracks_in_genre(album_artist, album_title, genre)
     }
 
-    fn hit_albums_page(&self, query: &str, offset: usize, limit: usize) -> Answer<Page<Album>> {
-        self.lock().unwrap().hit_albums_page(query, offset, limit)
+    fn hit_albums_anchor_page(
+        &self,
+        query: &str,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Page<Album>> {
+        self.lock()
+            .unwrap()
+            .hit_albums_anchor_page(query, window, limit)
     }
 
-    fn hit_artists_page(&self, query: &str, offset: usize, limit: usize) -> Answer<Page<Artist>> {
-        self.lock().unwrap().hit_artists_page(query, offset, limit)
+    fn hit_albums_keys_page(
+        &self,
+        query: &str,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.lock()
+            .unwrap()
+            .hit_albums_keys_page(query, window, limit)
+    }
+
+    fn hit_artists_anchor_page(
+        &self,
+        query: &str,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Page<Artist>> {
+        self.lock()
+            .unwrap()
+            .hit_artists_anchor_page(query, window, limit)
+    }
+
+    fn hit_artists_keys_page(
+        &self,
+        query: &str,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.lock()
+            .unwrap()
+            .hit_artists_keys_page(query, window, limit)
     }
 
     fn album_hit_tracks(
@@ -1211,28 +1429,12 @@ impl<T: LibraryQueryStore + ?Sized> LibraryQueryStore for Arc<Mutex<T>> {
         self.lock().unwrap().artist_is_name_hit(artist, query)
     }
 
-    fn hit_albums_in_genre(
-        &self,
-        genre: &str,
-        query: &str,
-        offset: usize,
-        limit: usize,
-    ) -> Answer<Vec<Album>> {
-        self.lock()
-            .unwrap()
-            .hit_albums_in_genre(genre, query, offset, limit)
+    fn hit_albums_in_genre(&self, genre: &str, query: &str) -> Answer<Vec<Album>> {
+        self.lock().unwrap().hit_albums_in_genre(genre, query)
     }
 
-    fn hit_artists_in_genre(
-        &self,
-        genre: &str,
-        query: &str,
-        offset: usize,
-        limit: usize,
-    ) -> Answer<Vec<Artist>> {
-        self.lock()
-            .unwrap()
-            .hit_artists_in_genre(genre, query, offset, limit)
+    fn hit_artists_in_genre(&self, genre: &str, query: &str) -> Answer<Vec<Artist>> {
+        self.lock().unwrap().hit_artists_in_genre(genre, query)
     }
 
     fn album_hit_tracks_in_genre(
@@ -1251,56 +1453,120 @@ impl<T: LibraryQueryStore + ?Sized> LibraryQueryStore for Arc<Mutex<T>> {
         self.lock().unwrap().hit_genre_counts(query)
     }
 
-    fn artists_page(
+    fn artists_anchor_page(
         &self,
         direction: SortDirection,
-        offset: usize,
-        limit: usize,
-    ) -> Answer<Page<Artist>> {
-        self.lock().unwrap().artists_page(direction, offset, limit)
-    }
-
-    fn albums_page(
-        &self,
-        direction: SortDirection,
-        offset: usize,
-        limit: usize,
-    ) -> Answer<Page<Album>> {
-        self.lock().unwrap().albums_page(direction, offset, limit)
-    }
-
-    fn genres_page(
-        &self,
-        direction: SortDirection,
-        offset: usize,
-        limit: usize,
-    ) -> Answer<Page<GenreCount>> {
-        self.lock().unwrap().genres_page(direction, offset, limit)
-    }
-
-    fn artists_in_genre_page(
-        &self,
-        genre: &str,
-        direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Answer<Page<Artist>> {
         self.lock()
             .unwrap()
-            .artists_in_genre_page(genre, direction, offset, limit)
+            .artists_anchor_page(direction, window, limit)
     }
 
-    fn artist_albums_in_genre_page(
+    fn artists_keys_page(
+        &self,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.lock()
+            .unwrap()
+            .artists_keys_page(direction, window, limit)
+    }
+
+    fn albums_anchor_page(
+        &self,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Page<Album>> {
+        self.lock()
+            .unwrap()
+            .albums_anchor_page(direction, window, limit)
+    }
+
+    fn albums_keys_page(
+        &self,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.lock()
+            .unwrap()
+            .albums_keys_page(direction, window, limit)
+    }
+
+    fn genres_anchor_page(
+        &self,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Page<GenreCount>> {
+        self.lock()
+            .unwrap()
+            .genres_anchor_page(direction, window, limit)
+    }
+
+    fn genres_keys_page(
+        &self,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.lock()
+            .unwrap()
+            .genres_keys_page(direction, window, limit)
+    }
+
+    fn artists_in_genre_anchor_page(
+        &self,
+        genre: &str,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Page<Artist>> {
+        self.lock()
+            .unwrap()
+            .artists_in_genre_anchor_page(genre, direction, window, limit)
+    }
+
+    fn artists_in_genre_keys_page(
+        &self,
+        genre: &str,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.lock()
+            .unwrap()
+            .artists_in_genre_keys_page(genre, direction, window, limit)
+    }
+
+    fn artist_albums_in_genre_anchor_page(
         &self,
         artist: &str,
         genre: &str,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Answer<Page<Album>> {
         self.lock()
             .unwrap()
-            .artist_albums_in_genre_page(artist, genre, direction, offset, limit)
+            .artist_albums_in_genre_anchor_page(artist, genre, direction, window, limit)
+    }
+
+    fn artist_albums_in_genre_keys_page(
+        &self,
+        artist: &str,
+        genre: &str,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Answer<Vec<String>> {
+        self.lock()
+            .unwrap()
+            .artist_albums_in_genre_keys_page(artist, genre, direction, window, limit)
     }
 
     fn picker_texts(&self, field_id: &str, limit: usize) -> Answer<Vec<String>> {

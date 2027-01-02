@@ -10,9 +10,10 @@ use riff_backend::app::state::TrackSort;
 use riff_backend::app::views::{SessionViews, SidebarCounts};
 use riff_infra::store::SqliteStore;
 use riff_persistence::store::{
-    LibraryCounts, LibraryQueryStore, Page, PlaylistStore, SortDirection, TrackListOrder,
+    LibraryCounts, LibraryQueryStore, ListingWindow, Page, PlaylistStore, SortDirection,
+    TrackListOrder,
 };
-use riff_persistence::track::{Album, GenreCount, SmartPlaylistKind};
+use riff_persistence::track::{Album, GenreCount, SmartPlaylistKind, TrackId};
 use std::path::PathBuf;
 
 const SEARCH_QUERY: &str = "artist 0000";
@@ -208,44 +209,66 @@ fn store_trial(
     kind: QueryKind,
     store: &SqliteStore,
     expectations: &Expectations,
+    mid_anchor: Option<&TrackId>,
 ) -> Result<(), String> {
     match kind {
         QueryKind::StoreTracksPagePathFirst => {
             let page = store
-                .tracks_page(TrackListOrder::PathAsc, 0, 50)
-                .map_err(|error| format!("tracks_page(path) failed: {error}"))?;
-            check_total(page.total(), expectations.tracks, "tracks_page(path)")?;
-            check_rows(page.rows().len(), 50, "tracks_page(path)")
-        }
-        QueryKind::StoreTracksPageTitleFirst => {
-            let page = store
-                .tracks_page(TrackListOrder::TitleAsc, 0, 50)
-                .map_err(|error| format!("tracks_page(title) failed: {error}"))?;
-            check_total(page.total(), expectations.tracks, "tracks_page(title)")?;
-            check_rows(page.rows().len(), 50, "tracks_page(title)")
-        }
-        QueryKind::StoreTracksPageArtistMid => {
-            let offset = expectations.tracks / 2;
-            let page = store
-                .tracks_page(TrackListOrder::ArtistAsc, offset, 50)
-                .map_err(|error| format!("tracks_page(artist, mid) failed: {error}"))?;
+                .tracks_anchor_page(TrackListOrder::PathAsc, ListingWindow::Start, 50)
+                .map_err(|error| format!("tracks_anchor_page(path) failed: {error}"))?;
             check_total(
                 page.total(),
                 expectations.tracks,
-                "tracks_page(artist, mid)",
+                "tracks_anchor_page(path)",
+            )?;
+            check_rows(page.rows().len(), 50, "tracks_anchor_page(path)")
+        }
+        QueryKind::StoreTracksPageTitleFirst => {
+            let page = store
+                .tracks_anchor_page(TrackListOrder::TitleAsc, ListingWindow::Start, 50)
+                .map_err(|error| format!("tracks_anchor_page(title) failed: {error}"))?;
+            check_total(
+                page.total(),
+                expectations.tracks,
+                "tracks_anchor_page(title)",
+            )?;
+            check_rows(page.rows().len(), 50, "tracks_anchor_page(title)")
+        }
+        QueryKind::StoreTracksPageArtistMid => {
+            let offset = expectations.tracks / 2;
+            let anchor =
+                mid_anchor.ok_or_else(|| "artist-mid anchor was not resolved".to_string())?;
+            let page = store
+                .tracks_anchor_page(
+                    TrackListOrder::ArtistAsc,
+                    ListingWindow::after(anchor.0.clone()),
+                    50,
+                )
+                .map_err(|error| format!("tracks_anchor_page(artist, mid) failed: {error}"))?;
+            check_total(
+                page.total(),
+                expectations.tracks,
+                "tracks_anchor_page(artist, mid)",
             )?;
             check_rows(
                 page.rows().len(),
                 (expectations.tracks - offset).min(50),
-                "tracks_page(artist, mid)",
+                "tracks_anchor_page(artist, mid)",
             )
         }
         QueryKind::StoreSearchPageCommon => {
+            // The search page case is on the keyset anchor protocol: the
+            // listing start, one anchored window read.
             let page = store
-                .search_page(SEARCH_QUERY, TrackListOrder::PathAsc, 0, 50)
-                .map_err(|error| format!("search_page(common) failed: {error}"))?;
-            check_total(page.total(), SEARCH_HITS, "search_page(common)")?;
-            check_rows(page.rows().len(), 50, "search_page(common)")
+                .search_anchor_page(
+                    SEARCH_QUERY,
+                    TrackListOrder::PathAsc,
+                    ListingWindow::Start,
+                    50,
+                )
+                .map_err(|error| format!("search_anchor_page(common) failed: {error}"))?;
+            check_total(page.total(), SEARCH_HITS, "search_anchor_page(common)")?;
+            check_rows(page.rows().len(), 50, "search_anchor_page(common)")
         }
         QueryKind::StoreLibraryCounts => {
             let counts = store
@@ -299,24 +322,24 @@ fn store_trial(
         }
         QueryKind::StoreAlbumsPage => {
             let page: Page<Album> = store
-                .albums_page(SortDirection::Ascending, 0, 50)
-                .map_err(|error| format!("albums_page failed: {error}"))?;
-            check_total(page.total(), expectations.albums, "albums_page")?;
+                .albums_anchor_page(SortDirection::Ascending, ListingWindow::Start, 50)
+                .map_err(|error| format!("albums_anchor_page failed: {error}"))?;
+            check_total(page.total(), expectations.albums, "albums_anchor_page")?;
             check_rows(
                 page.rows().len(),
                 expectations.albums.min(50),
-                "albums_page",
+                "albums_anchor_page",
             )
         }
         QueryKind::StoreGenresPage => {
             let page: Page<GenreCount> = store
-                .genres_page(SortDirection::Ascending, 0, 50)
-                .map_err(|error| format!("genres_page failed: {error}"))?;
-            check_total(page.total(), expectations.genres, "genres_page")?;
+                .genres_anchor_page(SortDirection::Ascending, ListingWindow::Start, 50)
+                .map_err(|error| format!("genres_anchor_page failed: {error}"))?;
+            check_total(page.total(), expectations.genres, "genres_anchor_page")?;
             check_rows(
                 page.rows().len(),
                 expectations.genres.min(50),
-                "genres_page",
+                "genres_anchor_page",
             )
         }
         QueryKind::StoreSubdirsWithAudioRoot => {
@@ -459,7 +482,7 @@ pub fn run_query_suite(
         let db_bytes = database_bytes(&fixture.db_path);
         let store = open_store(&fixture.db_path)?;
         let stored = store
-            .tracks_page(TrackListOrder::PathAsc, 0, 0)
+            .tracks_anchor_page(TrackListOrder::PathAsc, ListingWindow::Start, 0)
             .map_err(|error| format!("cannot count the query fixture: {error}"))?
             .total();
         if stored != fixture.count {
@@ -480,7 +503,26 @@ pub fn run_query_suite(
                 })
             } else if kind.is_store() {
                 let (work, work_unit) = store_work(kind, &expectations);
-                let run = || store_trial(kind, &store, &expectations);
+                // The artist-mid page case resolves its anchor row once,
+                // untimed: the timed work is the cursor window read anchored
+                // at that row.
+                let mid_anchor = if matches!(kind, QueryKind::StoreTracksPageArtistMid) {
+                    let offset = expectations.tracks / 2;
+                    let anchor = store
+                        .tracks_anchor_page(TrackListOrder::ArtistAsc, ListingWindow::Start, offset)
+                        .map_err(|error| {
+                            format!("cannot resolve the artist-mid anchor row: {error}")
+                        })?
+                        .rows()
+                        .last()
+                        .map(|track| track.id.clone())
+                        .ok_or_else(|| "the artist-mid listing has no anchor row".to_string())?;
+                    Some(anchor)
+                } else {
+                    None
+                };
+                let mid_anchor = mid_anchor.as_ref();
+                let run = || store_trial(kind, &store, &expectations, mid_anchor);
                 // One untimed read shares the live connection before samples.
                 run()?;
                 measure_case(

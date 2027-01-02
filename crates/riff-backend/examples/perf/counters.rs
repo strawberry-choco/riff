@@ -20,7 +20,9 @@ use riff_persistence::fingerprint::{
     DuplicateEdge, FingerprintMetadata, FingerprintMutationStore, FingerprintQueryStore,
     FingerprintRecord, FingerprintWrite, StoredFingerprint,
 };
-use riff_persistence::store::{FidelityCoverage, FidelityStamp, FidelityStore, StoreGeneration};
+use riff_persistence::store::{
+    FidelityCoverage, FidelityStamp, FidelityStore, ListingWindow, StoreGeneration,
+};
 use riff_persistence::track::{CoverSource, TrackId, TrackMetadata};
 use std::collections::HashMap;
 use std::path::Path;
@@ -268,11 +270,22 @@ impl<S: FidelityStore> FidelityStore for CountingFidelityStore<S> {
     fn flagged_page(
         &self,
         analysis_version: u32,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<FlaggedTrack>, StoreError> {
         self.counts.flagged_page.bump();
-        self.inner.flagged_page(analysis_version, offset, limit)
+        self.inner.flagged_page(analysis_version, window, limit)
+    }
+
+    fn flagged_keys_page(
+        &self,
+        analysis_version: u32,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError> {
+        self.counts.flagged_page.bump();
+        self.inner
+            .flagged_keys_page(analysis_version, window, limit)
     }
 
     fn fidelity_generation(&self) -> StoreGeneration {
@@ -350,6 +363,10 @@ mod tests {
         }
     }
 
+    #[allow(
+        clippy::assert_is_empty,
+        reason = "assert! reads clearer than assert_eq! against an empty collection"
+    )]
     #[test]
     fn fingerprint_query_wrapper_counts_each_method_and_returns_inner_results() {
         let path = TrackId("/music/a.flac".to_string());
@@ -444,6 +461,10 @@ mod tests {
         let _ = wrapper.into_inner();
     }
 
+    #[allow(
+        clippy::assert_is_empty,
+        reason = "assert! reads clearer than assert_eq! against an empty collection"
+    )]
     #[test]
     fn fidelity_wrapper_counts_each_method_and_returns_inner_results() {
         let inner = StubFidelityStore::empty();
@@ -460,7 +481,9 @@ mod tests {
         assert_eq!(coverage.total, 0);
         let stamps = wrapper.fidelity_stamps(1).expect("stamps");
         assert!(stamps.is_empty());
-        let page = wrapper.flagged_page(1, 0, 10).expect("page");
+        let page = wrapper
+            .flagged_page(1, ListingWindow::Start, 10)
+            .expect("page");
         assert!(page.is_empty());
         assert_eq!(wrapper.fidelity_generation().current(), 0);
 

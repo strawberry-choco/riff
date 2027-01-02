@@ -17,7 +17,9 @@ use riff_persistence::errors::StoreError;
 use riff_persistence::fidelity::{
     AudioCodec, FidelityFacts, FidelityStatus, FlaggedTrack, IntegrityOutcome, TrackFidelity,
 };
-use riff_persistence::store::{FidelityCoverage, FidelityStamp, FidelityStore, StoreGeneration};
+use riff_persistence::store::{
+    FidelityCoverage, FidelityStamp, FidelityStore, ListingWindow, StoreGeneration,
+};
 use riff_persistence::track::TrackId;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -66,10 +68,36 @@ fn coverage_sql() -> String {
 const STAMPS_SQL: &str = "SELECT path, analysis_version, source_len,
         source_mtime_nanos
  FROM track_fidelity WHERE analysis_version = ?1";
-/// One page of the flagged review list: the track rows whose Passport at
-/// `?1` is flagged, each joined to that Passport's summary — status,
-/// finding mask and error — through three correlated scalar subqueries at
-/// the requested version. The flagged predicate is
+/// Which keyset shape a flagged window SQL statement takes.
+///
+/// The listing's own order is `tracks.path ASC`, and its tiebreak identity is
+/// the path itself, so the cursor comparison is a strict inequality on the
+/// path — there is no secondary tiebreak to advance past, every path is
+/// unique.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlaggedWindowShape {
+    /// The listing's first window: no anchor, the plain ascending prefix.
+    Start,
+    /// The rows strictly after the anchor path.
+    After,
+    /// The rows strictly before the anchor path, returned in listing order.
+    Before,
+}
+
+impl FlaggedWindowShape {
+    fn of(window: &ListingWindow) -> Self {
+        match window {
+            ListingWindow::Start => Self::Start,
+            ListingWindow::After(_) => Self::After,
+            ListingWindow::Before(_) => Self::Before,
+        }
+    }
+}
+
+/// One page of the flagged review list, **keyset** (ticket 02): the track
+/// rows whose Passport at `?1` is flagged, each joined to that Passport's
+/// summary — status, finding mask and error — through three correlated
+/// scalar subqueries at the requested version. The flagged predicate is
 /// [`FLAGGED_PREDICATE_SQL`] — the one text [`coverage_sql`]'s flagged
 /// aggregate splices too — so the count and the rows can never disagree;
 /// [`track_columns_lit!`] is spliced unqualified because the outer `FROM`
@@ -79,8 +107,22 @@ const STAMPS_SQL: &str = "SELECT path, analysis_version, source_len,
 /// correlated scalar subqueries over the same Passport row at `?1`.
 /// [`flagged_track_from_row`] reads the spliced columns positionally: the
 /// 23 track columns, then status (23), finding mask (24) and error (25).
-fn flagged_page_sql() -> String {
-    format!(
+///
+/// The window is selected by a cursor anchor over the listing's own total
+/// order (`tracks.path` ascending), never by an offset:
+///
+/// * `Start` — the plain ascending prefix (`LIMIT ?2`), no anchor bound.
+/// * `After` — a strict `t.path > ?3` range seek (`LIMIT ?2`).
+/// * `Before` — a strict `t.path < ?3` subquery, capped at `?2` and
+///   re-ordered ascending, so the rows come back **in listing order** rather
+///   than reversed.
+///
+/// `?1` is the analysis version, `?2` the limit, `?3` the anchor path (bound
+/// only by the `After` and `Before` shapes, whose `?3` placeholder SQLite
+/// leaves unbound for `Start`). Every shape is `ORDER BY t.path ASC` and
+/// range-seeks the `path` index.
+pub fn flagged_page_sql(shape: FlaggedWindowShape) -> String {
+    let columns = format!(
         "SELECT {}, (
           SELECT f.status FROM track_fidelity f
           WHERE f.path = t.path AND f.analysis_version = ?1
@@ -90,18 +132,63 @@ fn flagged_page_sql() -> String {
         ), (
           SELECT f.error FROM track_fidelity f
           WHERE f.path = t.path AND f.analysis_version = ?1
-        )
-     FROM tracks t
-     WHERE EXISTS (
+        )",
+        track_columns_lit!()
+    );
+    let flagged = format!(
+        "WHERE EXISTS (
           SELECT 1 FROM track_fidelity f
           WHERE f.path = t.path
             AND f.analysis_version = ?1
             AND ({FLAGGED_PREDICATE_SQL})
-        )
-     ORDER BY t.path ASC
-     LIMIT ?2 OFFSET ?3",
-        track_columns_lit!()
-    )
+        )"
+    );
+    match shape {
+        FlaggedWindowShape::Start => {
+            format!("{columns} FROM tracks t {flagged} ORDER BY t.path ASC LIMIT ?2")
+        }
+        FlaggedWindowShape::After => format!(
+            "{columns} FROM tracks t {flagged} AND t.path > ?3 \
+             ORDER BY t.path ASC LIMIT ?2"
+        ),
+        FlaggedWindowShape::Before => format!(
+            "SELECT * FROM (
+               {columns} FROM tracks t {flagged} AND t.path < ?3 \
+               ORDER BY t.path DESC LIMIT ?2
+             ) ORDER BY path ASC"
+        ),
+    }
+}
+
+/// One **key page** of the flagged review list: the ordered tiebreak
+/// identities (`tracks.path`) of up to `?2` flagged rows at `?1`, without
+/// joining or decoding any Track row. This is the read a cold jump walks
+/// with; it is a `path`-ordered range seek over the same flagged predicate
+/// and never touches the Track columns. `Start` takes no anchor bound.
+pub fn flagged_keys_page_sql(shape: FlaggedWindowShape) -> String {
+    let flagged = format!(
+        "WHERE EXISTS (
+          SELECT 1 FROM track_fidelity f
+          WHERE f.path = t.path
+            AND f.analysis_version = ?1
+            AND ({FLAGGED_PREDICATE_SQL})
+        )"
+    );
+    match shape {
+        FlaggedWindowShape::Start => {
+            format!("SELECT t.path FROM tracks t {flagged} ORDER BY t.path ASC LIMIT ?2")
+        }
+        FlaggedWindowShape::After => format!(
+            "SELECT t.path FROM tracks t {flagged} AND t.path > ?3 \
+             ORDER BY t.path ASC LIMIT ?2"
+        ),
+        FlaggedWindowShape::Before => format!(
+            "SELECT * FROM (
+               SELECT t.path FROM tracks t {flagged} AND t.path < ?3 \
+               ORDER BY t.path DESC LIMIT ?2
+             ) ORDER BY path ASC"
+        ),
+    }
 }
 
 const UPSERT_SQL: &str = "INSERT INTO track_fidelity (
@@ -213,24 +300,61 @@ impl FidelityStore for SqliteStore {
     fn flagged_page(
         &self,
         analysis_version: u32,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<FlaggedTrack>, StoreError> {
         self.with_connection(|conn| {
-            let mut stmt = conn.prepare_cached(&flagged_page_sql())?;
-            let rows = stmt.query_map(
-                params![
-                    i64::from(analysis_version),
-                    i64::try_from(limit).unwrap_or(i64::MAX),
-                    i64::try_from(offset).unwrap_or(i64::MAX),
-                ],
+            let mut stmt =
+                conn.prepare_cached(&flagged_page_sql(FlaggedWindowShape::of(&window)))?;
+            let rows = flagged_window_rows(
+                &mut stmt,
+                analysis_version,
+                &window,
+                limit,
                 flagged_track_from_row,
             )?;
             rows.collect()
         })
     }
+
+    fn flagged_keys_page(
+        &self,
+        analysis_version: u32,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError> {
+        self.with_connection(|conn| {
+            let mut stmt =
+                conn.prepare_cached(&flagged_keys_page_sql(FlaggedWindowShape::of(&window)))?;
+            let rows = flagged_window_rows(&mut stmt, analysis_version, &window, limit, |row| {
+                row.get::<_, String>(0)
+            })?;
+            rows.collect()
+        })
+    }
     fn fidelity_generation(&self) -> StoreGeneration {
         self.fidelity_generation_handle()
+    }
+}
+
+/// Bind one flagged keyset window's parameters and run its query: `?1` the
+/// analysis version, `?2` the limit, and `?3` the anchor path — bound only by
+/// the `After` and `Before` shapes, whose SQL names the placeholder. The
+/// `Start` shape binds just the first two, so SQLite never reads `?3`.
+fn flagged_window_rows<'conn, T>(
+    stmt: &'conn mut rusqlite::Statement<'_>,
+    analysis_version: u32,
+    window: &ListingWindow,
+    limit: usize,
+    map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+) -> rusqlite::Result<rusqlite::MappedRows<'conn, impl FnMut(&Row<'_>) -> rusqlite::Result<T>>> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let version = i64::from(analysis_version);
+    match window {
+        ListingWindow::Start => stmt.query_map(params![version, limit], map),
+        ListingWindow::After(anchor) | ListingWindow::Before(anchor) => {
+            stmt.query_map(params![version, limit, anchor.id.as_str()], map)
+        }
     }
 }
 

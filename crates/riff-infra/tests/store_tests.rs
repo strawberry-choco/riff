@@ -2246,10 +2246,44 @@ fn open_store_with_path() -> (
     (dir, db_path, store, changes_rx)
 }
 
+use riff_persistence::store::{ListingAnchor, ListingWindow};
+
+/// One listing window at `offset`, resolved through the anchor protocol: a
+/// cold jump walks identity-only key pages from the listing start to the row
+/// just before the window, then reads the window `after` that row. The walk
+/// never decodes rows and the window read names only that anchor.
+fn anchor_window<T, S, P, K>(
+    mut page: P,
+    mut keys: K,
+    identity: impl Fn(&S) -> String,
+    offset: usize,
+    limit: usize,
+    what: &str,
+) -> Vec<T>
+where
+    P: FnMut(ListingWindow, usize) -> Result<Page<T>, StoreError>,
+    K: FnMut(ListingWindow, usize) -> Result<Vec<S>, StoreError>,
+{
+    let window = if offset == 0 {
+        ListingWindow::Start
+    } else {
+        let page = keys(ListingWindow::Start, offset).expect(what);
+        let Some(last) = page.last() else {
+            panic!("{what}: no anchor row at offset {offset}");
+        };
+        ListingWindow::After(ListingAnchor::new(identity(last)))
+    };
+    page(window, limit).expect(what).into_rows()
+}
+
 /// The flat library listing's window, from its Listing Page.
 fn tracks_window(store: &SqliteStore, offset: usize, limit: usize) -> Vec<Track> {
-    page_rows(
-        store.tracks_page(TrackListOrder::default(), offset, limit),
+    anchor_window(
+        |window, limit| store.tracks_anchor_page(TrackListOrder::default(), window, limit),
+        |window, limit| store.tracks_keys_page(TrackListOrder::default(), window, limit),
+        |id: &TrackId| id.0.clone(),
+        offset,
+        limit,
         "tracks page reads",
     )
 }
@@ -2257,15 +2291,19 @@ fn tracks_window(store: &SqliteStore, offset: usize, limit: usize) -> Vec<Track>
 /// The flat library listing's total, from its Listing Page.
 fn track_count(store: &SqliteStore) -> usize {
     page_total(
-        store.tracks_page(TrackListOrder::default(), 0, 1),
+        store.tracks_anchor_page(TrackListOrder::default(), ListingWindow::Start, 0),
         "tracks page reads",
     )
 }
 
 /// The search listing's window, from its Listing Page.
 fn search_window(store: &SqliteStore, query: &str, offset: usize, limit: usize) -> Vec<Track> {
-    page_rows(
-        store.search_page(query, TrackListOrder::default(), offset, limit),
+    anchor_window(
+        |window, limit| store.search_anchor_page(query, TrackListOrder::default(), window, limit),
+        |window, limit| store.search_keys_page(query, TrackListOrder::default(), window, limit),
+        |id: &TrackId| id.0.clone(),
+        offset,
+        limit,
         "search page reads",
     )
 }
@@ -2273,28 +2311,39 @@ fn search_window(store: &SqliteStore, query: &str, offset: usize, limit: usize) 
 /// The search listing's total, from its Listing Page.
 fn search_count(store: &SqliteStore, query: &str) -> usize {
     page_total(
-        store.search_page(query, TrackListOrder::default(), 0, 1),
+        store.search_anchor_page(query, TrackListOrder::default(), ListingWindow::Start, 0),
         "search page reads",
     )
 }
 
 /// The hit-album listing's window, from its Listing Page.
 fn hit_albums(store: &SqliteStore, query: &str, offset: usize, limit: usize) -> Vec<Album> {
-    page_rows(
-        store.hit_albums_page(query, offset, limit),
+    anchor_window(
+        |window, limit| store.hit_albums_anchor_page(query, window, limit),
+        |window, limit| store.hit_albums_keys_page(query, window, limit),
+        |id: &String| id.clone(),
+        offset,
+        limit,
         "hit albums page reads",
     )
 }
 
 /// The hit-album listing's total, from its Listing Page.
 fn hit_albums_count(store: &SqliteStore, query: &str) -> usize {
-    page_total(store.hit_albums_page(query, 0, 1), "hit albums page reads")
+    page_total(
+        store.hit_albums_anchor_page(query, ListingWindow::Start, 0),
+        "hit albums page reads",
+    )
 }
 
 /// The hit-artist listing's window, from its Listing Page.
 fn hit_artists(store: &SqliteStore, query: &str, offset: usize, limit: usize) -> Vec<Artist> {
-    page_rows(
-        store.hit_artists_page(query, offset, limit),
+    anchor_window(
+        |window, limit| store.hit_artists_anchor_page(query, window, limit),
+        |window, limit| store.hit_artists_keys_page(query, window, limit),
+        |id: &String| id.clone(),
+        offset,
+        limit,
         "hit artists page reads",
     )
 }
@@ -2302,7 +2351,7 @@ fn hit_artists(store: &SqliteStore, query: &str, offset: usize, limit: usize) ->
 /// The hit-artist listing's total, from its Listing Page.
 fn hit_artists_count(store: &SqliteStore, query: &str) -> usize {
     page_total(
-        store.hit_artists_page(query, 0, 1),
+        store.hit_artists_anchor_page(query, ListingWindow::Start, 0),
         "hit artists page reads",
     )
 }
@@ -2314,8 +2363,12 @@ fn artists_window(
     offset: usize,
     limit: usize,
 ) -> Vec<Artist> {
-    page_rows(
-        store.artists_page(direction, offset, limit),
+    anchor_window(
+        |window, limit| store.artists_anchor_page(direction, window, limit),
+        |window, limit| store.artists_keys_page(direction, window, limit),
+        |id: &String| id.clone(),
+        offset,
+        limit,
         "artists page reads",
     )
 }
@@ -2323,7 +2376,7 @@ fn artists_window(
 /// The Artists root's total, from its Listing Page.
 fn artists_count(store: &SqliteStore) -> usize {
     page_total(
-        store.artists_page(SortDirection::Ascending, 0, 1),
+        store.artists_anchor_page(SortDirection::Ascending, ListingWindow::Start, 0),
         "artists page reads",
     )
 }
@@ -2335,8 +2388,12 @@ fn albums_window(
     offset: usize,
     limit: usize,
 ) -> Vec<Album> {
-    page_rows(
-        store.albums_page(direction, offset, limit),
+    anchor_window(
+        |window, limit| store.albums_anchor_page(direction, window, limit),
+        |window, limit| store.albums_keys_page(direction, window, limit),
+        |id: &String| id.clone(),
+        offset,
+        limit,
         "albums page reads",
     )
 }
@@ -2344,7 +2401,7 @@ fn albums_window(
 /// The Albums root's total, from its Listing Page.
 fn albums_count(store: &SqliteStore) -> usize {
     page_total(
-        store.albums_page(SortDirection::Ascending, 0, 1),
+        store.albums_anchor_page(SortDirection::Ascending, ListingWindow::Start, 0),
         "albums page reads",
     )
 }
@@ -2356,8 +2413,12 @@ fn genres_window(
     offset: usize,
     limit: usize,
 ) -> Vec<GenreCount> {
-    page_rows(
-        store.genres_page(direction, offset, limit),
+    anchor_window(
+        |window, limit| store.genres_anchor_page(direction, window, limit),
+        |window, limit| store.genres_keys_page(direction, window, limit),
+        |id: &String| id.clone(),
+        offset,
+        limit,
         "genres page reads",
     )
 }
@@ -2365,7 +2426,7 @@ fn genres_window(
 /// The Genres root's total, from its Listing Page.
 fn genres_count(store: &SqliteStore) -> usize {
     page_total(
-        store.genres_page(SortDirection::Ascending, 0, 1),
+        store.genres_anchor_page(SortDirection::Ascending, ListingWindow::Start, 0),
         "genres page reads",
     )
 }
@@ -2378,8 +2439,12 @@ fn artists_in_genre_window(
     offset: usize,
     limit: usize,
 ) -> Vec<Artist> {
-    page_rows(
-        store.artists_in_genre_page(genre, direction, offset, limit),
+    anchor_window(
+        |window, limit| store.artists_in_genre_anchor_page(genre, direction, window, limit),
+        |window, limit| store.artists_in_genre_keys_page(genre, direction, window, limit),
+        |id: &String| id.clone(),
+        offset,
+        limit,
         "artists in genre page reads",
     )
 }
@@ -2387,7 +2452,12 @@ fn artists_in_genre_window(
 /// The genre drill-down's artist total, from its Listing Page.
 fn artists_in_genre_count(store: &SqliteStore, genre: &str) -> usize {
     page_total(
-        store.artists_in_genre_page(genre, SortDirection::Ascending, 0, 1),
+        store.artists_in_genre_anchor_page(
+            genre,
+            SortDirection::Ascending,
+            ListingWindow::Start,
+            0,
+        ),
         "artists in genre page reads",
     )
 }
@@ -2401,8 +2471,16 @@ fn artist_albums_in_genre_window(
     offset: usize,
     limit: usize,
 ) -> Vec<Album> {
-    page_rows(
-        store.artist_albums_in_genre_page(artist, genre, direction, offset, limit),
+    anchor_window(
+        |window, limit| {
+            store.artist_albums_in_genre_anchor_page(artist, genre, direction, window, limit)
+        },
+        |window, limit| {
+            store.artist_albums_in_genre_keys_page(artist, genre, direction, window, limit)
+        },
+        |id: &String| id.clone(),
+        offset,
+        limit,
         "artist albums in genre page reads",
     )
 }
@@ -2410,7 +2488,13 @@ fn artist_albums_in_genre_window(
 /// The artist-and-genre drill-down's album total, from its Listing Page.
 fn artist_albums_in_genre_count(store: &SqliteStore, artist: &str, genre: &str) -> usize {
     page_total(
-        store.artist_albums_in_genre_page(artist, genre, SortDirection::Ascending, 0, 1),
+        store.artist_albums_in_genre_anchor_page(
+            artist,
+            genre,
+            SortDirection::Ascending,
+            ListingWindow::Start,
+            0,
+        ),
         "artist albums in genre page reads",
     )
 }
@@ -2922,7 +3006,7 @@ fn test_flat_list_orders_land_in_sql_per_track_list_order() {
 
     let ordered = |order: TrackListOrder| {
         store
-            .tracks_page(order, 0, 10)
+            .tracks_anchor_page(order, ListingWindow::Start, 10)
             .expect("tracks page reads")
             .rows()
             .iter()
@@ -2994,7 +3078,7 @@ fn artist_album_and_length_orders_rank_their_columns_in_sql() {
 
     let ordered = |order: TrackListOrder| {
         store
-            .tracks_page(order, 0, 10)
+            .tracks_anchor_page(order, ListingWindow::Start, 10)
             .expect("tracks page reads")
             .rows()
             .iter()
@@ -3060,7 +3144,7 @@ fn title_order_ends_on_the_path_when_two_titles_collide_under_nocase() {
 
     let paths = |order: TrackListOrder| {
         store
-            .tracks_page(order, 0, 10)
+            .tracks_anchor_page(order, ListingWindow::Start, 10)
             .expect("tracks page reads")
             .rows()
             .iter()
@@ -5421,7 +5505,7 @@ fn test_hit_albums_in_genre_list_albums_that_hold_the_genre_and_hit() {
     // A genre-bearing track hit surfaces its album, carrying only the
     // genre-bearing hit tracks.
     let riff = store
-        .hit_albums_in_genre("Rock", "riff", 0, 100)
+        .hit_albums_in_genre("Rock", "riff")
         .expect("genre hit albums query");
     assert_eq!(
         hit_album_keys(&riff),
@@ -5441,7 +5525,7 @@ fn test_hit_albums_in_genre_list_albums_that_hold_the_genre_and_hit() {
     // A name-hit album within the genre appears by its own name; its member
     // tracks hit too (the album title lives in each track's search text).
     let rocky = store
-        .hit_albums_in_genre("Rock", "rocky", 0, 100)
+        .hit_albums_in_genre("Rock", "rocky")
         .expect("genre hit albums query");
     assert_eq!(
         hit_album_keys(&rocky),
@@ -5463,7 +5547,7 @@ fn test_hit_albums_in_genre_list_albums_that_hold_the_genre_and_hit() {
     assert_eq!(
         hit_album_keys(
             &store
-                .hit_albums_in_genre("Rock", "omni", 0, 100)
+                .hit_albums_in_genre("Rock", "omni")
                 .expect("genre hit albums query")
         ),
         [("Mixed", "Both")],
@@ -5472,7 +5556,7 @@ fn test_hit_albums_in_genre_list_albums_that_hold_the_genre_and_hit() {
     assert_eq!(
         hit_album_keys(
             &store
-                .hit_albums_in_genre("Jazz", "omni", 0, 100)
+                .hit_albums_in_genre("Jazz", "omni")
                 .expect("genre hit albums query")
         ),
         [("Mixed", "Both")],
@@ -5480,7 +5564,7 @@ fn test_hit_albums_in_genre_list_albums_that_hold_the_genre_and_hit() {
     );
     assert!(
         store
-            .hit_albums_in_genre("Jazz", "riff", 0, 100)
+            .hit_albums_in_genre("Jazz", "riff")
             .expect("genre hit albums query")
             .is_empty(),
         "a Rock-only hit never appears in Jazz"
@@ -5491,7 +5575,7 @@ fn test_hit_albums_in_genre_list_albums_that_hold_the_genre_and_hit() {
     assert_eq!(
         hit_album_keys(
             &store
-                .hit_albums_in_genre("Rock", "r", 0, 100)
+                .hit_albums_in_genre("Rock", "r")
                 .expect("genre hit albums query")
         ),
         [
@@ -5504,30 +5588,6 @@ fn test_hit_albums_in_genre_list_albums_that_hold_the_genre_and_hit() {
 }
 
 #[test]
-fn test_hit_albums_in_genre_windows_are_bounded_with_correct_totals() {
-    let (_dir, store) = seeded_genre_hit_store();
-
-    assert_eq!(
-        hit_album_keys(
-            &store
-                .hit_albums_in_genre("Rock", "r", 0, 2)
-                .expect("window 0")
-        ),
-        [("Rockers", "Hard"), ("Rockers", "Rocky Road")],
-        "the first window takes the first two canonical rows"
-    );
-    assert_eq!(
-        hit_album_keys(
-            &store
-                .hit_albums_in_genre("Rock", "r", 2, 10)
-                .expect("window 2")
-        ),
-        [("Rockers", "Soft")],
-        "the second window takes the remainder"
-    );
-}
-
-#[test]
 fn test_hit_artists_in_genre_list_artists_with_a_genre_scoped_hit_album() {
     let (_dir, store) = seeded_genre_hit_store();
 
@@ -5536,7 +5596,7 @@ fn test_hit_artists_in_genre_list_artists_with_a_genre_scoped_hit_album() {
     assert_eq!(
         hit_artist_keys(
             &store
-                .hit_artists_in_genre("Rock", "riff", 0, 100)
+                .hit_artists_in_genre("Rock", "riff")
                 .expect("genre hit artists query")
         ),
         [("Rockers".to_string(), vec!["Rockers - Hard".to_string()])],
@@ -5547,7 +5607,7 @@ fn test_hit_artists_in_genre_list_artists_with_a_genre_scoped_hit_album() {
     assert_eq!(
         hit_artist_keys(
             &store
-                .hit_artists_in_genre("Jazz", "omni", 0, 100)
+                .hit_artists_in_genre("Jazz", "omni")
                 .expect("genre hit artists query")
         ),
         [("Mixed".to_string(), vec!["Mixed - Both".to_string()])],
@@ -5558,7 +5618,7 @@ fn test_hit_artists_in_genre_list_artists_with_a_genre_scoped_hit_album() {
     assert_eq!(
         hit_artist_keys(
             &store
-                .hit_artists_in_genre("Rock", "rocky", 0, 100)
+                .hit_artists_in_genre("Rock", "rocky")
                 .expect("genre hit artists query")
         ),
         [(
@@ -5571,7 +5631,7 @@ fn test_hit_artists_in_genre_list_artists_with_a_genre_scoped_hit_album() {
     // A genre with no hits answers empty.
     assert!(
         store
-            .hit_artists_in_genre("Jazz", "riff", 0, 100)
+            .hit_artists_in_genre("Jazz", "riff")
             .expect("genre hit artists query")
             .is_empty()
     );
@@ -7646,7 +7706,7 @@ fn a_page_read_never_mixes_generations_with_a_concurrent_writer() {
     let mut reads = 0usize;
     while writing.load(std::sync::atomic::Ordering::Acquire) {
         let page = reader
-            .tracks_page(TrackListOrder::default(), 0, WINDOW)
+            .tracks_anchor_page(TrackListOrder::default(), ListingWindow::Start, WINDOW)
             .expect("page read must succeed");
         assert_eq!(
             page.rows().len(),
@@ -7667,7 +7727,7 @@ fn a_page_read_never_mixes_generations_with_a_concurrent_writer() {
     // Settled: with the writer joined its count is known, so the window is
     // asked wide enough that the capped form above is the strong one.
     let page = reader
-        .tracks_page(TrackListOrder::default(), 0, written + 1)
+        .tracks_anchor_page(TrackListOrder::default(), ListingWindow::Start, written + 1)
         .unwrap();
     assert_eq!(page.total(), written, "the writer's batches all committed");
     assert_eq!(page.rows().len(), written, "and every one is listed");
@@ -9156,8 +9216,13 @@ pub(crate) fn rule_window(
     tree: &RuleTree,
     needle_text: Option<&str>,
 ) -> Vec<TrackId> {
-    let page =
-        store.custom_smart_playlist_page(tree, TrackListOrder::PathAsc, needle_text, 0, usize::MAX);
+    let page = store.custom_smart_playlist_anchor_page(
+        tree,
+        TrackListOrder::PathAsc,
+        needle_text,
+        ListingWindow::Start,
+        usize::MAX,
+    );
     match page {
         Ok(page) => page.rows().iter().map(|track| track.id.clone()).collect(),
         Err(error) => panic!("the Rule tree must be answerable: {error}"),
@@ -9167,7 +9232,13 @@ pub(crate) fn rule_window(
 /// The Rule listing's total, unwrapped — the same Listing Page's other half.
 pub(crate) fn rule_total(store: &SqliteStore, tree: &RuleTree, needle_text: Option<&str>) -> usize {
     store
-        .custom_smart_playlist_page(tree, TrackListOrder::PathAsc, needle_text, 0, usize::MAX)
+        .custom_smart_playlist_anchor_page(
+            tree,
+            TrackListOrder::PathAsc,
+            needle_text,
+            ListingWindow::Start,
+            usize::MAX,
+        )
         .expect("the Rule tree must be answerable")
         .total()
 }
@@ -9864,29 +9935,36 @@ fn test_the_needle_is_anded_inside_the_read_and_paging_never_repeats_or_skips() 
         "a needle the matched row already satisfies leaves the answer alone"
     );
 
-    // The paged contract: a disjoint, correctly ordered slice and one total.
+    // The anchored contract: disjoint, correctly ordered windows and one
+    // total, each window named by the cursor of the row before it.
     let lossy = rule(MatchableField::Lossless, Comparison::Is, yes(false));
     let full = rules_reference::matches(&tracks, &lossy, None, &clock);
     assert_eq!(full.len(), 12, "twelve of the fifteen are not lossless");
     for order in [TrackListOrder::PathAsc, TrackListOrder::TitleAsc] {
-        let mut seen = Vec::new();
-        for offset in [0usize, 5, 10] {
+        let mut seen: Vec<TrackId> = Vec::new();
+        let mut window = ListingWindow::Start;
+        while seen.len() < full.len() {
             let page = store
-                .custom_smart_playlist_page(&lossy, order, None, offset, 5)
+                .custom_smart_playlist_anchor_page(&lossy, order, None, window, 5)
                 .expect("a legal tree is answerable");
             assert_eq!(
                 page.total(),
                 full.len(),
-                "the total does not move with the offset"
+                "the total does not move with the anchor"
             );
             let ids: Vec<TrackId> = page.rows().iter().map(|track| track.id.clone()).collect();
             assert!(
                 !ids.is_empty(),
-                "offset {offset} of a twelve-row answer has rows"
+                "a window before the end of a twelve-row answer has rows"
             );
+            let last = ids
+                .last()
+                .expect("a non-empty window has a last row")
+                .clone();
             seen.extend(ids);
+            window = ListingWindow::after(last.0);
         }
-        assert_eq!(seen.len(), 12, "three windows of five over twelve rows");
+        assert_eq!(seen.len(), 12, "windows of five over twelve rows");
         assert_eq!(
             seen.iter().collect::<std::collections::HashSet<_>>().len(),
             12,
@@ -9898,7 +9976,13 @@ fn test_the_needle_is_anded_inside_the_read_and_paging_never_repeats_or_skips() 
     // listing's total order and the reversal is exact.
     let ascending = rule_window(&store, &lossy, None);
     let descending: Vec<TrackId> = store
-        .custom_smart_playlist_page(&lossy, TrackListOrder::PathDesc, None, 0, usize::MAX)
+        .custom_smart_playlist_anchor_page(
+            &lossy,
+            TrackListOrder::PathDesc,
+            None,
+            ListingWindow::Start,
+            usize::MAX,
+        )
         .expect("a legal tree is answerable")
         .rows()
         .iter()
@@ -9913,11 +9997,23 @@ fn test_the_needle_is_anded_inside_the_read_and_paging_never_repeats_or_skips() 
     // A count read is the same Listing Page asked for zero rows (ADR 0003's
     // 2026-09-29 amendment): total only, empty window.
     let counted = store
-        .custom_smart_playlist_page(&lossy, TrackListOrder::PathAsc, None, 0, 0)
+        .custom_smart_playlist_anchor_page(
+            &lossy,
+            TrackListOrder::PathAsc,
+            None,
+            ListingWindow::Start,
+            0,
+        )
         .expect("a count read is a page with no rows");
     assert_eq!((counted.total(), counted.rows().len()), (12, 0));
     let counted_with_needle = store
-        .custom_smart_playlist_page(&lossy, TrackListOrder::PathAsc, Some("oscar"), 0, 0)
+        .custom_smart_playlist_anchor_page(
+            &lossy,
+            TrackListOrder::PathAsc,
+            Some("oscar"),
+            ListingWindow::Start,
+            0,
+        )
         .expect("a count read carries the needle too");
     assert_eq!(counted_with_needle.total(), 1);
 }
@@ -10246,7 +10342,13 @@ fn test_an_unreadable_tree_is_refused_with_a_reason_and_never_as_an_empty_page()
     // A value sitting on a row whose test takes none is deliberately NOT here:
     // see the tolerance asserted after these cases.
     for (why, tree, needle_text) in cases {
-        let answer = store.custom_smart_playlist_page(&tree, TrackListOrder::PathAsc, None, 0, 50);
+        let answer = store.custom_smart_playlist_anchor_page(
+            &tree,
+            TrackListOrder::PathAsc,
+            None,
+            ListingWindow::Start,
+            50,
+        );
         let error = match answer {
             Ok(page) => panic!(
                 "{why}: a tree this build cannot read must be refused, not answered \
@@ -10317,7 +10419,13 @@ fn test_a_tree_wider_than_the_engine_can_bind_is_refused_with_its_own_size() {
         .collect();
     let tree = any_of(arms);
     let error = store
-        .custom_smart_playlist_page(&tree, TrackListOrder::PathAsc, None, 0, 50)
+        .custom_smart_playlist_anchor_page(
+            &tree,
+            TrackListOrder::PathAsc,
+            None,
+            ListingWindow::Start,
+            50,
+        )
         .expect_err("a tree past the binding ceiling is refused, never answered");
     let reason = error.to_string();
     assert!(
@@ -10332,7 +10440,7 @@ fn test_a_tree_wider_than_the_engine_can_bind_is_refused_with_its_own_size() {
     let boxes = 30;
     let arms = 500;
     let page = store
-        .custom_smart_playlist_page(
+        .custom_smart_playlist_anchor_page(
             &all_of(
                 (0..boxes)
                     .map(|box_index| {
@@ -10352,7 +10460,7 @@ fn test_a_tree_wider_than_the_engine_can_bind_is_refused_with_its_own_size() {
             ),
             TrackListOrder::PathAsc,
             None,
-            0,
+            ListingWindow::Start,
             50,
         )
         .expect("a wide tree under the ceiling is answered");
@@ -10377,7 +10485,13 @@ fn test_a_tree_wider_than_the_engine_can_bind_is_refused_with_its_own_size() {
         deep = all_of(vec![deep]);
     }
     let answered = store
-        .custom_smart_playlist_page(&deep, TrackListOrder::PathAsc, None, 0, 50)
+        .custom_smart_playlist_anchor_page(
+            &deep,
+            TrackListOrder::PathAsc,
+            None,
+            ListingWindow::Start,
+            50,
+        )
         .expect("four hundred levels is a tree, not a failure");
     assert_eq!(answered.total(), 3, "and it answers the same rows");
 
@@ -10386,7 +10500,13 @@ fn test_a_tree_wider_than_the_engine_can_bind_is_refused_with_its_own_size() {
         too_deep = all_of(vec![too_deep]);
     }
     let error = store
-        .custom_smart_playlist_page(&too_deep, TrackListOrder::PathAsc, None, 0, 50)
+        .custom_smart_playlist_anchor_page(
+            &too_deep,
+            TrackListOrder::PathAsc,
+            None,
+            ListingWindow::Start,
+            50,
+        )
         .expect_err("a tree past the engine's own expression depth is refused");
     let reason = error.to_string();
     assert!(
@@ -14164,7 +14284,7 @@ fn the_read_surfaces_answer_with_the_edited_values() {
     // The flat listing sorts by the effective title: the edited track moved
     // from first to second, behind the untouched "Beta".
     let by_title = page_rows(
-        store.tracks_page(TrackListOrder::TitleAsc, 0, 10),
+        store.tracks_anchor_page(TrackListOrder::TitleAsc, ListingWindow::Start, 10),
         "tracks page reads",
     );
     assert_eq!(by_title.len(), 2);
@@ -14177,7 +14297,7 @@ fn the_read_surfaces_answer_with_the_edited_values() {
 
     // The search reads the effective search text.
     let searched = page_rows(
-        store.search_page("zulu", TrackListOrder::PathAsc, 0, 10),
+        store.search_anchor_page("zulu", TrackListOrder::PathAsc, ListingWindow::Start, 10),
         "search page reads",
     );
     assert_eq!(searched.len(), 1, "the edited title is searchable");
@@ -14190,7 +14310,11 @@ fn the_read_surfaces_answer_with_the_edited_values() {
         "the artist listing answers with the edited artist"
     );
     let albums = store
-        .albums_page(riff_persistence::store::SortDirection::Ascending, 0, 10)
+        .albums_anchor_page(
+            riff_persistence::store::SortDirection::Ascending,
+            ListingWindow::Start,
+            10,
+        )
         .expect("albums page reads");
     assert!(
         albums
@@ -14244,7 +14368,13 @@ fn a_custom_smart_playlist_rule_reads_the_edited_values() {
         value: Some(RuleValue::Text("Alpha".to_string())),
     };
     let before = page_rows(
-        store.custom_smart_playlist_page(&tree, TrackListOrder::PathAsc, None, 0, 10),
+        store.custom_smart_playlist_anchor_page(
+            &tree,
+            TrackListOrder::PathAsc,
+            None,
+            ListingWindow::Start,
+            10,
+        ),
         "custom smart playlist reads",
     );
     assert_eq!(before.len(), 1, "the rule matches the imported title");
@@ -14258,7 +14388,13 @@ fn a_custom_smart_playlist_rule_reads_the_edited_values() {
         .expect("edit applies");
 
     let after = page_rows(
-        store.custom_smart_playlist_page(&tree, TrackListOrder::PathAsc, None, 0, 10),
+        store.custom_smart_playlist_anchor_page(
+            &tree,
+            TrackListOrder::PathAsc,
+            None,
+            ListingWindow::Start,
+            10,
+        ),
         "custom smart playlist reads",
     );
     assert!(
@@ -14459,7 +14595,7 @@ fn the_flagged_page_shows_the_edited_title() {
     let before = store
         .flagged_page(
             riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION,
-            0,
+            riff_persistence::store::ListingWindow::Start,
             10,
         )
         .expect("flagged page reads");
@@ -14477,7 +14613,7 @@ fn the_flagged_page_shows_the_edited_title() {
     let after = store
         .flagged_page(
             riff_library::app::fidelity::FIDELITY_ANALYSIS_VERSION,
-            0,
+            riff_persistence::store::ListingWindow::Start,
             10,
         )
         .expect("flagged page reads");
@@ -14487,4 +14623,2274 @@ fn the_flagged_page_shows_the_edited_title() {
         Some("Renamed"),
         "the flagged row carries the edited title"
     );
+}
+
+// --- Scoped orphan cleanup (ticket 01) -------------------------------------
+//
+// A scan batch and a tag edit re-derive the albums they touch and delete only
+// those affected albums (and the artists they leave behind) that have no
+// remaining rows. Bulk removals (remove tracks, remove library path, clear
+// library) keep the whole-table sweep. The tests below pin the behavior
+// through the store's own writes and reads, then guard the shape of the SQL
+// with a statement trace (rusqlite's `trace_v2`) and an EXPLAIN QUERY PLAN.
+
+/// The `(album_artist, title)` rows currently in `albums`, ordered.
+fn stored_albums(store: &SqliteStore) -> Vec<(String, String)> {
+    store
+        .with_connection(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT album_artist, title FROM albums ORDER BY album_artist, title")?;
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect()
+        })
+        .expect("reading albums works")
+}
+
+/// The artist names currently in `artists`, ordered.
+fn stored_artists(store: &SqliteStore) -> Vec<String> {
+    store
+        .with_connection(|conn| {
+            let mut stmt = conn.prepare("SELECT name FROM artists ORDER BY name")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect()
+        })
+        .expect("reading artists works")
+}
+
+/// Install the statement trace on `store`'s connection and return the shared
+/// log every executed statement is recorded into. Call [`stop_statement_trace`]
+/// when done (or let the `Arc` go — the hook stays until the store drops).
+fn start_statement_trace(store: &SqliteStore) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
+    let recorded: std::sync::Arc<std::sync::Mutex<Vec<String>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = std::sync::Arc::clone(&recorded);
+    store
+        .with_connection(|conn| {
+            conn.trace_v2(
+                rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event: rusqlite::trace::TraceEvent<'_>| {
+                    if let rusqlite::trace::TraceEvent::Stmt(_stmt, sql) = event {
+                        // The prepared SQL with its placeholders, not the
+                        // expanded form: the guard is about statement shape,
+                        // independent of the bound values.
+                        sink.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(sql.to_string());
+                    }
+                }),
+            )
+        })
+        .expect("installing the statement trace works");
+    recorded
+}
+
+/// Remove the statement trace from `store`'s connection.
+fn stop_statement_trace(store: &SqliteStore) {
+    store
+        .with_connection(|conn| {
+            conn.trace_v2(
+                rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+                None::<fn(rusqlite::trace::TraceEvent<'_>)>,
+            )
+        })
+        .expect("removing the statement trace works");
+}
+
+/// The EXPLAIN QUERY PLAN detail lines for `sql`, bound with `params`.
+fn explain_query_plan(store: &SqliteStore, sql: &str, params: &[&str]) -> Vec<String> {
+    store
+        .with_connection(|conn| {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+                row.get::<_, String>(3)
+            })?;
+            rows.collect()
+        })
+        .expect("EXPLAIN QUERY PLAN reads")
+}
+
+#[test]
+fn a_scan_batch_removes_the_emptied_album_and_artist_but_keeps_shared_ones() {
+    let (_dir, mut store, _changes_rx) = open_store();
+
+    // Two albums under artist "Solo", one album shared with a second artist,
+    // and a second album under "Solo" that stays put.
+    let seeded = vec![
+        tag_edit_track("f:\\x\\solo-a.mp3", "A", "Solo", "Gone"),
+        tag_edit_track("f:\\x\\solo-b.mp3", "B", "Solo", "Kept"),
+        tag_edit_track("f:\\x\\duo.mp3", "C", "Duo", "Shared"),
+    ];
+    store
+        .apply_scan_batch(&seeded)
+        .expect("seeding batch applies");
+    assert_eq!(
+        stored_artists(&store),
+        vec!["Duo".to_string(), "Solo".to_string()]
+    );
+
+    // Rescan the "Gone" track into a different artist/album: album "Gone" is
+    // left empty, but artist "Solo" still owns album "Kept".
+    let moved = tag_edit_track("f:\\x\\solo-a.mp3", "A", "Duo", "Shared");
+    store
+        .apply_scan_batch(std::slice::from_ref(&moved))
+        .expect("rescan batch applies");
+    assert_eq!(
+        stored_albums(&store),
+        vec![
+            ("Duo".to_string(), "Shared".to_string()),
+            ("Solo".to_string(), "Kept".to_string()),
+        ],
+        "the emptied album is gone; the shared album and the kept one remain"
+    );
+    assert_eq!(
+        stored_artists(&store),
+        vec!["Duo".to_string(), "Solo".to_string()],
+        "Solo still owns album Kept, so it stays"
+    );
+
+    // Rescan the "Kept" track out of Solo too: now Solo has no albums left and
+    // must be removed, while Duo's shared album stays.
+    let last_moved = tag_edit_track("f:\\x\\solo-b.mp3", "B", "Duo", "Shared");
+    store
+        .apply_scan_batch(std::slice::from_ref(&last_moved))
+        .expect("rescan batch applies");
+    assert_eq!(
+        stored_albums(&store),
+        vec![("Duo".to_string(), "Shared".to_string())],
+        "Kept is gone; Shared remains shared by three tracks"
+    );
+    assert_eq!(
+        stored_artists(&store),
+        vec!["Duo".to_string()],
+        "Solo lost its last album and is removed"
+    );
+}
+
+#[test]
+fn a_scan_batch_cleans_multiple_emptied_albums_in_one_commit() {
+    let (_dir, mut store, _changes_rx) = open_store();
+
+    let seeded = vec![
+        tag_edit_track("f:\\x\\one.mp3", "1", "Alpha", "Old One"),
+        tag_edit_track("f:\\x\\two.mp3", "2", "Beta", "Old Two"),
+        tag_edit_track("f:\\x\\three.mp3", "3", "Gamma", "Stay"),
+    ];
+    store
+        .apply_scan_batch(&seeded)
+        .expect("seeding batch applies");
+    assert_eq!(stored_artists(&store).len(), 3);
+
+    // One batch that moves two tracks to a brand-new album and artist.
+    let batch = vec![
+        tag_edit_track("f:\\x\\one.mp3", "1", "Delta", "New"),
+        tag_edit_track("f:\\x\\two.mp3", "2", "Delta", "New"),
+    ];
+    store
+        .apply_scan_batch(&batch)
+        .expect("moving batch applies");
+    assert_eq!(
+        stored_albums(&store),
+        vec![
+            ("Delta".to_string(), "New".to_string()),
+            ("Gamma".to_string(), "Stay".to_string()),
+        ],
+        "both emptied albums are removed in the same batch"
+    );
+    assert_eq!(
+        stored_artists(&store),
+        vec!["Delta".to_string(), "Gamma".to_string()],
+        "Alpha and Beta lost their only albums and are removed"
+    );
+}
+
+#[test]
+fn a_tag_edit_moving_between_albums_cleans_the_old_album_and_last_artist() {
+    let (_dir, mut store, _changes_rx) = open_store();
+
+    let original = tag_edit_track("f:\\x\\a.mp3", "A", "Solo", "X");
+    store
+        .apply_scan_batch(std::slice::from_ref(&original))
+        .expect("seeding batch applies");
+    assert_eq!(stored_artists(&store), vec!["Solo".to_string()]);
+
+    // Move the only track off album X / artist Solo to a new album Y / Duo.
+    let edit = TagEdit {
+        album_artist: Some(TagChange::Set("Duo".to_string())),
+        album: Some(TagChange::Set("Y".to_string())),
+        ..TagEdit::default()
+    };
+    assert_eq!(
+        store
+            .apply_tag_edit(&original.id, &edit, &ReplayGainTags::default())
+            .expect("tag edit applies"),
+        TagEditCommit::Applied
+    );
+    assert_eq!(
+        stored_albums(&store),
+        vec![("Duo".to_string(), "Y".to_string())],
+        "the vacated album is removed by the tag edit"
+    );
+    assert_eq!(
+        stored_artists(&store),
+        vec!["Duo".to_string()],
+        "Solo lost its last album and is removed by the tag edit"
+    );
+}
+
+#[allow(
+    clippy::assert_is_empty,
+    reason = "assert! reads clearer than assert_eq! against an empty collection"
+)]
+#[test]
+fn bulk_removals_still_sweep_every_orphaned_album_and_artist() {
+    let (_dir, mut store, _changes_rx) = open_store();
+
+    let seeded = vec![
+        tag_edit_track("m:\\one\\a.mp3", "A", "Solo", "Gone"),
+        tag_edit_track("m:\\two\\b.mp3", "B", "Other", "Also Gone"),
+        tag_edit_track("m:\\three\\c.mp3", "C", "Kept", "Remains"),
+    ];
+    store
+        .apply_scan_batch(&seeded)
+        .expect("seeding batch applies");
+    assert_eq!(stored_artists(&store).len(), 3);
+
+    // Removing two of the three tracks leaves two albums and two artists with
+    // nothing left; the global sweep must remove all of them.
+    let removed = store
+        .remove_tracks(&[seeded[0].id.clone(), seeded[1].id.clone()])
+        .expect("removing tracks works");
+    assert_eq!(removed, 2);
+    assert_eq!(
+        stored_albums(&store),
+        vec![("Kept".to_string(), "Remains".to_string())],
+        "remove_tracks sweeps both orphaned albums"
+    );
+    assert_eq!(
+        stored_artists(&store),
+        vec!["Kept".to_string()],
+        "remove_tracks sweeps both orphaned artists"
+    );
+
+    // Clear library removes everything left.
+    store.clear_library().expect("clear library works");
+    assert!(stored_albums(&store).is_empty());
+    assert!(stored_artists(&store).is_empty());
+}
+
+#[test]
+fn remove_library_path_still_sweeps_every_orphaned_album_and_artist() {
+    let (_dir, mut store, _changes_rx) = open_store();
+
+    let seeded = vec![
+        tag_edit_track("m:\\one\\a.mp3", "A", "Solo", "Gone"),
+        tag_edit_track("m:\\two\\b.mp3", "B", "Other", "Also Gone"),
+        tag_edit_track("m:\\three\\c.mp3", "C", "Kept", "Remains"),
+    ];
+    store
+        .apply_scan_batch(&seeded)
+        .expect("seeding batch applies");
+    store
+        .with_connection(|conn| {
+            conn.execute("INSERT INTO library_paths(path) VALUES ('m:\\one')", [])
+        })
+        .expect("registering the path works");
+
+    let removed = store
+        .remove_library_path(std::path::Path::new("m:\\one"))
+        .expect("remove_library_path works");
+    assert_eq!(removed, 1);
+    assert_eq!(
+        stored_albums(&store),
+        vec![
+            ("Kept".to_string(), "Remains".to_string()),
+            ("Other".to_string(), "Also Gone".to_string()),
+        ],
+        "remove_library_path sweeps the orphaned album it emptied"
+    );
+    assert_eq!(
+        stored_artists(&store),
+        vec!["Kept".to_string(), "Other".to_string()],
+        "remove_library_path sweeps the orphaned artist it emptied"
+    );
+}
+
+#[test]
+fn a_scan_batch_trace_runs_the_scoped_cleanup_and_never_the_global_sweep() {
+    let (_dir, mut store, _changes_rx) = open_store();
+
+    // Seed a couple of unrelated albums so the scoped delete has real work to
+    // leave alone, plus one track whose album the batch empties.
+    let seeded = vec![
+        tag_edit_track("f:\\x\\moved.mp3", "A", "Solo", "Old Album"),
+        tag_edit_track("f:\\x\\stay.mp3", "B", "Keep", "Kept Album"),
+        tag_edit_track("f:\\x\\other.mp3", "C", "Other", "Other Album"),
+    ];
+    store
+        .apply_scan_batch(&seeded)
+        .expect("seeding batch applies");
+
+    let recorded = start_statement_trace(&store);
+    // One scan batch that moves the track out of "Old Album" into "New Album".
+    let moved = tag_edit_track("f:\\x\\moved.mp3", "A", "Solo", "New Album");
+    store
+        .apply_scan_batch(std::slice::from_ref(&moved))
+        .expect("moving batch applies");
+    stop_statement_trace(&store);
+
+    let statements = recorded
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let joined = statements.join("\n");
+
+    // The global whole-table sweep is never prepared for a scan batch: its
+    // album delete has no keyed `album_artist = ?` predicate and its artist
+    // delete has no `name = ?` predicate.
+    assert!(
+        !joined.contains("DELETE FROM albums WHERE NOT EXISTS"),
+        "a scan batch must not run the global album sweep: {statements:#?}"
+    );
+    assert!(
+        !joined.contains("DELETE FROM artists WHERE NOT EXISTS"),
+        "a scan batch must not run the global artist sweep: {statements:#?}"
+    );
+
+    // The scoped cleanup statements do run, in their chunked IN-list shape:
+    // the affected album keys through a row-value `IN (VALUES (?,?), …)` over
+    // the `(album_artist, title)` primary key and the affected artists through
+    // a `name IN (…)` over the `artists.name` primary key.
+    assert!(
+        statements.iter().any(|sql| {
+            sql.contains("DELETE FROM albums")
+                && sql.contains("(album_artist, title) IN (VALUES")
+                && sql.contains("NOT EXISTS")
+        }),
+        "the scoped album delete must run: {statements:#?}"
+    );
+    assert!(
+        statements.iter().any(|sql| {
+            sql.contains("DELETE FROM artists")
+                && sql.contains("name IN (")
+                && sql.contains("NOT EXISTS (SELECT 1 FROM albums")
+        }),
+        "the scoped artist delete must run: {statements:#?}"
+    );
+}
+
+/// A window fetch must run the window statement alone — never the listing
+/// page's `SELECT COUNT(*)`. The port's `*_anchor_window` defaults delegate to
+/// the page read (which counts), so the SQLite adapter overrides every one of
+/// them to route through the window-only `*_on` helper; this trace pins that
+/// for the two Track listings: one window read executes exactly one
+/// statement, the `SELECT … ORDER BY … LIMIT ?` window, and no count.
+#[test]
+fn an_anchor_window_read_runs_only_the_window_statement_and_never_a_count() {
+    let (_dir, mut store, _changes_rx) = open_store();
+    let seeded = vec![
+        tag_edit_track("f:\\x\\one.mp3", "Alpha", "Solo", "Old Album"),
+        tag_edit_track("f:\\x\\two.mp3", "Bravo", "Solo", "Old Album"),
+        tag_edit_track("f:\\x\\three.mp3", "Charlie", "Duo", "Other"),
+    ];
+    store
+        .apply_scan_batch(&seeded)
+        .expect("seeding batch applies");
+
+    // (1) The search listing's window read.
+    let recorded = start_statement_trace(&store);
+    let rows = store
+        .search_anchor_window(
+            "solo",
+            riff_persistence::store::TrackListOrder::TitleAsc,
+            ListingWindow::Start,
+            10,
+        )
+        .expect("search window read works");
+    stop_statement_trace(&store);
+    let statements = recorded
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert!(
+        !statements.is_empty(),
+        "the search window read must run a statement"
+    );
+    assert_eq!(
+        statements.len(),
+        1,
+        "a search window read is one statement, not a count plus a window: {statements:#?}"
+    );
+    assert!(
+        statements[0].contains("FROM tracks")
+            && statements[0].contains("ORDER BY")
+            && statements[0].contains("LIMIT ?"),
+        "the search window read runs the keyset window statement: {statements:#?}"
+    );
+    assert!(
+        !statements.iter().any(|sql| sql.contains("SELECT COUNT(*)")),
+        "the search window read must never run the listing's COUNT scan: {statements:#?}"
+    );
+    assert!(!rows.is_empty(), "the search window returns the hits");
+
+    // (2) The flat listing's window read.
+    let recorded = start_statement_trace(&store);
+    let rows = store
+        .tracks_anchor_window(
+            riff_persistence::store::TrackListOrder::TitleAsc,
+            ListingWindow::Start,
+            10,
+        )
+        .expect("tracks window read works");
+    stop_statement_trace(&store);
+    let statements = recorded
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert!(
+        !statements.is_empty(),
+        "the flat window read must run a statement"
+    );
+    assert_eq!(
+        statements.len(),
+        1,
+        "a flat window read is one statement, not a count plus a window: {statements:#?}"
+    );
+    assert!(
+        statements[0].contains("FROM tracks")
+            && statements[0].contains("ORDER BY")
+            && statements[0].contains("LIMIT ?"),
+        "the flat window read runs the keyset window statement: {statements:#?}"
+    );
+    assert!(
+        !statements.iter().any(|sql| sql.contains("SELECT COUNT(*)")),
+        "the flat window read must never run the listing's COUNT scan: {statements:#?}"
+    );
+    assert!(!rows.is_empty(), "the flat window returns the rows");
+}
+
+#[test]
+fn scoped_orphan_cleanup_uses_keyed_lookups_with_no_whole_table_scan() {
+    let (_dir, store, _changes_rx) = open_store();
+
+    // The batched shapes the scoped cleanup prepares: a row-value
+    // `(album_artist, title) IN (VALUES (?,?), …)` chunk over the albums
+    // primary key, and a `name IN (…)` chunk over the artists primary key.
+    let album_delete = "DELETE FROM albums
+         WHERE (album_artist, title) IN (VALUES (?,?),(?,?))
+           AND NOT EXISTS (
+             SELECT 1 FROM tracks
+             WHERE tracks.album_artist_key = albums.album_artist
+               AND tracks.album_title_key = albums.title
+         )";
+    let artist_delete = "DELETE FROM artists
+         WHERE name IN (?,?)
+           AND NOT EXISTS (SELECT 1 FROM albums WHERE albums.album_artist = artists.name)";
+
+    let album_plan = explain_query_plan(
+        &store,
+        album_delete,
+        &["Solo", "Old Album", "Duo", "Shared"],
+    );
+    let artist_plan = explain_query_plan(&store, artist_delete, &["Solo", "Duo"]);
+
+    assert!(
+        album_plan
+            .iter()
+            .any(|detail| detail.contains("SEARCH albums USING")),
+        "the scoped album delete must seek albums by its primary key: {album_plan:?}"
+    );
+    assert!(
+        !album_plan
+            .iter()
+            .any(|detail| detail.contains("SCAN albums")),
+        "the scoped album delete must not scan albums: {album_plan:?}"
+    );
+    assert!(
+        artist_plan
+            .iter()
+            .any(|detail| detail.contains("SEARCH artists USING")),
+        "the scoped artist delete must seek artists by its primary key: {artist_plan:?}"
+    );
+    assert!(
+        !artist_plan
+            .iter()
+            .any(|detail| detail.contains("SCAN artists")),
+        "the scoped artist delete must not scan artists: {artist_plan:?}"
+    );
+}
+
+/// Ticket 03: the flat All Tracks listing on the keyset protocol. A fixture
+/// built to exercise every ordering trap — case-insensitive title/artist/album
+/// collation, NOCASE ties decided by the path tiebreak, missing (NULL) fields,
+/// and unknown (NULL) durations — walked forward and backward in all ten
+/// `TrackListOrder`s must rebuild the complete sorted listing exactly.
+mod flat_tracks_keyset_tests {
+    use super::*;
+    use riff_persistence::store::{ListingWindow, TrackListOrder as Order};
+
+    /// One fixture row: path, title, artist, album, duration seconds (None =
+    /// unknown length).
+    type Row<'a> = (
+        &'a str,
+        &'a str,
+        Option<&'a str>,
+        Option<&'a str>,
+        Option<u64>,
+    );
+
+    fn build_track((path, title, artist, album, secs): Row<'_>) -> Track {
+        Track::fresh_scan(
+            TrackId::from_path(std::path::Path::new(path)),
+            PathBuf::from(path),
+            TrackMetadata {
+                title: Some(title.to_owned()),
+                artist: artist.map(str::to_owned),
+                album: album.map(str::to_owned),
+                ..TrackMetadata::default()
+            },
+            secs.map(Duration::from_secs),
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// A fixture with every ordering trap at once: a NOCASE tie between
+    /// 'Alpha' and 'ALPHA' (paths `b` before `a`, so the tiebreak direction is
+    /// visible), a row missing artist and album (NULL placement), a row with
+    /// an unknown duration, and mixed case in every text column. Six rows so
+    /// a limit of 2 exercises partial final windows.
+    fn fixture() -> Vec<Track> {
+        [
+            (
+                "m:\\flat\\b.flac",
+                "Alpha",
+                Some("zed"),
+                Some("Late"),
+                Some(30),
+            ),
+            (
+                "m:\\flat\\a.flac",
+                "ALPHA",
+                Some("Bob"),
+                Some("Early"),
+                None,
+            ),
+            (
+                "m:\\flat\\c.flac",
+                "bravo",
+                Some("amy"),
+                Some("middle"),
+                Some(10),
+            ),
+            ("m:\\flat\\d.flac", "Charlie", None, None, Some(10)),
+            (
+                "m:\\flat\\e.flac",
+                "Delta",
+                Some("Bob"),
+                Some("Early"),
+                Some(30),
+            ),
+            ("m:\\flat\\f.flac", "echo", Some("Zed"), Some("late"), None),
+        ]
+        .into_iter()
+        .map(build_track)
+        .collect()
+    }
+
+    const ORDERS: [Order; 10] = [
+        Order::PathAsc,
+        Order::PathDesc,
+        Order::TitleAsc,
+        Order::TitleDesc,
+        Order::ArtistAsc,
+        Order::ArtistDesc,
+        Order::AlbumAsc,
+        Order::AlbumDesc,
+        Order::DurationAsc,
+        Order::DurationDesc,
+    ];
+
+    /// The small window size the walk-parity test pages with.
+    const WALK_LIMIT: usize = 2;
+
+    fn paths(tracks: &[Track]) -> Vec<String> {
+        tracks.iter().map(|t| t.id.0.clone()).collect()
+    }
+
+    #[test]
+    fn flat_forward_and_backward_anchor_walks_match_the_sorted_listing_in_every_order() {
+        let (_dir, mut store, _rx) = open_store();
+        store
+            .apply_scan_batch(&fixture())
+            .expect("flat fixture applies");
+
+        for order in ORDERS {
+            // The complete sorted listing, read from the start.
+            let whole = paths(
+                store
+                    .tracks_anchor_page(order, ListingWindow::Start, 100)
+                    .expect("start read works")
+                    .rows(),
+            );
+            assert_eq!(whole.len(), 6, "all six rows in {order:?}");
+
+            // Forward walk: window by window, `after` each window's last row.
+            let mut forward = Vec::new();
+            let mut cursor = ListingWindow::Start;
+            loop {
+                let page = store
+                    .tracks_anchor_window(order, cursor.clone(), WALK_LIMIT)
+                    .expect("forward window works");
+                let exhausted = page.len() < WALK_LIMIT;
+                let last = page.last().map(|t| t.id.0.clone());
+                forward.extend(paths(&page));
+                if exhausted {
+                    break;
+                }
+                cursor = ListingWindow::after(last.expect("a full window has a last row"));
+            }
+            assert_eq!(forward, whole, "forward walk in {order:?}");
+
+            // Backward walk: start at the tail (read `after` the row just
+            // before the last window), then read the nearest `before` chunk
+            // and prepend.
+            let last_window_start = whole.len() - (whole.len() - 1) % WALK_LIMIT - 1;
+            let tail_cursor = if last_window_start == 0 {
+                ListingWindow::Start
+            } else {
+                ListingWindow::after(whole[last_window_start - 1].clone())
+            };
+            let mut backward: Vec<String> = paths(
+                &store
+                    .tracks_anchor_window(order, tail_cursor, WALK_LIMIT)
+                    .expect("tail window works"),
+            );
+            while backward.len() < whole.len() {
+                let first = backward.first().cloned().expect("non-empty backward walk");
+                let page = paths(
+                    &store
+                        .tracks_anchor_window(
+                            order,
+                            ListingWindow::before(first.clone()),
+                            WALK_LIMIT,
+                        )
+                        .expect("backward window works"),
+                );
+                let mut combined = page;
+                combined.extend(backward);
+                backward = combined;
+            }
+            assert_eq!(backward, whole, "backward walk in {order:?}");
+
+            // Key pages walk the same listing, forward.
+            let mut key_walk = Vec::new();
+            let mut cursor = ListingWindow::Start;
+            loop {
+                let page = store
+                    .tracks_keys_page(order, cursor.clone(), WALK_LIMIT)
+                    .expect("key page works");
+                let exhausted = page.len() < WALK_LIMIT;
+                let last = page.last().map(|id| id.0.clone());
+                key_walk.extend(page.into_iter().map(|id| id.0));
+                if exhausted {
+                    break;
+                }
+                cursor = ListingWindow::after(last.expect("a full key page has a last id"));
+            }
+            assert_eq!(key_walk, whole, "key-page walk in {order:?}");
+        }
+    }
+
+    #[test]
+    fn flat_anchor_window_boundaries_and_empty_results() {
+        let (_dir, mut store, _rx) = open_store();
+        store
+            .apply_scan_batch(&fixture())
+            .expect("flat fixture applies");
+
+        // Empty listing answers empty and a zero total.
+        assert!(
+            store
+                .tracks_anchor_page(Order::PathAsc, ListingWindow::Start, 10)
+                .is_ok()
+        );
+
+        // Limit larger than the remainder returns what is left.
+        let whole = paths(
+            store
+                .tracks_anchor_page(Order::PathAsc, ListingWindow::Start, 100)
+                .expect("start read")
+                .rows(),
+        );
+        let tail = store
+            .tracks_anchor_window(
+                Order::PathAsc,
+                ListingWindow::after(whole[whole.len() - 2].clone()),
+                1_000_000,
+            )
+            .expect("oversized limit works");
+        assert_eq!(
+            tail.len(),
+            1,
+            "the oversized limit returns the remaining row"
+        );
+
+        // Past the end and before the first are empty.
+        assert!(
+            store
+                .tracks_anchor_window(
+                    Order::PathAsc,
+                    ListingWindow::after(whole[whole.len() - 1].clone()),
+                    10,
+                )
+                .expect("past the end")
+                .is_empty(),
+            "after the last row is empty"
+        );
+        assert!(
+            store
+                .tracks_anchor_window(Order::PathAsc, ListingWindow::before(whole[0].clone()), 10,)
+                .expect("before the first")
+                .is_empty(),
+            "before the first row is empty"
+        );
+
+        // The count read is the listing start with limit zero: a zero total
+        // window and no rows.
+        let count_page = store
+            .tracks_anchor_page(Order::PathAsc, ListingWindow::Start, 0)
+            .expect("count read works");
+        assert_eq!(count_page.total(), 6);
+        assert!(count_page.rows().is_empty(), "a zero limit returns no rows");
+
+        // An empty store answers empty for every order.
+        let (_empty_dir, empty_store, _empty_rx) = open_store();
+        for order in ORDERS {
+            assert!(
+                empty_store
+                    .tracks_anchor_page(order, ListingWindow::Start, 10)
+                    .expect("empty start read")
+                    .rows()
+                    .is_empty(),
+                "an empty store has no rows in {order:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_flat_path_order_window_read_is_a_range_seek() {
+        use riff_infra::store::sqlite::flat_keyset_sql;
+
+        let (_dir, mut store, _rx) = open_store();
+        store
+            .apply_scan_batch(&fixture())
+            .expect("flat fixture applies");
+        let plan = |sql: String, params: Vec<rusqlite::types::Value>| -> Vec<String> {
+            store
+                .with_connection(|conn| {
+                    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                    let rows = stmt
+                        .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+                            row.get::<_, String>(3)
+                        })?;
+                    rows.collect()
+                })
+                .expect("plan reads")
+        };
+
+        // The path-order `after` window range-seeks the tracks.path primary
+        // key index — a SEARCH, not a whole-table SCAN. The anchor is an
+        // existing fixture row (`m:\flat\b.flac`).
+        let (sql, params) = store
+            .with_connection(|conn| {
+                flat_keyset_sql(
+                    conn,
+                    Order::PathAsc,
+                    &ListingWindow::after("m:\\flat\\b.flac"),
+                    50,
+                    false,
+                )
+            })
+            .expect("keyset sql builds");
+        let after_plan = plan(sql, params);
+        assert!(
+            after_plan
+                .iter()
+                .any(|line| line.contains("SEARCH") && line.contains("path>")),
+            "the flat path-order window range-seeks tracks.path: {}",
+            after_plan.join("\n")
+        );
+        assert!(
+            !after_plan.iter().any(|line| line.contains("SCAN tracks")),
+            "the flat path-order window never scans tracks: {}",
+            after_plan.join("\n")
+        );
+    }
+
+    /// The artist order is the one keyed order the store indexes
+    /// (`idx_tracks_artist_order`). Every keyset window and key page in both
+    /// directions must reach it as a `SEARCH` range, not a whole-index `SCAN`.
+    #[test]
+    fn the_flat_artist_order_window_and_key_page_reads_are_range_seeks() {
+        use riff_infra::store::sqlite::flat_keyset_sql;
+
+        let (_dir, mut store, _rx) = open_store();
+        store
+            .apply_scan_batch(&fixture())
+            .expect("flat fixture applies");
+        let plan = |sql: String, params: Vec<rusqlite::types::Value>| -> Vec<String> {
+            store
+                .with_connection(|conn| {
+                    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                    let rows = stmt
+                        .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+                            row.get::<_, String>(3)
+                        })?;
+                    rows.collect()
+                })
+                .expect("plan reads")
+        };
+        let plan_of = |order: Order,
+                       window: ListingWindow,
+                       keys_only: bool,
+                       store: &SqliteStore|
+         -> Vec<String> {
+            let (sql, params) = store
+                .with_connection(|conn| flat_keyset_sql(conn, order, &window, 50, keys_only))
+                .expect("keyset sql builds");
+            plan(sql, params)
+        };
+
+        // The fixture rows: `a` (Bob), `c` (amy), `d` (NULL artist), `e` (Bob),
+        // `b` (zed), `f` (Zed).
+        //
+        // A non-NULL anchor is the common case and must reach the index as a
+        // `SEARCH` range in every window and key-page shape, both directions.
+        // A NULL anchor cannot range-seek (its predicate is an `IS NOT NULL
+        // OR path > ?` / `IS NULL AND path < ?` disjunction over the NULL
+        // group): SQLite plans a covering-index scan there, never a table scan.
+        for order in [Order::ArtistAsc, Order::ArtistDesc] {
+            for (window, what) in [
+                (ListingWindow::after("m:\\flat\\c.flac"), "after"),
+                (ListingWindow::before("m:\\flat\\c.flac"), "before"),
+            ] {
+                for keys_only in [false, true] {
+                    let lines = plan_of(order, window.clone(), keys_only, &store);
+                    let joined = lines.join("\n");
+                    assert!(
+                        lines.iter().any(|line| {
+                            line.contains("SEARCH")
+                                && line.contains("idx_tracks_artist_order")
+                                && (line.contains("artist>") || line.contains("artist<"))
+                        }),
+                        "{order:?} {what} keys_only={keys_only} must range-seek the artist index: {joined}"
+                    );
+                    assert!(
+                        !lines.iter().any(|line| line.contains("SCAN tracks")),
+                        "{order:?} {what} keys_only={keys_only} must not scan tracks: {joined}"
+                    );
+                }
+            }
+            for (window, what) in [
+                (ListingWindow::after("m:\\flat\\d.flac"), "after NULL"),
+                (ListingWindow::before("m:\\flat\\d.flac"), "before NULL"),
+            ] {
+                for keys_only in [false, true] {
+                    let lines = plan_of(order, window.clone(), keys_only, &store);
+                    let joined = lines.join("\n");
+                    // A NULL anchor walks the artist index (covering or
+                    // plain), never the table itself.
+                    assert!(
+                        lines.iter().any(|line| {
+                            line.contains("idx_tracks_artist_order")
+                                && (line.contains("SEARCH") || line.contains("SCAN"))
+                        }),
+                        "{order:?} {what} keys_only={keys_only} must walk the artist index: {joined}"
+                    );
+                    assert!(
+                        !lines.iter().any(|line| {
+                            line.contains("SCAN tracks")
+                                && !line.contains("USING INDEX")
+                                && !line.contains("USING COVERING INDEX")
+                        }),
+                        "{order:?} {what} keys_only={keys_only} must not scan the table: {joined}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The cold flat-list jump at depth 40,000 in path order: the anchored
+    /// window read must stay within a small multiple (at most 3×) of the
+    /// listing's start-window read on the same warmed fixture, and the walked
+    /// prefix must use identity-only key pages rather than full-row reads.
+    ///
+    /// The start-window baseline is measured on the same fixture (one window
+    /// read of the same size at the listing start), so the ratio is
+    /// self-calibrating and not tied to a machine's absolute speed; the ratio
+    /// is recorded in the failure message. The structural guard is a SQLite
+    /// statement trace: during the cold jump no full-row window read executes
+    /// for the walked prefix (only the identity-only key pages do), and no
+    /// statement carries `OFFSET`.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one fixture-size cold-jump scenario over the trace guard and the cost ratio"
+    )]
+    fn a_cold_flat_list_jump_at_depth_40k_stays_near_the_start_window_baseline() {
+        // The target window starts at this row index.
+        const DEPTH: usize = 40_000;
+        const LIMIT: usize = 50;
+
+        // Seed 50,000 path-ordered tracks through raw inserts for speed.
+        let (_dir, store, _rx) = open_store();
+        store
+            .with_connection(|conn| {
+                let tx = conn.transaction()?;
+                tx.execute_batch(
+                    "INSERT OR IGNORE INTO artists (name) VALUES ('artist');
+                     INSERT OR IGNORE INTO albums (album_artist, title) VALUES ('artist', 'album');",
+                )?;
+                let mut stmt = tx.prepare(
+                    "INSERT INTO tracks (
+                        path, title, artist, album, album_artist, search_text,
+                        album_artist_key, album_title_key)
+                     VALUES (?1, ?1, 'Artist', 'Album', 'Artist', ?1, 'artist', 'album')",
+                )?;
+                for index in 0..50_000u32 {
+                    let path = format!("m:\\flat\\{index:06}.flac");
+                    stmt.execute([&path])?;
+                }
+                drop(stmt);
+                tx.commit()
+            })
+            .expect("seeding the 50k flat fixture works");
+
+        // Warm the fixture: the listing's first window, the same single
+        // range seek the anchored read performs at depth.
+        let baseline = || {
+            let start = std::time::Instant::now();
+            let page = store
+                .tracks_anchor_page(Order::PathAsc, ListingWindow::Start, LIMIT)
+                .expect("start window works");
+            assert_eq!(page.rows().len(), LIMIT);
+            start.elapsed()
+        };
+        let _ = baseline();
+        let start_baseline = baseline();
+
+        // Walk identity-only key pages from the listing start until the cursor
+        // is one row past the target window's first index, then fetch only
+        // the target window by anchor — the projection's cold-jump path.
+        let walk_to = |store: &SqliteStore| -> ListingWindow {
+            let mut cursor = ListingWindow::Start;
+            let mut index = 0usize;
+            while index < DEPTH {
+                let want = DEPTH - index;
+                // WALK_CHUNK (256), the projection's bounded key-page size.
+                let chunk = want.min(256);
+                let page = store
+                    .tracks_keys_page(Order::PathAsc, cursor.clone(), chunk)
+                    .expect("key page works");
+                if page.is_empty() {
+                    break;
+                }
+                index += page.len();
+                let last = page
+                    .last()
+                    .map(|id| id.0.clone())
+                    .expect("non-empty key page");
+                cursor = ListingWindow::after(last);
+                if page.len() < chunk {
+                    break;
+                }
+            }
+            cursor
+        };
+
+        // Structural guard: trace every statement the cold jump executes.
+        // The trace callback is a plain `fn` writing to a thread-local, so it
+        // is higher-ranked over the event's lifetime.
+        thread_local! {
+            static TRACED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        fn record(event: rusqlite::trace::TraceEvent<'_>) {
+            if let rusqlite::trace::TraceEvent::Stmt(_stmt, sql) = event {
+                TRACED.with(|traced| traced.borrow_mut().push(sql.to_string()));
+            }
+        }
+        TRACED.with(|traced| traced.borrow_mut().clear());
+        store
+            .with_connection(|conn| {
+                let _ = conn.trace_v2(
+                    rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+                    Some(record as fn(rusqlite::trace::TraceEvent<'_>)),
+                );
+                Ok(())
+            })
+            .expect("trace installs");
+
+        let start = std::time::Instant::now();
+        let cursor = walk_to(&store);
+        let window = store
+            .tracks_anchor_window(Order::PathAsc, cursor, LIMIT)
+            .expect("anchored window works");
+        let cold_jump_elapsed = start.elapsed();
+
+        store
+            .with_connection(|conn| {
+                let _ = conn.trace_v2(
+                    rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+                    None::<fn(rusqlite::trace::TraceEvent<'_>)>,
+                );
+                Ok(())
+            })
+            .ok();
+
+        assert_eq!(window.len(), LIMIT, "the anchored window has LIMIT rows");
+        assert_eq!(
+            window[0].id.0, "m:\\flat\\040000.flac",
+            "the anchored window starts at the target depth"
+        );
+
+        // The walked prefix used identity-only key pages: every `tracks` read
+        // that executed is either a key page (`SELECT path ...`) or the one
+        // full-row target window read; none carries an `OFFSET`.
+        let traced: Vec<String> = TRACED.with(|traced| traced.borrow().clone());
+        // Identity-only key pages: `SELECT path FROM tracks ... ORDER BY ...`
+        // for the path order, and the wrapped `SELECT path FROM (SELECT
+        // path, ...)` for a keyed order — either way the select list is the
+        // tiebreak identity alone.
+        let is_key_page = |sql: &String| {
+            (sql.starts_with("SELECT path FROM tracks")
+                || sql.starts_with("SELECT path FROM (SELECT path"))
+                && sql.contains("ORDER BY")
+        };
+        let key_pages = traced.iter().filter(|sql| is_key_page(sql)).count();
+        // The one anchored target window: a full-row read with an `ORDER BY`.
+        let window_reads = traced
+            .iter()
+            .filter(|sql| {
+                sql.contains("FROM tracks") && !is_key_page(sql) && sql.contains("ORDER BY")
+            })
+            .count();
+        // Keyed single-row anchor lookups (sort values by path), never windows.
+        let anchor_lookups = traced
+            .iter()
+            .filter(|sql| sql.contains("FROM tracks WHERE path = ?1"))
+            .count();
+        assert!(
+            key_pages > 1,
+            "the walked prefix read identity-only key pages: {key_pages} key pages"
+        );
+        assert_eq!(
+            window_reads, 1,
+            "only the one target window was a full-row read: {window_reads}"
+        );
+        assert_eq!(
+            anchor_lookups, key_pages,
+            "each anchored key page resolved its anchor row by key, never a full window"
+        );
+        assert!(
+            !traced
+                .iter()
+                .any(|sql| sql.to_ascii_uppercase().contains("OFFSET")),
+            "the cold jump never issues an OFFSET read"
+        );
+
+        // The anchored window read (one range seek) against the listing's
+        // start-window read of the same size.
+        let anchored = {
+            let cursor = walk_to(&store);
+            let start = std::time::Instant::now();
+            let window = store
+                .tracks_anchor_window(Order::PathAsc, cursor, LIMIT)
+                .expect("anchored window works");
+            let elapsed = start.elapsed();
+            assert_eq!(window.len(), LIMIT);
+            elapsed
+        };
+        let ratio = anchored.as_secs_f64() / start_baseline.as_secs_f64().max(1e-9);
+        assert!(
+            anchored <= start_baseline * 3,
+            "the anchored window read took {anchored:?} vs the start-window baseline \
+             {start_baseline:?} (ratio {ratio:.2}×)"
+        );
+        let _ = cold_jump_elapsed;
+    }
+}
+
+/// Ticket 04: the search listing and the Custom Smart Playlist listing on the
+/// keyset protocol. Both apply their filter (the search substring; the
+/// compiled rule predicate plus optional needle) **before** the keyset
+/// window, so the walks must rebuild the complete filtered, sorted listing in
+/// every Track order — forward, backward, and by identity-only key pages in
+/// both directions.
+mod search_and_custom_list_keyset_tests {
+    use super::*;
+    use riff_persistence::rule::{Comparison, MatchableField, RuleValue};
+    use riff_persistence::store::{ListingWindow, TrackListOrder as Order};
+
+    /// The small window size the walk-parity tests page with.
+    const WALK_LIMIT: usize = 2;
+
+    const ORDERS: [Order; 10] = [
+        Order::PathAsc,
+        Order::PathDesc,
+        Order::TitleAsc,
+        Order::TitleDesc,
+        Order::ArtistAsc,
+        Order::ArtistDesc,
+        Order::AlbumAsc,
+        Order::AlbumDesc,
+        Order::DurationAsc,
+        Order::DurationDesc,
+    ];
+
+    /// One fixture row: path, title, artist, album, duration seconds (None =
+    /// unknown length).
+    type Row<'a> = (
+        &'a str,
+        &'a str,
+        Option<&'a str>,
+        Option<&'a str>,
+        Option<u64>,
+    );
+
+    fn build_track((path, title, artist, album, secs): Row<'_>) -> Track {
+        Track::fresh_scan(
+            TrackId::from_path(std::path::Path::new(path)),
+            PathBuf::from(path),
+            TrackMetadata {
+                title: Some(title.to_owned()),
+                artist: artist.map(str::to_owned),
+                album: album.map(str::to_owned),
+                ..TrackMetadata::default()
+            },
+            secs.map(Duration::from_secs),
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// A fixture built so the search needle `zz` matches a proper subset that
+    /// still carries every ordering trap: a NOCASE tie on title between
+    /// 'Zz Alpha' and 'ZZ ALPHA' (paths `b` before `a`, so the tiebreak
+    /// direction is visible), ties on artist/album/duration (path tiebreak),
+    /// a row missing artist and album (NULL placement), and unknown (NULL)
+    /// durations. The `quiet` rows never match `zz`, so the filter must cut
+    /// the window out of the filtered answer.
+    fn fixture() -> Vec<Track> {
+        [
+            (
+                "m:\\k\\a.flac",
+                "Zz Alpha",
+                Some("zed"),
+                Some("Late"),
+                Some(30),
+            ),
+            (
+                "m:\\k\\b.flac",
+                "ZZ ALPHA",
+                Some("Bob"),
+                Some("Early"),
+                None,
+            ),
+            (
+                "m:\\k\\c.flac",
+                "zz bravo",
+                Some("amy"),
+                Some("middle"),
+                Some(10),
+            ),
+            ("m:\\k\\d.flac", "Zz Charlie", None, None, Some(10)),
+            (
+                "m:\\k\\e.flac",
+                "zz delta",
+                Some("Bob"),
+                Some("Early"),
+                Some(30),
+            ),
+            ("m:\\k\\f.flac", "Zz echo", Some("Zed"), Some("late"), None),
+            (
+                "m:\\k\\g.flac",
+                "quiet one",
+                Some("zed"),
+                Some("Late"),
+                Some(30),
+            ),
+            (
+                "m:\\k\\h.flac",
+                "quiet two",
+                Some("Bob"),
+                Some("Early"),
+                None,
+            ),
+        ]
+        .into_iter()
+        .map(build_track)
+        .collect()
+    }
+
+    fn paths(tracks: &[Track]) -> Vec<String> {
+        tracks.iter().map(|t| t.id.0.clone()).collect()
+    }
+
+    /// Forward window walk: `Start`, then `after` each window's last row,
+    /// until the listing ends. `fetch` returns the window's Track ids in
+    /// listing order.
+    fn walk_forward_window(
+        mut fetch: impl FnMut(&ListingWindow, usize) -> Vec<String>,
+        limit: usize,
+    ) -> Vec<String> {
+        let mut forward = Vec::new();
+        let mut cursor = ListingWindow::Start;
+        loop {
+            let page = fetch(&cursor, limit);
+            let exhausted = page.len() < limit;
+            let last = page.last().cloned();
+            forward.extend(page);
+            if exhausted {
+                break;
+            }
+            cursor = ListingWindow::after(last.expect("a full window has a last row"));
+        }
+        forward
+    }
+
+    #[test]
+    fn search_forward_and_backward_anchor_walks_match_the_filtered_listing() {
+        let (_dir, mut store, _rx) = open_store();
+        store.apply_scan_batch(&fixture()).expect("fixture applies");
+
+        // A case-insensitive needle matching a proper subset, a needle that
+        // matches a mix where the same title/artist/album tie on the sort
+        // key, and a needle matching nothing.
+        let needles: [&str; 4] = ["zz", "zz al", "zz al alpha", "nomatch"];
+
+        for needle in needles {
+            for order in ORDERS {
+                // The complete filtered, sorted listing, from `Start`.
+                let page = store
+                    .search_anchor_page(needle, order, ListingWindow::Start, 1000)
+                    .expect("start read works");
+                let whole = paths(page.rows());
+                assert_eq!(
+                    page.total(),
+                    whole.len(),
+                    "the total agrees with the rows read from Start for {needle:?} in {order:?}"
+                );
+
+                let window =
+                    |store: &SqliteStore, w: &ListingWindow, limit: usize| -> Vec<String> {
+                        paths(
+                            &store
+                                .search_anchor_window(needle, order, w.clone(), limit)
+                                .expect("search window works"),
+                        )
+                    };
+                let keys = |store: &SqliteStore, w: &ListingWindow, limit: usize| -> Vec<String> {
+                    store
+                        .search_keys_page(needle, order, w.clone(), limit)
+                        .expect("search key page works")
+                        .into_iter()
+                        .map(|id| id.0)
+                        .collect()
+                };
+
+                // Forward window walk.
+                let forward = walk_forward_window(|w, l| window(&store, w, l), WALK_LIMIT);
+                assert_eq!(
+                    forward, whole,
+                    "search forward walk for {needle:?} in {order:?}"
+                );
+
+                // Backward window walk.
+                let backward =
+                    walk_backward_window_with(|w, l| window(&store, w, l), WALK_LIMIT, &whole);
+                assert_eq!(
+                    backward, whole,
+                    "search backward walk for {needle:?} in {order:?}"
+                );
+
+                // Forward identity-only key-page walk.
+                let keys_forward = walk_forward_window(|w, l| keys(&store, w, l), WALK_LIMIT);
+                assert_eq!(
+                    keys_forward, whole,
+                    "search forward key-page walk for {needle:?} in {order:?}"
+                );
+
+                // Backward identity-only key-page walk.
+                let keys_backward =
+                    walk_backward_window_with(|w, l| keys(&store, w, l), WALK_LIMIT, &whole);
+                assert_eq!(
+                    keys_backward, whole,
+                    "search backward key-page walk for {needle:?} in {order:?}"
+                );
+            }
+        }
+    }
+
+    /// Backward walk helper: takes the complete listing (so it can resolve the
+    /// tail cursor from it) and the fetch closure.
+    fn walk_backward_window_with(
+        mut fetch: impl FnMut(&ListingWindow, usize) -> Vec<String>,
+        limit: usize,
+        whole: &[String],
+    ) -> Vec<String> {
+        if whole.is_empty() {
+            return Vec::new();
+        }
+        let last_window_start = whole.len() - (whole.len() - 1) % limit - 1;
+        let tail_cursor = if last_window_start == 0 {
+            ListingWindow::Start
+        } else {
+            ListingWindow::after(whole[last_window_start - 1].clone())
+        };
+        let mut backward = fetch(&tail_cursor, limit);
+        while backward.len() < whole.len() {
+            let first = backward.first().cloned().expect("non-empty backward walk");
+            let page = fetch(&ListingWindow::before(first.clone()), limit);
+            assert!(
+                !page.is_empty(),
+                "a backward walk must make progress (no row before {first:?})"
+            );
+            let mut combined = page;
+            combined.extend(backward);
+            backward = combined;
+            assert!(
+                backward.len() <= whole.len(),
+                "the backward walk must not overshoot the listing"
+            );
+        }
+        backward
+    }
+
+    #[allow(
+        clippy::assert_is_empty,
+        reason = "assert! reads clearer than assert_eq! against an empty collection"
+    )]
+    #[test]
+    fn search_anchor_boundaries_and_empty_results() {
+        let (_dir, mut store, _rx) = open_store();
+        store.apply_scan_batch(&fixture()).expect("fixture applies");
+
+        let needle = "zz";
+        let order = Order::PathAsc;
+        let whole = paths(
+            store
+                .search_anchor_page(needle, order, ListingWindow::Start, 1000)
+                .expect("start read")
+                .rows(),
+        );
+        assert!(whole.len() > 2, "the fixture matches several rows");
+
+        // A limit larger than the remainder returns what is left.
+        let tail = store
+            .search_anchor_window(
+                needle,
+                order,
+                ListingWindow::after(whole[whole.len() - 2].clone()),
+                1_000_000,
+            )
+            .expect("oversized limit works");
+        assert_eq!(
+            tail.len(),
+            1,
+            "the oversized limit returns the remaining row"
+        );
+
+        // Past the end and before the first are empty.
+        assert!(
+            store
+                .search_anchor_window(
+                    needle,
+                    order,
+                    ListingWindow::after(whole[whole.len() - 1].clone()),
+                    10,
+                )
+                .expect("past the end")
+                .is_empty(),
+            "after the last row is empty"
+        );
+        assert!(
+            store
+                .search_anchor_window(needle, order, ListingWindow::before(whole[0].clone()), 10)
+                .expect("before the first")
+                .is_empty(),
+            "before the first row is empty"
+        );
+
+        // The count read is the listing start with limit zero: a zero-row read
+        // whose total is the match count.
+        let count_page = store
+            .search_anchor_page(needle, order, ListingWindow::Start, 0)
+            .expect("count read works");
+        assert_eq!(count_page.total(), whole.len());
+        assert!(count_page.rows().is_empty(), "a zero limit returns no rows");
+
+        // A needle matching nothing answers an empty listing everywhere.
+        assert_eq!(
+            store
+                .search_anchor_page("nomatch", order, ListingWindow::Start, 10)
+                .expect("empty start read")
+                .total(),
+            0
+        );
+        assert!(
+            store
+                .search_anchor_window("nomatch", order, ListingWindow::Start, 10)
+                .expect("empty window")
+                .is_empty()
+        );
+        assert!(
+            store
+                .search_keys_page("nomatch", order, ListingWindow::Start, 10)
+                .expect("empty key page")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn custom_smart_playlist_forward_and_backward_anchor_walks_match_the_filtered_listing() {
+        let (_dir, mut store, _rx) = open_store();
+        store.apply_scan_batch(&fixture()).expect("fixture applies");
+
+        // A compiled rule matching a proper subset (titles containing `zz`),
+        // read with no needle and with a needle that narrows it further.
+        let tree = rule(
+            MatchableField::Title,
+            Comparison::Contains,
+            Some(RuleValue::Text("zz".to_owned())),
+        );
+        let needles: [Option<&str>; 4] =
+            [None, Some("zz al"), Some("zz al alpha"), Some("nomatch")];
+
+        for needle in needles {
+            for order in ORDERS {
+                let whole = paths(
+                    store
+                        .custom_smart_playlist_anchor_page(
+                            &tree,
+                            order,
+                            needle,
+                            ListingWindow::Start,
+                            1000,
+                        )
+                        .expect("start read works")
+                        .rows(),
+                );
+
+                let window =
+                    |store: &SqliteStore, w: &ListingWindow, limit: usize| -> Vec<String> {
+                        paths(
+                            &store
+                                .custom_smart_playlist_anchor_window(
+                                    &tree,
+                                    order,
+                                    needle,
+                                    w.clone(),
+                                    limit,
+                                )
+                                .expect("custom window works"),
+                        )
+                    };
+                let keys = |store: &SqliteStore, w: &ListingWindow, limit: usize| -> Vec<String> {
+                    store
+                        .custom_smart_playlist_keys_page(&tree, order, needle, w.clone(), limit)
+                        .expect("custom key page works")
+                        .into_iter()
+                        .map(|id| id.0)
+                        .collect()
+                };
+
+                let forward = walk_forward_window(|w, l| window(&store, w, l), WALK_LIMIT);
+                assert_eq!(
+                    forward, whole,
+                    "custom forward walk for {needle:?} in {order:?}"
+                );
+
+                let backward =
+                    walk_backward_window_with(|w, l| window(&store, w, l), WALK_LIMIT, &whole);
+                assert_eq!(
+                    backward, whole,
+                    "custom backward walk for {needle:?} in {order:?}"
+                );
+
+                let keys_forward = walk_forward_window(|w, l| keys(&store, w, l), WALK_LIMIT);
+                assert_eq!(
+                    keys_forward, whole,
+                    "custom forward key-page walk for {needle:?} in {order:?}"
+                );
+
+                let keys_backward =
+                    walk_backward_window_with(|w, l| keys(&store, w, l), WALK_LIMIT, &whole);
+                assert_eq!(
+                    keys_backward, whole,
+                    "custom backward key-page walk for {needle:?} in {order:?}"
+                );
+            }
+        }
+    }
+
+    #[allow(
+        clippy::assert_is_empty,
+        reason = "assert! reads clearer than assert_eq! against an empty collection"
+    )]
+    #[test]
+    fn custom_smart_playlist_anchor_boundaries_and_empty_results() {
+        let (_dir, mut store, _rx) = open_store();
+        store.apply_scan_batch(&fixture()).expect("fixture applies");
+
+        let tree = rule(
+            MatchableField::Title,
+            Comparison::Contains,
+            Some(RuleValue::Text("zz".to_owned())),
+        );
+        let order = Order::PathAsc;
+        let needle: Option<&str> = None;
+
+        let whole = paths(
+            store
+                .custom_smart_playlist_anchor_page(&tree, order, needle, ListingWindow::Start, 1000)
+                .expect("start read")
+                .rows(),
+        );
+        assert!(whole.len() > 2, "the rule matches several rows");
+
+        let tail = store
+            .custom_smart_playlist_anchor_window(
+                &tree,
+                order,
+                needle,
+                ListingWindow::after(whole[whole.len() - 2].clone()),
+                1_000_000,
+            )
+            .expect("oversized limit works");
+        assert_eq!(
+            tail.len(),
+            1,
+            "the oversized limit returns the remaining row"
+        );
+
+        assert!(
+            store
+                .custom_smart_playlist_anchor_window(
+                    &tree,
+                    order,
+                    needle,
+                    ListingWindow::after(whole[whole.len() - 1].clone()),
+                    10,
+                )
+                .expect("past the end")
+                .is_empty(),
+            "after the last row is empty"
+        );
+        assert!(
+            store
+                .custom_smart_playlist_anchor_window(
+                    &tree,
+                    order,
+                    needle,
+                    ListingWindow::before(whole[0].clone()),
+                    10,
+                )
+                .expect("before the first")
+                .is_empty(),
+            "before the first row is empty"
+        );
+
+        let count_page = store
+            .custom_smart_playlist_anchor_page(&tree, order, needle, ListingWindow::Start, 0)
+            .expect("count read works");
+        assert_eq!(count_page.total(), whole.len());
+        assert!(count_page.rows().is_empty(), "a zero limit returns no rows");
+
+        // A needle matching nothing answers an empty listing everywhere.
+        assert_eq!(
+            store
+                .custom_smart_playlist_anchor_page(
+                    &tree,
+                    order,
+                    Some("nomatch"),
+                    ListingWindow::Start,
+                    10
+                )
+                .expect("empty start read")
+                .total(),
+            0
+        );
+        assert!(
+            store
+                .custom_smart_playlist_anchor_window(
+                    &tree,
+                    order,
+                    Some("nomatch"),
+                    ListingWindow::Start,
+                    10
+                )
+                .expect("empty window")
+                .is_empty()
+        );
+        assert!(
+            store
+                .custom_smart_playlist_keys_page(
+                    &tree,
+                    order,
+                    Some("nomatch"),
+                    ListingWindow::Start,
+                    10
+                )
+                .expect("empty key page")
+                .is_empty()
+        );
+    }
+}
+
+/// Ticket 05: the five remaining paged listings on the keyset anchor
+/// protocol — browse Artists, browse Albums, hit Albums, hit Artists, and an
+/// artist's Albums within a genre. Each listing's forward window walk,
+/// backward window walk, forward key-page walk and backward key-page walk
+/// must rebuild the complete ordered listing (from `Start`) in both
+/// directions where applicable.
+mod browse_and_hit_keyset_tests {
+    use super::*;
+    use riff_persistence::store::{ListingWindow, SortDirection as Dir, album_anchor_id};
+
+    /// Small window size so the fixture takes several windows.
+    const LIMIT: usize = 2;
+
+    fn track_of(
+        path: &str,
+        title: &str,
+        artist: &str,
+        album: &str,
+        year: Option<u32>,
+        genre: Option<&str>,
+    ) -> Track {
+        Track::fresh_scan(
+            TrackId::from_path(std::path::Path::new(path)),
+            PathBuf::from(path),
+            TrackMetadata {
+                title: Some(title.to_owned()),
+                artist: Some(artist.to_owned()),
+                album_artist: Some(artist.to_owned()),
+                album: Some(album.to_owned()),
+                year,
+                genre: genre.map(str::to_owned),
+                ..TrackMetadata::default()
+            },
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// A fixture with 5 case-varied artists and 16 albums: NULL years
+    /// (coalesced to 0) beside explicit year 0 and year 2000, NOCASE title
+    /// ties inside the same artist and year (so the title + identity
+    /// tiebreak is decisive), two genres, and a `Zz` marker in a proper
+    /// subset of titles and albums for the case-insensitive hit predicates.
+    fn fixture() -> Vec<Track> {
+        let rows = [
+            ("m:\\b\\01.flac", "Zz Delta", "Alpha", "Delta", None, "Rock"),
+            ("m:\\b\\02.flac", "Zz Delta", "Alpha", "Delta", None, "Rock"),
+            (
+                "m:\\b\\03.flac",
+                "Same",
+                "Alpha",
+                "Same",
+                Some(2000),
+                "Rock",
+            ),
+            (
+                "m:\\b\\04.flac",
+                "same",
+                "Alpha",
+                "same",
+                Some(2000),
+                "Rock",
+            ),
+            (
+                "m:\\b\\05.flac",
+                "Zz Epsilon",
+                "alpha",
+                "Epsilon",
+                Some(0),
+                "Rock",
+            ),
+            (
+                "m:\\b\\06.flac",
+                "Zeta One",
+                "alpha",
+                "Zeta One",
+                Some(2000),
+                "Rock; Jazz",
+            ),
+            ("m:\\b\\07.flac", "Plain", "Beta", "Plain", None, "Metal"),
+            (
+                "m:\\b\\08.flac",
+                "Gamma Plain",
+                "Beta",
+                "Gamma",
+                Some(1999),
+                "Rock",
+            ),
+            ("m:\\b\\09.flac", "Same", "zeta", "Same", Some(2000), "Rock"),
+            ("m:\\b\\10.flac", "same", "zeta", "same", Some(2000), "Rock"),
+            ("m:\\b\\11.flac", "Zz Theta", "zeta", "Theta", None, "Rock"),
+            ("m:\\b\\12.flac", "Quiet", "ZETA", "Quiet", Some(0), "Metal"),
+            (
+                "m:\\b\\13.flac",
+                "Zz Iota",
+                "ZETA",
+                "Iota",
+                Some(2000),
+                "Rock",
+            ),
+            (
+                "m:\\b\\14.flac",
+                "Zz Kappa",
+                "ZETA",
+                "Kappa",
+                Some(1999),
+                "Rock",
+            ),
+            (
+                "m:\\b\\15.flac",
+                "Zz Lambda",
+                "ZETA",
+                "Lambda",
+                None,
+                "Rock",
+            ),
+            ("m:\\b\\16.flac", "Mu", "ZETA", "Mu", Some(2000), "Rock"),
+            ("m:\\b\\17.flac", "Nu", "ZETA", "Nu", None, "Rock"),
+        ];
+        rows.into_iter()
+            .map(|(p, t, a, al, y, g)| track_of(p, t, a, al, y, Some(g)))
+            .collect()
+    }
+
+    fn artist_id(row: &Artist) -> String {
+        row.name.clone()
+    }
+
+    fn album_id(row: &Album) -> String {
+        album_anchor_id(&row.artist, &row.title)
+    }
+
+    fn ids<T>(rows: &[T], identity: impl Fn(&T) -> String) -> Vec<String> {
+        rows.iter().map(identity).collect()
+    }
+
+    /// Forward window walk: `Start`, then `after` each window's last row.
+    fn forward_walk(
+        mut fetch: impl FnMut(&ListingWindow, usize) -> Vec<String>,
+        limit: usize,
+    ) -> Vec<String> {
+        let mut forward = Vec::new();
+        let mut cursor = ListingWindow::Start;
+        loop {
+            let page = fetch(&cursor, limit);
+            let exhausted = page.len() < limit;
+            let last = page.last().cloned();
+            forward.extend(page);
+            if exhausted {
+                break;
+            }
+            cursor = ListingWindow::after(last.expect("a full window has a last row"));
+        }
+        forward
+    }
+
+    /// Backward window walk: start at the tail (read `after` the row just
+    /// before the last window), then read the nearest `before` chunk and
+    /// prepend, until the listing starts.
+    fn backward_walk(
+        mut fetch: impl FnMut(&ListingWindow, usize) -> Vec<String>,
+        limit: usize,
+        whole: &[String],
+    ) -> Vec<String> {
+        if whole.is_empty() {
+            return Vec::new();
+        }
+        let last_window_start = whole.len() - (whole.len() - 1) % limit - 1;
+        let tail_cursor = if last_window_start == 0 {
+            ListingWindow::Start
+        } else {
+            ListingWindow::after(whole[last_window_start - 1].clone())
+        };
+        let mut backward = fetch(&tail_cursor, limit);
+        while backward.len() < whole.len() {
+            let first = backward.first().cloned().expect("non-empty backward walk");
+            let page = fetch(&ListingWindow::before(first.clone()), limit);
+            assert!(
+                !page.is_empty(),
+                "a backward walk must make progress (no row before {first:?})"
+            );
+            let mut combined = page;
+            combined.extend(backward);
+            backward = combined;
+            assert!(
+                backward.len() <= whole.len(),
+                "the backward walk must not overshoot the listing"
+            );
+        }
+        backward
+    }
+
+    /// One listing's full walk-parity check: all four walks rebuild the
+    /// reference read from `Start`, and the boundaries behave.
+    fn check_walks(
+        label: &str,
+        whole: &[String],
+        total: usize,
+        mut window: impl FnMut(&ListingWindow, usize) -> Vec<String>,
+        mut keys: impl FnMut(&ListingWindow, usize) -> Vec<String>,
+    ) {
+        assert_eq!(whole.len(), total, "{label}: total agrees with Start read");
+        assert_eq!(
+            forward_walk(|w, l| window(w, l), LIMIT),
+            whole,
+            "{label}: forward window walk"
+        );
+        assert_eq!(
+            backward_walk(|w, l| window(w, l), LIMIT, whole),
+            whole,
+            "{label}: backward window walk"
+        );
+        assert_eq!(
+            forward_walk(|w, l| keys(w, l), LIMIT),
+            whole,
+            "{label}: forward key-page walk"
+        );
+        assert_eq!(
+            backward_walk(|w, l| keys(w, l), LIMIT, whole),
+            whole,
+            "{label}: backward key-page walk"
+        );
+
+        // Limit larger than the remainder returns what is left.
+        if whole.len() >= 2 {
+            let tail = window(
+                &ListingWindow::after(whole[whole.len() - 2].clone()),
+                1_000_000,
+            );
+            assert_eq!(tail, whole[whole.len() - 1..], "{label}: oversized limit");
+        }
+        // After the last row and before the first row are empty.
+        assert!(
+            window(&ListingWindow::after(whole[whole.len() - 1].clone()), LIMIT).is_empty(),
+            "{label}: past-the-end is empty"
+        );
+        assert!(
+            window(&ListingWindow::before(whole[0].clone()), LIMIT).is_empty(),
+            "{label}: before-first is empty"
+        );
+        assert!(
+            keys(&ListingWindow::before(whole[0].clone()), LIMIT).is_empty(),
+            "{label}: before-first key page is empty"
+        );
+    }
+
+    #[test]
+    fn browse_artists_walks_match_the_full_listing_in_both_directions() {
+        let (_dir, mut store, _rx) = open_store();
+        store.apply_scan_batch(&fixture()).expect("fixture applies");
+
+        for direction in [Dir::Ascending, Dir::Descending] {
+            let page = store
+                .artists_anchor_page(direction, ListingWindow::Start, 1000)
+                .expect("start read works");
+            let whole = ids(page.rows(), artist_id);
+            assert!(whole.len() >= 3, "the fixture has several artists");
+            assert_eq!(
+                page.total(),
+                whole.len(),
+                "the count read agrees with the full listing in {direction:?}"
+            );
+
+            let count_page = store
+                .artists_anchor_page(direction, ListingWindow::Start, 0)
+                .expect("count read works");
+            assert_eq!(count_page.total(), whole.len());
+            assert!(count_page.rows().is_empty(), "a zero limit returns no rows");
+
+            let window = |w: &ListingWindow, l: usize| {
+                ids(
+                    &store
+                        .artists_anchor_window(direction, w.clone(), l)
+                        .expect("artists window works"),
+                    artist_id,
+                )
+            };
+            let keys = |w: &ListingWindow, l: usize| {
+                store
+                    .artists_keys_page(direction, w.clone(), l)
+                    .expect("artists key page works")
+            };
+            check_walks(
+                &format!("artists {direction:?}"),
+                &whole,
+                page.total(),
+                window,
+                keys,
+            );
+        }
+    }
+
+    #[test]
+    fn browse_albums_walks_match_the_mixed_direction_order_in_both_directions() {
+        let (_dir, mut store, _rx) = open_store();
+        store.apply_scan_batch(&fixture()).expect("fixture applies");
+
+        for direction in [Dir::Ascending, Dir::Descending] {
+            let page = store
+                .albums_anchor_page(direction, ListingWindow::Start, 1000)
+                .expect("start read works");
+            let whole = ids(page.rows(), album_id);
+            assert!(
+                whole.len() >= 3 * LIMIT,
+                "the fixture spans several windows"
+            );
+            assert_eq!(page.total(), whole.len());
+
+            let count_page = store
+                .albums_anchor_page(direction, ListingWindow::Start, 0)
+                .expect("count read works");
+            assert_eq!(count_page.total(), whole.len());
+            assert!(count_page.rows().is_empty(), "a zero limit returns no rows");
+
+            let window = |w: &ListingWindow, l: usize| {
+                ids(
+                    &store
+                        .albums_anchor_window(direction, w.clone(), l)
+                        .expect("albums window works"),
+                    album_id,
+                )
+            };
+            let keys = |w: &ListingWindow, l: usize| {
+                store
+                    .albums_keys_page(direction, w.clone(), l)
+                    .expect("albums key page works")
+            };
+            check_walks(
+                &format!("albums {direction:?}"),
+                &whole,
+                page.total(),
+                window,
+                keys,
+            );
+        }
+    }
+
+    #[allow(
+        clippy::assert_is_empty,
+        reason = "assert! reads clearer than assert_eq! against an empty collection"
+    )]
+    #[test]
+    fn hit_albums_walks_match_the_filtered_order_including_empty_needles() {
+        let (_dir, mut store, _rx) = open_store();
+        store.apply_scan_batch(&fixture()).expect("fixture applies");
+
+        for needle in ["zz", "ZZ", "same", "nomatch"] {
+            let page = store
+                .hit_albums_anchor_page(needle, ListingWindow::Start, 1000)
+                .expect("start read works");
+            let whole = ids(page.rows(), album_id);
+            assert_eq!(page.total(), whole.len(), "hit albums total for {needle:?}");
+
+            let count_page = store
+                .hit_albums_anchor_page(needle, ListingWindow::Start, 0)
+                .expect("count read works");
+            assert_eq!(count_page.total(), whole.len());
+            assert!(count_page.rows().is_empty(), "a zero limit returns no rows");
+
+            let window = |w: &ListingWindow, l: usize| {
+                ids(
+                    &store
+                        .hit_albums_anchor_window(needle, w.clone(), l)
+                        .expect("hit albums window works"),
+                    album_id,
+                )
+            };
+            let keys = |w: &ListingWindow, l: usize| {
+                store
+                    .hit_albums_keys_page(needle, w.clone(), l)
+                    .expect("hit albums key page works")
+            };
+            if whole.is_empty() {
+                assert!(window(&ListingWindow::Start, LIMIT).is_empty());
+                assert!(keys(&ListingWindow::Start, LIMIT).is_empty());
+            } else {
+                check_walks(
+                    &format!("hit albums {needle:?}"),
+                    &whole,
+                    page.total(),
+                    window,
+                    keys,
+                );
+            }
+        }
+    }
+
+    #[allow(
+        clippy::assert_is_empty,
+        reason = "assert! reads clearer than assert_eq! against an empty collection"
+    )]
+    #[test]
+    fn hit_artists_walks_match_the_filtered_order_including_empty_needles() {
+        let (_dir, mut store, _rx) = open_store();
+        store.apply_scan_batch(&fixture()).expect("fixture applies");
+
+        for needle in ["zz", "ZZ", "alpha", "nomatch"] {
+            let page = store
+                .hit_artists_anchor_page(needle, ListingWindow::Start, 1000)
+                .expect("start read works");
+            let whole = ids(page.rows(), artist_id);
+            assert_eq!(
+                page.total(),
+                whole.len(),
+                "hit artists total for {needle:?}"
+            );
+
+            let count_page = store
+                .hit_artists_anchor_page(needle, ListingWindow::Start, 0)
+                .expect("count read works");
+            assert_eq!(count_page.total(), whole.len());
+            assert!(count_page.rows().is_empty(), "a zero limit returns no rows");
+
+            let window = |w: &ListingWindow, l: usize| {
+                ids(
+                    &store
+                        .hit_artists_anchor_window(needle, w.clone(), l)
+                        .expect("hit artists window works"),
+                    artist_id,
+                )
+            };
+            let keys = |w: &ListingWindow, l: usize| {
+                store
+                    .hit_artists_keys_page(needle, w.clone(), l)
+                    .expect("hit artists key page works")
+            };
+            if whole.is_empty() {
+                assert!(window(&ListingWindow::Start, LIMIT).is_empty());
+                assert!(keys(&ListingWindow::Start, LIMIT).is_empty());
+            } else {
+                check_walks(
+                    &format!("hit artists {needle:?}"),
+                    &whole,
+                    page.total(),
+                    window,
+                    keys,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn artist_albums_in_genre_walks_match_the_full_listing_in_both_directions() {
+        let (_dir, mut store, _rx) = open_store();
+        store.apply_scan_batch(&fixture()).expect("fixture applies");
+
+        for (artist, genre) in [("ZETA", "Rock"), ("Alpha", "Rock"), ("Beta", "Metal")] {
+            for direction in [Dir::Ascending, Dir::Descending] {
+                let page = store
+                    .artist_albums_in_genre_anchor_page(
+                        artist,
+                        genre,
+                        direction,
+                        ListingWindow::Start,
+                        1000,
+                    )
+                    .expect("start read works");
+                let whole = ids(page.rows(), album_id);
+                assert_eq!(
+                    page.total(),
+                    whole.len(),
+                    "genre album total for {artist} / {genre} / {direction:?}"
+                );
+
+                let count_page = store
+                    .artist_albums_in_genre_anchor_page(
+                        artist,
+                        genre,
+                        direction,
+                        ListingWindow::Start,
+                        0,
+                    )
+                    .expect("count read works");
+                assert_eq!(count_page.total(), whole.len());
+                assert!(count_page.rows().is_empty(), "a zero limit returns no rows");
+
+                let window = |w: &ListingWindow, l: usize| {
+                    ids(
+                        &store
+                            .artist_albums_in_genre_anchor_window(
+                                artist,
+                                genre,
+                                direction,
+                                w.clone(),
+                                l,
+                            )
+                            .expect("genre albums window works"),
+                        album_id,
+                    )
+                };
+                let keys = |w: &ListingWindow, l: usize| {
+                    store
+                        .artist_albums_in_genre_keys_page(artist, genre, direction, w.clone(), l)
+                        .expect("genre albums key page works")
+                };
+                check_walks(
+                    &format!("genre albums {artist} / {genre} / {direction:?}"),
+                    &whole,
+                    page.total(),
+                    window,
+                    keys,
+                );
+            }
+        }
+    }
+
+    /// A fixture for the two materialized genre listings. The store's genre
+    /// table is keyed by the raw `genre` text, so eight distinct strings are
+    /// needed for the Genres root to span several windows at [`LIMIT`] (one
+    /// track carrying a semicolon-separated pair splits into two entries),
+    /// and the Rock column holds four case-varied artists (three distinct
+    /// windows at [`LIMIT`]) beside a second genre's artists, so both
+    /// directions are distinguishable.
+    fn genre_fixture() -> Vec<Track> {
+        let rows = [
+            ("m:\\g\\01.flac", "One", "Alpha", "A1", "Rock"),
+            ("m:\\g\\02.flac", "Two", "Alpha", "A2", "Rock"),
+            ("m:\\g\\03.flac", "Three", "beta", "B1", "Rock"),
+            ("m:\\g\\04.flac", "Four", "Gamma", "C1", "Rock"),
+            ("m:\\g\\05.flac", "Five", "Delta", "D1", "Rock; Jazz"),
+            ("m:\\g\\06.flac", "Six", "Epsilon", "E1", "Metal"),
+            ("m:\\g\\07.flac", "Seven", "Zeta", "Z1", "Metal"),
+            ("m:\\g\\08.flac", "Eight", "Eta", "H1", "Pop"),
+            ("m:\\g\\09.flac", "Nine", "Theta", "T1", "Ambient"),
+            ("m:\\g\\10.flac", "Ten", "Iota", "I1", "Folk"),
+            ("m:\\g\\11.flac", "Eleven", "Kappa", "K1", "Soul"),
+            ("m:\\g\\12.flac", "Twelve", "Lambda", "L1", "Punk"),
+        ];
+        rows.into_iter()
+            .map(|(p, t, a, al, g)| genre_track(p, t, a, al, Some(g)))
+            .collect()
+    }
+
+    fn genre_id(row: &GenreCount) -> String {
+        row.genre.clone()
+    }
+
+    #[test]
+    fn genres_walks_match_the_full_listing_in_both_directions() {
+        let (_dir, mut store, _rx) = open_store();
+        store
+            .apply_scan_batch(&genre_fixture())
+            .expect("fixture applies");
+
+        for direction in [Dir::Ascending, Dir::Descending] {
+            let page = store
+                .genres_anchor_page(direction, ListingWindow::Start, 1000)
+                .expect("start read works");
+            let whole = ids(page.rows(), genre_id);
+            assert!(
+                whole.len() >= 3 * LIMIT,
+                "the fixture spans several windows ({} genres)",
+                whole.len()
+            );
+            assert_eq!(
+                page.total(),
+                whole.len(),
+                "the count read agrees with the full listing in {direction:?}"
+            );
+
+            let count_page = store
+                .genres_anchor_page(direction, ListingWindow::Start, 0)
+                .expect("count read works");
+            assert_eq!(count_page.total(), whole.len());
+            assert!(count_page.rows().is_empty(), "a zero limit returns no rows");
+
+            let window = |w: &ListingWindow, l: usize| {
+                ids(
+                    &store
+                        .genres_anchor_window(direction, w.clone(), l)
+                        .expect("genres window works"),
+                    genre_id,
+                )
+            };
+            let keys = |w: &ListingWindow, l: usize| {
+                store
+                    .genres_keys_page(direction, w.clone(), l)
+                    .expect("genres key page works")
+            };
+            check_walks(
+                &format!("genres {direction:?}"),
+                &whole,
+                page.total(),
+                window,
+                keys,
+            );
+        }
+    }
+
+    #[test]
+    fn artists_in_genre_walks_match_the_full_listing_in_both_directions() {
+        let (_dir, mut store, _rx) = open_store();
+        store
+            .apply_scan_batch(&genre_fixture())
+            .expect("fixture applies");
+
+        for (genre, artists) in [("Rock", 4), ("Metal", 2)] {
+            for direction in [Dir::Ascending, Dir::Descending] {
+                let page = store
+                    .artists_in_genre_anchor_page(genre, direction, ListingWindow::Start, 1000)
+                    .expect("start read works");
+                let whole = ids(page.rows(), artist_id);
+                assert_eq!(
+                    whole.len(),
+                    artists,
+                    "the fixture's {genre} column holds {artists} artists"
+                );
+                assert_eq!(
+                    page.total(),
+                    whole.len(),
+                    "genre artist total for {genre} / {direction:?}"
+                );
+
+                let count_page = store
+                    .artists_in_genre_anchor_page(genre, direction, ListingWindow::Start, 0)
+                    .expect("count read works");
+                assert_eq!(count_page.total(), whole.len());
+                assert!(count_page.rows().is_empty(), "a zero limit returns no rows");
+
+                let window = |w: &ListingWindow, l: usize| {
+                    ids(
+                        &store
+                            .artists_in_genre_anchor_window(genre, direction, w.clone(), l)
+                            .expect("genre artists window works"),
+                        artist_id,
+                    )
+                };
+                let keys = |w: &ListingWindow, l: usize| {
+                    store
+                        .artists_in_genre_keys_page(genre, direction, w.clone(), l)
+                        .expect("genre artists key page works")
+                };
+                check_walks(
+                    &format!("genre artists {genre} / {direction:?}"),
+                    &whole,
+                    page.total(),
+                    window,
+                    keys,
+                );
+            }
+        }
+    }
 }

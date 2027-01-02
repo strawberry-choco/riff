@@ -585,7 +585,7 @@ mod tests {
     use crate::app::errors::LibraryError;
     use crate::app::fidelity::Finding;
     use crate::app::traits::{SourceStamp, TrackAnalysis};
-    use crate::test_support::{AlwaysAvailable, FnRootAvailability, track};
+    use crate::test_support::{AlwaysAvailable, FnRootAvailability, listing_window, track};
     use crossbeam_channel::{Receiver, Sender, unbounded};
     use riff_load_balancer::app::work_budget::LoadProfile;
     use riff_load_balancer::test_support::RecordingThreadQos;
@@ -593,7 +593,9 @@ mod tests {
     use riff_persistence::fidelity::{
         AudioCodec, FidelityFacts, FlaggedTrack, IntegrityOutcome, TrackFidelity,
     };
-    use riff_persistence::store::{FidelityCoverage, FidelityStamp, StoreGeneration};
+    use riff_persistence::store::{
+        FidelityCoverage, FidelityStamp, ListingWindow, StoreGeneration,
+    };
     use riff_persistence::test_support::{
         StubLibraryQueryStore, fidelity_coverage_of, fidelity_stamps_of, minimal_flagged_entry,
     };
@@ -773,7 +775,7 @@ mod tests {
         fn flagged_page(
             &self,
             analysis_version: u32,
-            offset: usize,
+            window: ListingWindow,
             limit: usize,
         ) -> Result<Vec<FlaggedTrack>, StoreError> {
             let rows = self.rows.lock().unwrap();
@@ -784,9 +786,26 @@ mod tests {
                 .map(minimal_flagged_entry)
                 .collect();
             flagged.sort_by(|a, b| a.track.id.0.cmp(&b.track.id.0));
-            let start = offset.min(flagged.len());
-            let end = start.saturating_add(limit).min(flagged.len());
-            Ok(flagged[start..end].to_vec())
+            Ok(listing_window(&flagged, &window, limit, |row| {
+                row.track.id.0.as_str()
+            }))
+        }
+
+        fn flagged_keys_page(
+            &self,
+            analysis_version: u32,
+            window: ListingWindow,
+            limit: usize,
+        ) -> Result<Vec<String>, StoreError> {
+            let rows = self.rows.lock().unwrap();
+            let mut flagged: Vec<String> = rows
+                .values()
+                .filter(|row| row.analysis_version == analysis_version)
+                .filter(|row| row.finding_mask != 0 || row.status == FidelityStatus::Failed)
+                .map(|row| row.path.0.clone())
+                .collect();
+            flagged.sort();
+            Ok(listing_window(&flagged, &window, limit, String::as_str))
         }
 
         fn fidelity_generation(&self) -> StoreGeneration {

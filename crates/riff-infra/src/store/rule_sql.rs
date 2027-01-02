@@ -83,6 +83,13 @@ fn refusal(reason: impl std::fmt::Display) -> StoreError {
 /// wrongly is worse than refusing.
 const BIND_PARAMETER_CEILING: usize = 32_766;
 
+/// The bound values a keyset window read adds beside a tree's own parameters:
+/// the null-aware anchor comparison (up to five values for a keyed order) and
+/// the window's `LIMIT`. Checked with the tree's width before anything is
+/// prepared, so an over-wide tree is refused with its own size rather than
+/// failing when the statement is bound.
+const KEYSET_WINDOW_BINDS: usize = 6;
+
 /// One bound value: a needle for the text tests, a number for every other. The
 /// two stay apart because SQLite compares an `INTEGER` column against a TEXT
 /// parameter **as text** — bind a year as `"500"` and it sorts after `"1975"`.
@@ -134,11 +141,10 @@ pub(crate) fn compile(tree: &RuleTree, needle: Option<&str>) -> Result<Predicate
         sql,
         params: compiler.params,
     };
-    // `+ 2` for the window's `LIMIT` and `OFFSET`, which the same statement
-    // binds after these. Checked before anything is prepared, so an over-wide
-    // tree is a refusal that names the tree's own size rather than an engine
-    // error arriving half-way through a read.
-    if predicate.params.len() + 2 > BIND_PARAMETER_CEILING {
+    // Checked before anything is prepared, so an over-wide tree is a refusal
+    // that names the tree's own size rather than an engine error arriving
+    // half-way through a read.
+    if predicate.params.len() + KEYSET_WINDOW_BINDS > BIND_PARAMETER_CEILING {
         return Err(refusal(format!(
             "this Rule tree binds {} values, more than the {} the store can bind at once",
             predicate.params.len(),

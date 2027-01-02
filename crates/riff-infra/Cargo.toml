@@ -114,9 +114,11 @@ tempfile = "3.8"
 crossbeam-channel = "0.5"
 # Example-only: the Gate 0 dump example reads and emits JSONL.
 serde_json = "1"
-# Test-only SQLite authorizer (`Connection::authorizer`) lets the store tests
-# pin that metadata/coverage queries never read the fingerprint BLOB column.
-rusqlite = { version = "0.44.0", features = ["hooks"] }
+# Test-only SQLite hooks let the store tests pin what a commit touches:
+# `Connection::authorizer` proves metadata/coverage queries never read the
+# fingerprint BLOB column, and `Connection::trace_v2` (the `trace` feature)
+# records the statements one scan batch actually executes.
+rusqlite = { version = "0.44.0", features = ["hooks", "trace"] }
 
 # Cargo cannot combine `workspace = true` with crate-local overrides, so the
 # workspace lint table is mirrored here verbatim with one addition:

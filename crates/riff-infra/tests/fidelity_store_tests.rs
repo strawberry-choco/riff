@@ -20,7 +20,7 @@ use riff_persistence::fidelity::{
 };
 use riff_persistence::store::{
     FidelityCoverage, FidelityStamp, FidelityStore, LibraryMutationStore, LibraryQueryStore,
-    PlaylistStore, ScalarSettings, SettingsStore, StoreChanged, StoreGeneration,
+    ListingWindow, PlaylistStore, ScalarSettings, SettingsStore, StoreChanged, StoreGeneration,
 };
 use riff_persistence::track::{Track, TrackId, TrackMetadata};
 
@@ -1172,7 +1172,7 @@ fn coverage_counts_current_version_rows_once_and_derives_unanalyzed() {
     clippy::too_many_lines,
     reason = "one seeded flagged-page scenario over ordering, summary fields and paging bounds"
 )]
-fn flagged_page_serves_flagged_rows_in_path_order_honoring_offset_and_limit() {
+fn flagged_page_serves_flagged_rows_in_path_order_honoring_anchor_and_limit() {
     let (_dir, _path, mut store, _changes) = open_store();
     // Insert order scrambles byte order: digits sort before uppercase, and
     // uppercase before lowercase, matching the SQLite BINARY collation the
@@ -1215,7 +1215,7 @@ fn flagged_page_serves_flagged_rows_in_path_order_honoring_offset_and_limit() {
     // digits < uppercase < lowercase: byte order, not insert order.
     let expected = [paths[2], paths[3], paths[0], paths[1]];
     let page = store
-        .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
+        .flagged_page(FIDELITY_ANALYSIS_VERSION, ListingWindow::Start, 100)
         .expect("page read works");
     let page_paths: Vec<&str> = page.iter().map(|entry| entry.track.id.0.as_str()).collect();
     assert_eq!(
@@ -1274,7 +1274,11 @@ fn flagged_page_serves_flagged_rows_in_path_order_honoring_offset_and_limit() {
     }
 
     let middle = store
-        .flagged_page(FIDELITY_ANALYSIS_VERSION, 1, 2)
+        .flagged_page(
+            FIDELITY_ANALYSIS_VERSION,
+            ListingWindow::after(expected[0]),
+            2,
+        )
         .expect("window read works");
     let middle_paths: Vec<&str> = middle
         .iter()
@@ -1283,32 +1287,61 @@ fn flagged_page_serves_flagged_rows_in_path_order_honoring_offset_and_limit() {
     assert_eq!(
         middle_paths,
         &expected[1..3],
-        "offset and limit bound the window"
+        "an `after` anchor and a limit bound the window strictly after the anchor"
+    );
+    // Backward: the rows strictly before an anchor, in listing order.
+    let before = store
+        .flagged_page(
+            FIDELITY_ANALYSIS_VERSION,
+            ListingWindow::before(expected[3]),
+            2,
+        )
+        .expect("window read works");
+    let before_paths: Vec<&str> = before
+        .iter()
+        .map(|entry| entry.track.id.0.as_str())
+        .collect();
+    assert_eq!(
+        before_paths,
+        &expected[1..3],
+        "a `before` anchor returns the two rows before it in listing order"
     );
     assert!(
         store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, expected.len(), 10)
-            .expect("offset == len reads an empty page")
+            .flagged_page(
+                FIDELITY_ANALYSIS_VERSION,
+                ListingWindow::after(expected[expected.len() - 1]),
+                10,
+            )
+            .expect("after the last row reads an empty page")
             .is_empty(),
-        "an offset at the end of the flagged set is an empty page"
+        "an `after` anchor at the end of the flagged set is an empty page"
     );
     assert!(
         store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, expected.len() + 5, 10)
-            .expect("offset past the end reads an empty page")
+            .flagged_page(
+                FIDELITY_ANALYSIS_VERSION,
+                ListingWindow::before(expected[0]),
+                10,
+            )
+            .expect("before the first row reads an empty page")
             .is_empty(),
-        "an offset past the end of the flagged set is an empty page"
+        "a `before` anchor at the first flagged row is an empty page"
     );
     assert!(
         store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 0)
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, ListingWindow::Start, 0)
             .expect("limit 0 reads an empty page")
             .is_empty(),
-        "a zero limit is an empty page"
+        "a zero limit is an empty page (the count read is the listing start with limit zero)"
     );
     assert_eq!(
         store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, 3, 100)
+            .flagged_page(
+                FIDELITY_ANALYSIS_VERSION,
+                ListingWindow::after(expected[2]),
+                100,
+            )
             .expect("a limit larger than the result returns the rest")
             .len(),
         1,
@@ -1351,7 +1384,7 @@ fn flagged_page_walk_matches_the_coverage_flagged_count() {
     );
 
     let whole = store
-        .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
+        .flagged_page(FIDELITY_ANALYSIS_VERSION, ListingWindow::Start, 100)
         .expect("page read works");
     assert_eq!(
         whole.len(),
@@ -1360,17 +1393,18 @@ fn flagged_page_walk_matches_the_coverage_flagged_count() {
     );
 
     let mut walked = Vec::new();
-    let mut offset = 0;
+    let mut cursor = ListingWindow::Start;
     loop {
         let page = store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, offset, 2)
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, cursor.clone(), 2)
             .expect("window read works");
         let exhausted = page.len() < 2;
+        let last = page.last().map(|entry| entry.track.id.0.clone());
         walked.extend(page);
         if exhausted {
             break;
         }
-        offset += 2;
+        cursor = ListingWindow::after(last.expect("a full page has a last row"));
     }
     let walked_paths: Vec<&str> = walked
         .iter()
@@ -1406,7 +1440,7 @@ fn removing_a_track_removes_it_from_the_flagged_page() {
         .expect("seeding passports works");
     assert_eq!(
         store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, ListingWindow::Start, 100)
             .expect("page read works")
             .len(),
         3
@@ -1417,7 +1451,7 @@ fn removing_a_track_removes_it_from_the_flagged_page() {
         .expect("removing the library path works");
     assert_eq!(removed, 2);
     let page_paths: Vec<String> = store
-        .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
+        .flagged_page(FIDELITY_ANALYSIS_VERSION, ListingWindow::Start, 100)
         .expect("page read works")
         .into_iter()
         .map(|entry| entry.track.id.0)
@@ -1431,7 +1465,7 @@ fn removing_a_track_removes_it_from_the_flagged_page() {
     store.clear_library().expect("clearing the library works");
     assert!(
         store
-            .flagged_page(FIDELITY_ANALYSIS_VERSION, 0, 100)
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, ListingWindow::Start, 100)
             .expect("page read works")
             .is_empty(),
         "Clear Library empties the flagged page by cascade"
@@ -1672,4 +1706,338 @@ fn fidelity_generation_and_notice_are_isolated_from_library_and_playlist_mutatio
     assert_eq!(library_gen.current(), 5);
     assert_eq!(drain_changes(&changes_rx), vec![StoreChanged::Fidelity(2)]);
     assert_ne!(playlist.0, "");
+}
+
+/// Seed `count` Tracks and flagged Passport rows through raw inserts, so the
+/// large walk-parity fixture (10k / 50k rows) is built quickly instead of
+/// through 50,000 individual port calls. Every other row is flagged: a Ready
+/// row with one finding bit; the interleaved rows are plain Ready rows with a
+/// zero mask (never flagged) so the walk must skip them.
+fn seed_large_flagged_fixture(store: &SqliteStore, count: usize) {
+    store
+        .with_connection(|conn| {
+            let tx = conn.transaction()?;
+            tx.execute_batch(
+                "INSERT OR IGNORE INTO artists (name) VALUES ('artist');
+                 INSERT OR IGNORE INTO albums (album_artist, title) VALUES ('artist', 'album');",
+            )?;
+            let mut track_stmt = tx.prepare(
+                "INSERT INTO tracks (
+                    path, title, artist, album, album_artist, search_text,
+                    album_artist_key, album_title_key)
+                 VALUES (?1, ?1, 'Artist', 'Album', 'Artist', ?1, 'artist', 'album')",
+            )?;
+            let mut fidelity_stmt = tx.prepare(
+                "INSERT INTO track_fidelity (
+                    path, analysis_version, source_len, source_mtime_nanos,
+                    status, error, computed_at_nanos, finding_mask)
+                 VALUES (?1, ?2, 4096, 42, ?3, NULL, 77, ?4)",
+            )?;
+            for index in 0..count {
+                let path = format!("m:\\bulk\\{index:06}.flac");
+                track_stmt.execute([&path])?;
+                let flagged = index % 2 == 0;
+                let (status, mask) = if flagged {
+                    ("ready", 1_i64)
+                } else {
+                    ("ready", 0_i64)
+                };
+                fidelity_stmt.execute(rusqlite::params![
+                    &path,
+                    i64::from(FIDELITY_ANALYSIS_VERSION),
+                    status,
+                    mask
+                ])?;
+            }
+            drop(track_stmt);
+            drop(fidelity_stmt);
+            tx.commit()
+        })
+        .expect("seeding the large flagged fixture works");
+}
+
+/// Every flagged path in listing order, from one `Start` read of everything.
+fn flagged_whole(store: &SqliteStore, limit: usize) -> Vec<String> {
+    store
+        .flagged_page(FIDELITY_ANALYSIS_VERSION, ListingWindow::Start, limit)
+        .expect("whole read works")
+        .into_iter()
+        .map(|entry| entry.track.id.0)
+        .collect()
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one fixture-size walk over forward, backward, key-page and plan shapes"
+)]
+fn flagged_walks_forward_and_backward_match_the_complete_ordered_set_at_10k() {
+    flagged_walk_parity(10_000);
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one fixture-size walk over forward, backward, key-page and plan shapes"
+)]
+fn flagged_walks_forward_and_backward_match_the_complete_ordered_set_at_50k() {
+    flagged_walk_parity(50_000);
+}
+
+/// The walk-parity body shared by the 10k and 50k cases: the complete ordered
+/// flagged set read from `Start` is rebuilt exactly by a forward walk (window
+/// by window, `after` each window's last row), by a backward walk (window by
+/// window, `before` each window's first row, returned in listing order), and
+/// by the identity-only key-page walk; a limit larger than the remainder and a
+/// window past the end behave as today.
+const WALK_PARITY_LIMIT: usize = 50;
+#[allow(
+    clippy::too_many_lines,
+    reason = "one fixture-size walk over forward, backward, key-page and boundary shapes"
+)]
+fn flagged_walk_parity(count: usize) {
+    let (_dir, _path, store, _changes) = open_store();
+    seed_large_flagged_fixture(&store, count);
+
+    let flagged_total = store
+        .fidelity_coverage(FIDELITY_ANALYSIS_VERSION)
+        .expect("coverage read works")
+        .flagged;
+    assert_eq!(
+        flagged_total,
+        count.div_ceil(2),
+        "half the fixture is flagged"
+    );
+
+    // The complete ordered set, read from the listing start.
+    let whole = flagged_whole(&store, flagged_total);
+    assert_eq!(whole.len(), flagged_total);
+    assert!(
+        whole.windows(2).all(|pair| pair[0] < pair[1]),
+        "the listing is strictly path-ascending"
+    );
+
+    // Forward walk: `after` each window's last row until the listing ends.
+    let mut forward = Vec::new();
+    let mut cursor = ListingWindow::Start;
+    loop {
+        let page = store
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, cursor.clone(), WALK_PARITY_LIMIT)
+            .expect("forward window read works");
+        let exhausted = page.len() < WALK_PARITY_LIMIT;
+        let last = page.last().map(|entry| entry.track.id.0.clone());
+        forward.extend(page.into_iter().map(|entry| entry.track.id.0));
+        if exhausted {
+            break;
+        }
+        cursor = ListingWindow::after(last.expect("a full window has a last row"));
+    }
+    assert_eq!(forward, whole, "the forward walk rebuilds the ordered set");
+
+    // Backward walk: start at the last window (read `after` the row just
+    // before it), then repeatedly read the window `before` the first row of
+    // what is already held. Each `before` window comes back in listing
+    // order, so prepending rebuilds the ordered set.
+    let last_window_start = (flagged_total - 1) / WALK_PARITY_LIMIT * WALK_PARITY_LIMIT;
+    let mut backward: Vec<String> = store
+        .flagged_page(
+            FIDELITY_ANALYSIS_VERSION,
+            ListingWindow::after(whole[last_window_start - 1].clone()),
+            WALK_PARITY_LIMIT,
+        )
+        .expect("the last window read works")
+        .into_iter()
+        .map(|entry| entry.track.id.0)
+        .collect();
+    assert_eq!(
+        backward,
+        &whole[last_window_start..],
+        "the last window is the tail of the listing"
+    );
+    while backward.len() < whole.len() {
+        let first = backward
+            .first()
+            .cloned()
+            .expect("a non-empty backward walk has a first row");
+        let page = store
+            .flagged_page(
+                FIDELITY_ANALYSIS_VERSION,
+                ListingWindow::before(first),
+                WALK_PARITY_LIMIT,
+            )
+            .expect("backward window read works");
+        let mut combined: Vec<String> = page.into_iter().map(|entry| entry.track.id.0).collect();
+        combined.extend(backward);
+        backward = combined;
+    }
+    assert_eq!(
+        backward, whole,
+        "the backward walk rebuilds the ordered set"
+    );
+
+    // Identity-only key pages walk the same listing and stay in lockstep with
+    // the full rows.
+    let mut key_walked = Vec::new();
+    let mut cursor = ListingWindow::Start;
+    loop {
+        let page = store
+            .flagged_keys_page(FIDELITY_ANALYSIS_VERSION, cursor.clone(), WALK_PARITY_LIMIT)
+            .expect("key page read works");
+        let exhausted = page.len() < WALK_PARITY_LIMIT;
+        let last = page.last().cloned();
+        key_walked.extend(page);
+        if exhausted {
+            break;
+        }
+        cursor = ListingWindow::after(last.expect("a full key page has a last identity"));
+    }
+    assert_eq!(
+        key_walked, whole,
+        "the key-page walk matches the ordered set"
+    );
+
+    // Backward key-page walk: start at the tail's window (read `after` the
+    // row just before it), then read the nearest `before` chunk repeatedly.
+    // Each `before` key page is the nearest rows before the cursor, in
+    // listing order, so prepending rebuilds the ordered set.
+    let mut backward_keys: Vec<String> = store
+        .flagged_keys_page(
+            FIDELITY_ANALYSIS_VERSION,
+            ListingWindow::after(whole[last_window_start - 1].clone()),
+            WALK_PARITY_LIMIT,
+        )
+        .expect("the tail key page reads")
+        .into_iter()
+        .collect();
+    while backward_keys.len() < whole.len() {
+        let first = backward_keys
+            .first()
+            .cloned()
+            .expect("a non-empty backward key walk has a first identity");
+        let page = store
+            .flagged_keys_page(
+                FIDELITY_ANALYSIS_VERSION,
+                ListingWindow::before(first),
+                WALK_PARITY_LIMIT,
+            )
+            .expect("backward key page reads");
+        let mut combined: Vec<String> = page;
+        combined.extend(backward_keys);
+        backward_keys = combined;
+    }
+    assert_eq!(
+        backward_keys, whole,
+        "the backward key-page walk rebuilds the ordered set"
+    );
+
+    // A limit larger than the remainder returns what is left.
+    let tail = store
+        .flagged_page(
+            FIDELITY_ANALYSIS_VERSION,
+            ListingWindow::after(whole[whole.len() - 3].clone()),
+            1_000_000,
+        )
+        .expect("an oversized limit read works");
+    assert_eq!(
+        tail.len(),
+        2,
+        "the oversized limit returns the two remaining rows"
+    );
+
+    // Past the end is empty; the count read is the listing start with limit
+    // zero, never a window.
+    assert!(
+        store
+            .flagged_page(
+                FIDELITY_ANALYSIS_VERSION,
+                ListingWindow::after(whole[whole.len() - 1].clone()),
+                WALK_PARITY_LIMIT,
+            )
+            .expect("past the end reads")
+            .is_empty(),
+        "an `after` anchor at the end is empty"
+    );
+    assert!(
+        store
+            .flagged_page(FIDELITY_ANALYSIS_VERSION, ListingWindow::Start, 0)
+            .expect("zero limit reads")
+            .is_empty(),
+        "a zero limit is the count read and returns no rows"
+    );
+}
+
+#[test]
+fn the_flagged_window_read_is_a_range_seek_not_an_offset_rescan() {
+    use riff_infra::store::fidelity::{
+        FlaggedWindowShape, flagged_keys_page_sql, flagged_page_sql,
+    };
+
+    let (_dir, _path, store, _changes) = open_store();
+    let plan = |sql: String, params: &[&dyn rusqlite::ToSql]| -> Vec<String> {
+        store
+            .with_connection(|conn| {
+                let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                let rows = stmt.query_map(params, |row| row.get::<_, String>(3))?;
+                rows.collect()
+            })
+            .expect("plan reads")
+    };
+
+    // The `after` window read range-seeks the `tracks.path` primary key
+    // index — a SEARCH, not a whole-table SCAN of tracks.
+    let after_plan = plan(
+        flagged_page_sql(FlaggedWindowShape::After),
+        &[&1_i64, &50_i64, &"m:\\bulk\\000100.flac"],
+    );
+    assert!(
+        after_plan
+            .iter()
+            .any(|line| line.contains("SEARCH t USING INDEX") && line.contains("path>")),
+        "the after window range-seeks tracks.path: {}",
+        after_plan.join("\n")
+    );
+    assert!(
+        !after_plan.iter().any(|line| line.contains("SCAN t")),
+        "the after window never scans tracks: {}",
+        after_plan.join("\n")
+    );
+
+    // The `before` window read also range-seeks, through the subquery.
+    let before_plan = plan(
+        flagged_page_sql(FlaggedWindowShape::Before),
+        &[&1_i64, &50_i64, &"m:\\bulk\\000100.flac"],
+    );
+    assert!(
+        before_plan
+            .iter()
+            .any(|line| line.contains("SEARCH") && line.contains("path<")),
+        "the before window range-seeks tracks.path: {}",
+        before_plan.join("\n")
+    );
+
+    // The key-page walk is a path-ordered range seek over the same predicate.
+    let keys_plan = plan(
+        flagged_keys_page_sql(FlaggedWindowShape::After),
+        &[&1_i64, &256_i64, &"m:\\bulk\\000100.flac"],
+    );
+    assert!(
+        keys_plan
+            .iter()
+            .any(|line| line.contains("SEARCH") && line.contains("path>")),
+        "the key-page walk range-seeks tracks.path: {}",
+        keys_plan.join("\n")
+    );
+
+    // The backward key-page read is a `path<` range seek too.
+    let before_keys_plan = plan(
+        flagged_keys_page_sql(FlaggedWindowShape::Before),
+        &[&1_i64, &256_i64, &"m:\\bulk\\000100.flac"],
+    );
+    assert!(
+        before_keys_plan
+            .iter()
+            .any(|line| line.contains("SEARCH") && line.contains("path<")),
+        "the backward key-page walk range-seeks tracks.path: {}",
+        before_keys_plan.join("\n")
+    );
 }

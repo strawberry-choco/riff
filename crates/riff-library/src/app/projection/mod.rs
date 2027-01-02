@@ -29,7 +29,7 @@ mod windowed_list;
 
 pub use browsing::BrowsingProjection;
 pub use counts::CountsProjection;
-pub use custom_list::{CustomListDegraded, CustomListKey, CustomPlaylistProjection};
+pub use custom_list::{AnchorReaders, CustomListDegraded, CustomListKey, CustomPlaylistProjection};
 pub use duplicates::{
     DEFAULT_ALGORITHM_VERSION, DuplicateCopyView, DuplicateCoverage, DuplicateFailureView,
     DuplicateGroupView, DuplicateProjection, DuplicateScope, DuplicateScopedView,

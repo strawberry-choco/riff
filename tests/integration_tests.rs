@@ -134,7 +134,11 @@ mod tests {
         assert!(!scans.is_scanning(&root), "the scan ended");
         assert_eq!(
             queries
-                .tracks_page(riff_persistence::store::TrackListOrder::default(), 0, 10)
+                .tracks_anchor_page(
+                    riff_persistence::store::TrackListOrder::default(),
+                    riff_persistence::store::ListingWindow::Start,
+                    0,
+                )
                 .unwrap()
                 .total(),
             3,

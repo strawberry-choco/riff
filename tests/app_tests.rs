@@ -1029,11 +1029,13 @@ mod tests {
             "and the rows come back refreshed alongside the recounted total"
         );
         assert_eq!(
-            mock.lock().unwrap().count_of(&LibraryQueryCall::TracksPage(
-                riff_persistence::store::TrackListOrder::default(),
-                0,
-                0
-            )),
+            mock.lock()
+                .unwrap()
+                .count_of(&LibraryQueryCall::TracksAnchorPage(
+                    riff_persistence::store::TrackListOrder::default(),
+                    riff_persistence::store::ListingWindow::Start,
+                    0
+                )),
             2,
             "the invalidated frame ran a second count read, whose total the view just reported"
         );
@@ -1315,6 +1317,44 @@ mod tests {
             .collect()
     }
 
+    /// A hit-album anchor page read at the listing start with one window.
+    fn hit_album_start(query: &str) -> LibraryQueryCall {
+        LibraryQueryCall::HitAlbumsAnchorPage(
+            query.to_string(),
+            riff_persistence::store::ListingWindow::Start,
+            50,
+        )
+    }
+
+    /// A hit-album anchor page read after row `previous` of the fixture.
+    fn hit_album_after(query: &str, previous: usize) -> LibraryQueryCall {
+        LibraryQueryCall::HitAlbumsAnchorPage(
+            query.to_string(),
+            riff_persistence::store::ListingWindow::after(
+                riff_persistence::store::album_anchor_id("Alpha", &format!("Album {previous}")),
+            ),
+            50,
+        )
+    }
+
+    /// A hit-artist anchor page read at the listing start with one window.
+    fn hit_artist_start(query: &str) -> LibraryQueryCall {
+        LibraryQueryCall::HitArtistsAnchorPage(
+            query.to_string(),
+            riff_persistence::store::ListingWindow::Start,
+            50,
+        )
+    }
+
+    /// A hit-artist anchor page read after row `previous` of the fixture.
+    fn hit_artist_after(query: &str, previous: usize) -> LibraryQueryCall {
+        LibraryQueryCall::HitArtistsAnchorPage(
+            query.to_string(),
+            riff_persistence::store::ListingWindow::after(format!("Artist {previous}")),
+            50,
+        )
+    }
+
     /// A canned hit-artist fixture: `rows` deterministic artists in canonical
     /// order, each with one hit album.
     fn hit_artist_fixture(rows: usize) -> Vec<Artist> {
@@ -1351,18 +1391,11 @@ mod tests {
         );
 
         assert_eq!(
-            mock.lock()
-                .unwrap()
-                .count_of(&LibraryQueryCall::HitAlbumsPage("q".to_string(), 0, 50)),
+            mock.lock().unwrap().count_of(&hit_album_start("q")),
             1,
             "each window is read by one row read at the projection's window size"
         );
-        assert_eq!(
-            mock.lock()
-                .unwrap()
-                .count_of(&LibraryQueryCall::HitAlbumsPage("q".to_string(), 50, 50)),
-            1
-        );
+        assert_eq!(mock.lock().unwrap().count_of(&hit_album_after("q", 49)), 1);
     }
 
     #[test]
@@ -1381,18 +1414,14 @@ mod tests {
         // retarget — a fresh fetch, not a cache hit.
         let _ = views.hit_album_row("q", 0);
         assert_eq!(
-            mock.lock()
-                .unwrap()
-                .count_of(&LibraryQueryCall::HitAlbumsPage("q".to_string(), 0, 50)),
+            mock.lock().unwrap().count_of(&hit_album_start("q")),
             2,
             "returning to a dropped query is a fresh read, not a cache hit: \
              a keystroke retarget clears the stale query's rows even at an \
              unchanged generation"
         );
         assert_eq!(
-            mock.lock()
-                .unwrap()
-                .count_of(&LibraryQueryCall::HitAlbumsPage("qu".to_string(), 0, 50)),
+            mock.lock().unwrap().count_of(&hit_album_start("qu")),
             1,
             "the intervening query is its own listing, read once"
         );
@@ -1409,9 +1438,7 @@ mod tests {
             let _ = views.hit_album_row("q", index);
         }
         assert_eq!(
-            mock.lock()
-                .unwrap()
-                .count_of(&LibraryQueryCall::HitAlbumsPage("q".to_string(), 0, 50)),
+            mock.lock().unwrap().count_of(&hit_album_start("q")),
             1,
             "all requested windows load"
         );
@@ -1420,23 +1447,16 @@ mod tests {
         // evicted once the bound was exceeded.
         let _ = views.hit_album_row("q", 0);
         assert_eq!(
-            mock.lock()
-                .unwrap()
-                .count_of(&LibraryQueryCall::HitAlbumsPage("q".to_string(), 0, 50)),
+            mock.lock().unwrap().count_of(&hit_album_start("q")),
             2,
             "the oldest window was evicted once the bound was exceeded"
         );
 
         // The newest window remains cached.
-        let before = mock
-            .lock()
-            .unwrap()
-            .count_of(&LibraryQueryCall::HitAlbumsPage("q".to_string(), 400, 50));
+        let before = mock.lock().unwrap().count_of(&hit_album_after("q", 399));
         let _ = views.hit_album_row("q", 400);
         assert_eq!(
-            mock.lock()
-                .unwrap()
-                .count_of(&LibraryQueryCall::HitAlbumsPage("q".to_string(), 400, 50)),
+            mock.lock().unwrap().count_of(&hit_album_after("q", 399)),
             before,
             "the newest window remains cached"
         );
@@ -1466,9 +1486,7 @@ mod tests {
         );
 
         assert_eq!(
-            mock.lock()
-                .unwrap()
-                .count_of(&LibraryQueryCall::HitAlbumsPage("q".to_string(), 0, 50)),
+            mock.lock().unwrap().count_of(&hit_album_start("q")),
             1,
             "a generation bump drops the cached hit windows, so one read per frame"
         );
@@ -1576,18 +1594,11 @@ mod tests {
         assert!(views.hit_artist_row("q", 120).is_none());
 
         assert_eq!(
-            mock.lock()
-                .unwrap()
-                .count_of(&LibraryQueryCall::HitArtistsPage("q".to_string(), 0, 50)),
+            mock.lock().unwrap().count_of(&hit_artist_start("q")),
             1,
             "each window is read by one row read at the projection's window size"
         );
-        assert_eq!(
-            mock.lock()
-                .unwrap()
-                .count_of(&LibraryQueryCall::HitArtistsPage("q".to_string(), 50, 50)),
-            1
-        );
+        assert_eq!(mock.lock().unwrap().count_of(&hit_artist_after("q", 49)), 1);
     }
 
     #[test]
@@ -1603,18 +1614,14 @@ mod tests {
         let _ = views.hit_artist_row("qu", 0);
         let _ = views.hit_artist_row("q", 0);
         assert_eq!(
-            mock.lock()
-                .unwrap()
-                .count_of(&LibraryQueryCall::HitArtistsPage("q".to_string(), 0, 50)),
+            mock.lock().unwrap().count_of(&hit_artist_start("q")),
             2,
             "returning to a dropped query is a fresh read, not a cache hit: \
              a keystroke retarget clears the stale query's rows even at an \
              unchanged generation"
         );
         assert_eq!(
-            mock.lock()
-                .unwrap()
-                .count_of(&LibraryQueryCall::HitArtistsPage("qu".to_string(), 0, 50)),
+            mock.lock().unwrap().count_of(&hit_artist_start("qu")),
             1,
             "the intervening query is its own listing, read once"
         );
@@ -3154,10 +3161,10 @@ mod scan_service_tests {
         /// the query port.
         fn track_count(&self) -> usize {
             self.queries
-                .tracks_page(
+                .tracks_anchor_page(
                     riff_persistence::store::TrackListOrder::default(),
+                    riff_persistence::store::ListingWindow::Start,
                     0,
-                    usize::MAX,
                 )
                 .expect("page reads")
                 .total()
@@ -8263,23 +8270,10 @@ mod browse_row_seam_tests {
     /// `(offset, limit)` window — one entry per store read, with a listing's
     /// count read (which asks for zero rows) reported separately.
     fn browse_window_calls(mock: &Mutex<MockLibraryQueryStore>) -> Vec<(usize, usize)> {
-        mock.lock()
-            .unwrap()
-            .calls()
-            .into_iter()
-            .filter_map(|call| match call {
-                crate::mocks::LibraryQueryCall::ArtistsPage(_, o, l)
-                | crate::mocks::LibraryQueryCall::AlbumsPage(_, o, l)
-                | crate::mocks::LibraryQueryCall::GenresPage(_, o, l)
-                | crate::mocks::LibraryQueryCall::ArtistsInGenrePage(_, _, o, l)
-                | crate::mocks::LibraryQueryCall::ArtistAlbumsInGenrePage(_, _, _, o, l)
-                    if l > 0 =>
-                {
-                    Some((o, l))
-                }
-                _ => None,
-            })
-            .collect()
+        // The mock resolves both offset and anchor window reads to their
+        // `(offset, limit)` pair, so the seam-level window assertions hold
+        // identically after the browse listings moved to the anchor protocol.
+        mock.lock().unwrap().window_calls()
     }
 
     #[test]
@@ -8644,10 +8638,10 @@ mod browse_row_seam_tests {
             .calls()
             .into_iter()
             .filter_map(|call| match call {
-                crate::mocks::LibraryQueryCall::ArtistsInGenrePage(
+                crate::mocks::LibraryQueryCall::ArtistsInGenreAnchorPage(
                     genre,
                     SortDirection::Ascending,
-                    0,
+                    riff_persistence::store::ListingWindow::Start,
                     50,
                 ) => Some(genre),
                 _ => None,
@@ -8729,6 +8723,7 @@ mod windowed_list_projection_tests {
     use app::errors::StoreError;
     use app::projection::{BrowseList, BrowseProjectionKey, WindowedListProjection};
     use app::store::{SortDirection, StoreGeneration};
+    use riff_persistence::store::ListingWindow;
 
     /// The Artists root key with the given direction — the shape every
     /// paged browse read's query signature takes.
@@ -8739,15 +8734,50 @@ mod windowed_list_projection_tests {
         }
     }
 
-    /// A row reader that slices `rows` in window-size steps and counts every
-    /// read, so tests can tell "served from cache" from "hit the store".
-    fn slice_reader<'a>(
+    /// The rows of `rows` in the window a cursor anchor names, keyed by the
+    /// row's own value as its tiebreak identity: the rows after an anchor,
+    /// the rows before one in listing order, or the listing start, capped by
+    /// `limit`.
+    fn anchor_rows(rows: &[usize], window: &ListingWindow, limit: usize) -> Vec<usize> {
+        let (start, end) = match window {
+            ListingWindow::Start => (0, limit.min(rows.len())),
+            ListingWindow::After(anchor) => {
+                let start = anchor
+                    .id
+                    .parse::<usize>()
+                    .map_or(rows.len(), |position| position + 1);
+                (start, start.saturating_add(limit).min(rows.len()))
+            }
+            ListingWindow::Before(anchor) => {
+                let end = anchor.id.parse::<usize>().unwrap_or(rows.len());
+                (end.saturating_sub(limit), end)
+            }
+        };
+        rows[start..end].to_vec()
+    }
+
+    /// The identity-only key-page walk over `rows`: up to `limit` ordered
+    /// identities starting at `window`, never decoded rows.
+    fn walk_reader<'a>(
+        rows: &'a [usize],
+    ) -> impl FnMut(&ListingWindow, usize) -> Result<Vec<String>, StoreError> + 'a {
+        move |window, limit| {
+            Ok(anchor_rows(rows, window, limit)
+                .into_iter()
+                .map(|row| row.to_string())
+                .collect())
+        }
+    }
+
+    /// The anchored window fetch over `rows`, counting every fetch so tests
+    /// can tell "served from cache" from "hit the store".
+    fn fetch_reader<'a>(
         rows: &'a [usize],
         calls: &'a mut usize,
-    ) -> impl FnMut(usize, usize) -> Result<Vec<usize>, StoreError> + 'a {
-        move |offset, limit| {
+    ) -> impl FnMut(&ListingWindow, usize) -> Result<Vec<usize>, StoreError> + 'a {
+        move |window, limit| {
             *calls += 1;
-            Ok(rows.iter().skip(offset).take(limit).copied().collect())
+            Ok(anchor_rows(rows, window, limit))
         }
     }
 
@@ -8758,9 +8788,17 @@ mod windowed_list_projection_tests {
         calls: &mut usize,
         index: usize,
     ) -> Option<usize> {
-        let mut read = slice_reader(rows, calls);
+        let anchor_of = |row: &usize| row.to_string();
+        let mut walk = walk_reader(rows);
+        let mut fetch = fetch_reader(rows, calls);
         projection
-            .row(artists_key(SortDirection::Ascending), index, &mut read)
+            .row(
+                artists_key(SortDirection::Ascending),
+                index,
+                &anchor_of,
+                &mut walk,
+                &mut fetch,
+            )
             .expect("a row read over a healthy reader succeeds")
             .map(|row| *row)
     }
@@ -8848,9 +8886,17 @@ mod windowed_list_projection_tests {
         assert_eq!(calls, 9, "every distinct window was read once");
 
         {
-            let mut read = slice_reader(&rows, &mut calls);
+            let anchor_of = |row: &usize| row.to_string();
+            let mut walk = walk_reader(&rows);
+            let mut fetch = fetch_reader(&rows, &mut calls);
             projection
-                .row(artists_key(SortDirection::Ascending), 100, &mut read)
+                .row(
+                    artists_key(SortDirection::Ascending),
+                    100,
+                    &anchor_of,
+                    &mut walk,
+                    &mut fetch,
+                )
                 .expect("a still-cached row is served");
         }
         assert_eq!(calls, 9, "a cached window costs no store read");
@@ -8886,12 +8932,21 @@ mod windowed_list_projection_tests {
         // cache is left untouched, so the last good row is still answerable
         // through the fallback a caller takes.
         generation.bump();
-        let mut failing = |_: usize, _: usize| {
+        let anchor_of = |row: &usize| row.to_string();
+        let mut failing_walk =
+            |_: &ListingWindow, _: usize| Ok::<Vec<String>, StoreError>(Vec::new());
+        let mut failing = |_: &ListingWindow, _: usize| {
             Err::<Vec<usize>, StoreError>(StoreError::InvalidOperation("boom".to_string()))
         };
         assert!(
             projection
-                .row(artists_key(SortDirection::Ascending), 0, &mut failing)
+                .row(
+                    artists_key(SortDirection::Ascending),
+                    0,
+                    &anchor_of,
+                    &mut failing_walk,
+                    &mut failing,
+                )
                 .is_err(),
             "the failure propagates so the seam can log it"
         );
@@ -10049,11 +10104,11 @@ mod custom_list_projection_tests {
             mock.lock().unwrap().calls(),
             vec![
                 LibraryQueryCall::SmartPlaylistTree(id.clone()),
-                LibraryQueryCall::CustomSmartPlaylistPage(
+                LibraryQueryCall::CustomSmartPlaylistAnchorPage(
                     compiled.clone(),
                     TrackListOrder::TitleAsc,
                     Some("needle".to_string()),
-                    0,
+                    riff_persistence::store::ListingWindow::Start,
                     0,
                 ),
             ],
@@ -10268,12 +10323,16 @@ mod custom_list_projection_tests {
                 .expect("fresh")
                 .is_some()
         );
-        let tracks_page = LibraryQueryCall::TracksPage(TrackListOrder::PathAsc, 0, 50);
-        let custom_page = LibraryQueryCall::CustomSmartPlaylistPage(
+        let tracks_page = LibraryQueryCall::TracksAnchorPage(
+            TrackListOrder::PathAsc,
+            riff_persistence::store::ListingWindow::Start,
+            50,
+        );
+        let custom_page = LibraryQueryCall::CustomSmartPlaylistAnchorPage(
             compiled,
             TrackListOrder::PathAsc,
             None,
-            0,
+            riff_persistence::store::ListingWindow::Start,
             50,
         );
         assert_eq!(mock.lock().unwrap().count_of(&tracks_page), 1);
@@ -10646,11 +10705,11 @@ mod custom_list_projection_tests {
         );
         assert_eq!(
             mock.lock().unwrap().calls(),
-            vec![LibraryQueryCall::CustomSmartPlaylistPage(
+            vec![LibraryQueryCall::CustomSmartPlaylistAnchorPage(
                 compiled,
                 TrackListOrder::default(),
                 None,
-                0,
+                riff_persistence::store::ListingWindow::Start,
                 0,
             )],
             "one read for the total ALONE — limit 0, the count sentinel — \
@@ -10921,10 +10980,20 @@ mod fidelity_reads_tests {
         fn flagged_page(
             &self,
             analysis_version: u32,
-            offset: usize,
+            window: riff_persistence::store::ListingWindow,
             limit: usize,
         ) -> Result<Vec<FlaggedTrack>, StoreError> {
-            self.inner.flagged_page(analysis_version, offset, limit)
+            self.inner.flagged_page(analysis_version, window, limit)
+        }
+
+        fn flagged_keys_page(
+            &self,
+            analysis_version: u32,
+            window: riff_persistence::store::ListingWindow,
+            limit: usize,
+        ) -> Result<Vec<String>, StoreError> {
+            self.inner
+                .flagged_keys_page(analysis_version, window, limit)
         }
 
         fn fidelity_generation(&self) -> StoreGeneration {

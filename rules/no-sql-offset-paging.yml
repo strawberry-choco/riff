@@ -1,0 +1,50 @@
+# No SQL `OFFSET` paging in the Application Store: every paged listing reads
+# its windows by the keyset / cursor-anchor protocol (`.scratch/scan-orphan-and-
+# paging/spec.md`, "Keyset window protocol" and "Source guards"). `LIMIT ...
+# OFFSET ...` re-walks the prefix for every window, which made the Flagged
+# review walk quadratic; the ban is uniform and has NO ignore list or
+# exceptions.
+#
+# The match is the `OFFSET` keyword, case-insensitive, anywhere inside a string
+# literal or a raw string literal: plain SQL, raw SQL (`r#"..."#`), format-string
+# templates (`format!("... LIMIT ?1 OFFSET ?2")`) and multi-line SQL literals
+# are all caught. Comments and identifiers are never matched (they are not
+# string literals), so a comment mentioning `OFFSET` or an `offset_basis` /
+# `offset_of` / `let offset = 0` name is fine, and keyset SQL with only
+# `LIMIT ?` is fine.
+#
+# `\b` is a word boundary in ast-grep's Rust regex, so `offset_basis`, `offset_of`
+# and `offset_at` inside a literal do not count; `"LIMIT 10 OFFSET 5"`,
+# `"limit 10 offset 5"` and `"LIMIT ? OFFSET ?"` do. `(?i)` is case-insensitive
+# and `(?s)` lets the literal's own newlines stay in the match.
+#
+# Scope: the store SQL sources. Every store SQL literal lives under
+# `crates/riff-infra/src/store/` (sqlite, fidelity, rule_sql,
+# smart_playlist_tree, fingerprints, migrations, relocation, playback_library,
+# field_columns, mod); no store SQL lives elsewhere in the workspace.
+id: no-sql-offset-paging
+language: Rust
+severity: error
+message: no SQL OFFSET paging in the Application Store — use the keyset / anchor protocol (LIMIT ? only)
+note: |
+  `.scratch/scan-orphan-and-paging/spec.md`: every paged listing's window read
+  takes a cursor anchor and a limit instead of an offset. SQL `LIMIT ...
+  OFFSET ...` re-walks the prefix for every window, so it is banned in the
+  store's string and raw-string SQL literals, including `format!` templates.
+  Replace it with the keyset protocol: the window reads "after this anchor row"
+  or "before this anchor row" in the listing's own order, derived from the
+  anchor row's stored sort values (case-insensitive collation, direction
+  flips, coalesced years, null placement, and the unique tiebreak).
+files:
+  - "crates/riff-infra/src/store/**"
+rule:
+  any:
+    # a string literal containing the OFFSET keyword (plain SQL, format
+    # templates, and multi-line SQL literals alike)
+    - all:
+        - kind: string_literal
+        - regex: '(?is)\boffset\b'
+    # a raw string literal containing the OFFSET keyword, any # count
+    - all:
+        - kind: raw_string_literal
+        - regex: '(?is)\boffset\b'

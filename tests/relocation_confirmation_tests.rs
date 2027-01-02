@@ -591,7 +591,11 @@ fn confirming_relocation_rewrites_all_paths_updates_session_and_rebinds_watcher(
     assert_eq!(
         pending
             .store
-            .tracks_page(TrackListOrder::PathAsc, 0, 10)
+            .tracks_anchor_page(
+                TrackListOrder::PathAsc,
+                riff_persistence::store::ListingWindow::Start,
+                0,
+            )
             .unwrap()
             .total(),
         2,
@@ -907,7 +911,11 @@ fn assert_full_rewrite_committed(
     assert_eq!(
         pending
             .store
-            .tracks_page(TrackListOrder::PathAsc, 0, 10)
+            .tracks_anchor_page(
+                TrackListOrder::PathAsc,
+                riff_persistence::store::ListingWindow::Start,
+                0,
+            )
             .unwrap()
             .total(),
         2
@@ -1925,7 +1933,11 @@ fn scan_after_confirmed_relocation_finds_the_moved_track_without_duplicates() {
     assert_eq!(
         pending
             .store
-            .tracks_page(TrackListOrder::PathAsc, 0, 10)
+            .tracks_anchor_page(
+                TrackListOrder::PathAsc,
+                riff_persistence::store::ListingWindow::Start,
+                0,
+            )
             .unwrap()
             .total(),
         1,

@@ -354,9 +354,18 @@ impl FidelityStore for RecordingFidelityStore {
     fn flagged_page(
         &self,
         _analysis_version: u32,
-        _offset: usize,
+        _window: riff_persistence::store::ListingWindow,
         _limit: usize,
     ) -> Result<Vec<FlaggedTrack>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    fn flagged_keys_page(
+        &self,
+        _analysis_version: u32,
+        _window: riff_persistence::store::ListingWindow,
+        _limit: usize,
+    ) -> Result<Vec<String>, StoreError> {
         Ok(Vec::new())
     }
 

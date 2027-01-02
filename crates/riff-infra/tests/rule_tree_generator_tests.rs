@@ -40,6 +40,7 @@
 //! claims the fold changes an answer.
 
 use super::*;
+
 use crate::store_tests::rules_reference;
 use crate::store_tests::{
     all_of, any_of, assert_rule_membership, boundary, civil, days, millis, needle, number, rule,
@@ -47,6 +48,7 @@ use crate::store_tests::{
 };
 use riff_persistence::field_catalog::{self, ValueType, ValueWidget};
 use riff_persistence::rule::{CivilDateTime, Combine, Comparison, MatchableField, RuleValue};
+use riff_persistence::store::ListingWindow;
 use std::collections::BTreeSet;
 
 /// The generator's seed. Constant, so a failure replays: change it deliberately
@@ -771,7 +773,15 @@ fn test_generated_trees_page_one_ordered_answer_under_every_sort_and_needle() {
             Vec::with_capacity(PAGED_ORDERS.len());
 
         for order in PAGED_ORDERS {
-            let (whole, whole_total) = page_of(&store, &tree, order, None, 0, usize::MAX, &text);
+            let (whole, whole_total) = page_of(
+                &store,
+                &tree,
+                order,
+                None,
+                ListingWindow::Start,
+                usize::MAX,
+                &text,
+            );
             assert_eq!(
                 whole_total,
                 reference.len(),
@@ -794,11 +804,18 @@ fn test_generated_trees_page_one_ordered_answer_under_every_sort_and_needle() {
             let mut tiled = Vec::new();
             let mut offset = 0usize;
             while offset < whole.len() {
-                let (window, window_total) =
-                    page_of(&store, &tree, order, None, offset, PAGED_WINDOW, &text);
+                let (window, window_total) = page_of(
+                    &store,
+                    &tree,
+                    order,
+                    None,
+                    anchor_at(&whole, offset),
+                    PAGED_WINDOW,
+                    &text,
+                );
                 assert_eq!(
                     window_total, whole_total,
-                    "{text}: the total does not move with the offset ({order:?}, {offset})"
+                    "{text}: the total does not move with the anchor ({order:?}, {offset})"
                 );
                 assert_eq!(
                     window,
@@ -849,7 +866,7 @@ fn test_generated_trees_page_one_ordered_answer_under_every_sort_and_needle() {
                 &tree,
                 TrackListOrder::PathAsc,
                 Some(needle_text),
-                0,
+                ListingWindow::Start,
                 usize::MAX,
                 &text,
             );
@@ -869,7 +886,7 @@ fn test_generated_trees_page_one_ordered_answer_under_every_sort_and_needle() {
                     &tree,
                     TrackListOrder::PathAsc,
                     Some(needle_text),
-                    offset,
+                    anchor_at(&expected, offset),
                     2,
                     &text,
                 );
@@ -890,17 +907,30 @@ fn test_generated_trees_page_one_ordered_answer_under_every_sort_and_needle() {
     }
 }
 
-/// The seam, unwrapped: one page of a generated tree, as `(rows, total)`.
+/// The cursor that opens the window at `offset` of `listing`: the listing
+/// start for the first window, otherwise the row just before the window.
+fn anchor_at(listing: &[TrackId], offset: usize) -> ListingWindow {
+    if offset == 0 {
+        return ListingWindow::Start;
+    }
+    match listing.get(offset - 1).or_else(|| listing.last()) {
+        Some(id) => ListingWindow::after(id.0.clone()),
+        None => ListingWindow::Start,
+    }
+}
+
+/// The seam, unwrapped: one anchored page of a generated tree, as
+/// `(rows, total)`.
 fn page_of(
     store: &SqliteStore,
     tree: &RuleTree,
     order: TrackListOrder,
     needle_text: Option<&str>,
-    offset: usize,
+    window: ListingWindow,
     limit: usize,
     text: &str,
 ) -> (Vec<TrackId>, usize) {
-    match store.custom_smart_playlist_page(tree, order, needle_text, offset, limit) {
+    match store.custom_smart_playlist_anchor_page(tree, order, needle_text, window, limit) {
         Ok(page) => (
             page.rows().iter().map(|track| track.id.clone()).collect(),
             page.total(),
@@ -1138,8 +1168,13 @@ fn test_a_generated_tree_that_cannot_be_computed_reports_a_reason_not_an_empty_w
         };
         applied.insert(kind);
         let text = label("corrupted", CORRUPT_SEED, rounds, &broken);
-        let answer =
-            store.custom_smart_playlist_page(&broken, TrackListOrder::PathAsc, None, 0, 50);
+        let answer = store.custom_smart_playlist_anchor_page(
+            &broken,
+            TrackListOrder::PathAsc,
+            None,
+            ListingWindow::Start,
+            50,
+        );
         if kind.refuses() {
             let error = match answer {
                 Ok(page) => panic!(
@@ -1308,7 +1343,13 @@ fn test_the_box_level_fold_is_pinned_by_the_engine_depth_it_spends() {
     // never as an empty window.
     let past = chain(&simple, PINNED_DEEPEST_ANSWERABLE_BOX_CHAIN + 1);
     let error = store
-        .custom_smart_playlist_page(&past, TrackListOrder::PathAsc, None, 0, 50)
+        .custom_smart_playlist_anchor_page(
+            &past,
+            TrackListOrder::PathAsc,
+            None,
+            ListingWindow::Start,
+            50,
+        )
         .expect_err("one Box level past the measured parser ceiling is refused");
     let reason = error.to_string();
     assert!(

@@ -54,8 +54,8 @@ use riff_persistence::playlist::{Playlist, PlaylistId};
 use riff_persistence::store::{
     CustomSmartPlaylist, DEFAULT_LEFT_TOOL_ACTIVE, DEFAULT_LEFT_TOOL_ORDER,
     DEFAULT_RIGHT_TOOL_ACTIVE, FullScanSummary, LOST_GEMS_THRESHOLD, LibraryCounts,
-    LibraryMutationStore, LibraryPathKind, LibraryPathRecord, LibraryQueryStore, Page,
-    PlaylistEntry, PlaylistStore, RuleTree, ScalarSettings, Settings, SettingsStore,
+    LibraryMutationStore, LibraryPathKind, LibraryPathRecord, LibraryQueryStore, ListingWindow,
+    Page, PlaylistEntry, PlaylistStore, RuleTree, ScalarSettings, Settings, SettingsStore,
     SmartPlaylistTree, SortDirection, StoreChanged, StoreGeneration, StoreMigrations,
     TagEditCommit, TrackListOrder, VolumeIdentitySource, WatchState, library_path_id_for,
 };
@@ -71,7 +71,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::field_columns::{is_genre_set, picker_column};
 use super::migrations::embedded_migrations;
-use super::rule_sql::{self, Bound, Predicate};
+use super::rule_sql::{self, Predicate};
 use crate::filesystem::volumes::platform_default_policy;
 
 /// Location of the Application Store database file: `riff.sqlite3` in the
@@ -2328,9 +2328,16 @@ impl SqliteStore {
         Ok(written)
     }
 
-    /// Delete albums with no remaining tracks, then artists with no remaining
-    /// albums. Albums are deleted first so an artist's emptiness is judged
-    /// after its dead albums are gone. Must run inside an open transaction.
+    /// Delete every album with no remaining tracks, then every artist with no
+    /// remaining albums (whole-table `NOT EXISTS` deletes). Albums are deleted
+    /// first so an artist's emptiness is judged after its dead albums are gone.
+    /// Must run inside an open transaction.
+    ///
+    /// This is the **bulk-removal** sweep only (remove tracks, remove library
+    /// path, clear library). The per-batch scan and tag-edit paths use
+    /// [`Self::delete_orphaned_affected_parents`] instead, so a 10-track batch
+    /// never re-checks the whole collection; `rules/no-global-orphan-cleanup.yml`
+    /// keeps that separation in place.
     fn delete_orphaned_parents(conn: &Connection) -> rusqlite::Result<()> {
         conn.execute(
             "DELETE FROM albums WHERE NOT EXISTS (
@@ -2346,6 +2353,91 @@ impl SqliteStore {
              )",
             [],
         )?;
+        Ok(())
+    }
+
+    /// Delete only the **affected** albums left with no remaining tracks, then
+    /// only the artists that those albums belonged to when they have no
+    /// remaining album (after the deletions above, so an artist's emptiness is
+    /// judged with its dead albums already gone). Every delete is a keyed
+    /// lookup: an album by its `(album_artist, title)` primary key, a track by
+    /// the foreign-key index on `tracks(album_artist_key, album_title_key)`,
+    /// and an artist by its `name` primary key. Nothing here scans `albums` or
+    /// `artists` whole.
+    ///
+    /// A shared album or artist is never removed: its remaining track or
+    /// remaining album keeps the `NOT EXISTS` false. The scan-batch path
+    /// already unions the affected album keys with the previous stored keys
+    /// of the batch's tracks, and the tag-edit path does the same, so an album
+    /// or artist emptied by this batch is still in `keys`. Must run inside an
+    /// open transaction.
+    ///
+    /// The affected keys are deleted in **chunks** — one statement per chunk,
+    /// the album keys through a row-value `IN (VALUES (?,?), …)` over the
+    /// `(album_artist, title)` primary key and the artists through a `name IN
+    /// (…)` over the `artists.name` primary key — so a batch that touches many
+    /// albums costs one statement per chunk instead of one per key. The
+    /// row-value IN still plans as a `SEARCH` on the primary key (verified by
+    /// the EXPLAIN QUERY PLAN test), never a table scan.
+    fn delete_orphaned_affected_parents(
+        conn: &Connection,
+        keys: &HashSet<(String, String)>,
+    ) -> rusqlite::Result<()> {
+        const ALBUM_CHUNK: usize = 250;
+        const ARTIST_CHUNK: usize = 400;
+        let album_artists: HashSet<&str> = keys.iter().map(|(artist, _)| artist.as_str()).collect();
+        let album_keys: Vec<(&str, &str)> = keys
+            .iter()
+            .map(|(album_artist, album_title)| (album_artist.as_str(), album_title.as_str()))
+            .collect();
+        for chunk in album_keys.chunks(ALBUM_CHUNK) {
+            let mut placeholders = String::new();
+            for index in 0..chunk.len() {
+                if index > 0 {
+                    placeholders.push(',');
+                }
+                placeholders.push_str("(?,?)");
+            }
+            let sql = format!(
+                "DELETE FROM albums
+                 WHERE (album_artist, title) IN (VALUES {placeholders})
+                   AND NOT EXISTS (
+                     SELECT 1 FROM tracks
+                     WHERE tracks.album_artist_key = albums.album_artist
+                       AND tracks.album_title_key = albums.title
+                 )"
+            );
+            let mut stmt = conn.prepare_cached(&sql)?;
+            stmt.execute(rusqlite::params_from_iter(chunk.iter().flat_map(
+                |(album_artist, album_title)| {
+                    [
+                        rusqlite::types::Value::Text((*album_artist).to_owned()),
+                        rusqlite::types::Value::Text((*album_title).to_owned()),
+                    ]
+                },
+            )))?;
+        }
+        let artists: Vec<&str> = album_artists.into_iter().collect();
+        for chunk in artists.chunks(ARTIST_CHUNK) {
+            let mut placeholders = String::new();
+            for index in 0..chunk.len() {
+                if index > 0 {
+                    placeholders.push(',');
+                }
+                placeholders.push('?');
+            }
+            let sql = format!(
+                "DELETE FROM artists
+                 WHERE name IN ({placeholders})
+                   AND NOT EXISTS (SELECT 1 FROM albums WHERE albums.album_artist = artists.name)"
+            );
+            let mut stmt = conn.prepare_cached(&sql)?;
+            stmt.execute(rusqlite::params_from_iter(
+                chunk
+                    .iter()
+                    .map(|name| rusqlite::types::Value::Text((*name).to_owned())),
+            ))?;
+        }
         Ok(())
     }
 
@@ -2619,8 +2711,11 @@ impl SqliteStore {
     }
 
     /// Re-derive year/genre for every affected album from its first-added
-    /// remaining track, then drop albums left empty plus artists left without
-    /// albums so a track moving between albums cannot leave phantoms behind.
+    /// remaining track, then drop the affected albums left empty plus the
+    /// artists they belonged to that are left without albums, so a track
+    /// moving between albums cannot leave phantoms behind. Scoped to the
+    /// affected keys — the scan batch and the tag edit both pass the previous
+    /// stored keys unioned with the effective keys.
     fn refresh_albums_in_tx(
         conn: &Connection,
         keys: &HashSet<(String, String)>,
@@ -2649,7 +2744,7 @@ impl SqliteStore {
                 )?;
             }
         }
-        Self::delete_orphaned_parents(conn)
+        Self::delete_orphaned_affected_parents(conn, keys)
     }
 }
 
@@ -2744,6 +2839,58 @@ const TRACK_COLUMN_COUNT: usize = 23;
 /// and an empty one both aggregate into nothing — and it reads the same
 /// whether it opens a `WHERE` or joins an `AND`.
 const HAS_GENRE_SQL: &str = "genre IS NOT NULL AND genre != ''";
+
+/// One album's membership in a genre, mirroring `genre_contains` over the
+/// `;`-separated genre string of its member tracks: whitespace is stripped
+/// from both the stored segments and the target, and the wrapped delimiter
+/// match is exact per segment (no substring match across a delimiter). Used
+/// by the genre album drill-down's keyset window and key page alike, so the
+/// two can never disagree about which albums belong to the listing.
+fn genre_membership_sql(album_alias: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM tracks t \
+         WHERE t.album_artist_key = {album_alias}.album_artist \
+           AND t.album_title_key = {album_alias}.title \
+           AND t.genre IS NOT NULL AND t.genre != '' \
+           AND instr(';' || replace(replace(t.genre, ' ', ''), char(9), '') || ';', \
+                     ';' || replace(replace(?, ' ', ''), char(9), '') || ';') > 0)"
+    )
+}
+
+/// One keyset window over an already-materialized listing in listing order.
+///
+/// `identity` names a row's unique tiebreak identity (a genre name, an artist
+/// name): an `after` anchor slices the rows after that row, a `before` anchor
+/// the rows before it (returned in listing order, not reversed), and `Start`
+/// the listing's first rows, capped by `limit`. The materialized listings
+/// (the Genres root and a genre's artists) slice their rows in Rust rather
+/// than through SQL keyset predicates, so this is the one place their anchor
+/// windows are computed.
+fn anchor_window_over<T: Clone>(
+    rows: &[T],
+    window: &ListingWindow,
+    limit: usize,
+    identity: impl Fn(&T) -> String,
+) -> Vec<T> {
+    let (start, end) = match window {
+        ListingWindow::Start => (0, limit.min(rows.len())),
+        ListingWindow::After(anchor) => {
+            let start = rows
+                .iter()
+                .position(|row| identity(row) == anchor.id)
+                .map_or(rows.len(), |position| position + 1);
+            (start, start.saturating_add(limit).min(rows.len()))
+        }
+        ListingWindow::Before(anchor) => {
+            let end = rows
+                .iter()
+                .position(|row| identity(row) == anchor.id)
+                .unwrap_or(rows.len());
+            (end.saturating_sub(limit), end)
+        }
+    };
+    rows[start..end].to_vec()
+}
 
 /// An album's tracks come back in canonical album-track order: track number
 /// ascending with missing numbers first (the legacy `unwrap_or(0)` slot), then
@@ -2920,26 +3067,35 @@ impl LibraryQueryStore for SqliteStore {
         Ok(u32::try_from(stored).unwrap_or(u32::MAX))
     }
 
-    fn tracks_page(
+    fn tracks_anchor_page(
         &self,
         order: TrackListOrder,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Track>, StoreError> {
         self.read_page(|conn| {
             let total = Self::track_count_on(conn)?;
-            let rows = Self::tracks_window_on(conn, order, offset, limit)?;
+            let rows = Self::tracks_anchor_window_on(conn, order, &window, limit)?;
             Ok((total, rows))
         })
     }
 
-    fn tracks_window(
+    fn tracks_anchor_window(
         &self,
         order: TrackListOrder,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Track>, StoreError> {
-        self.read_window(|conn| Self::tracks_window_on(conn, order, offset, limit))
+        self.read_window(|conn| Self::tracks_anchor_window_on(conn, order, &window, limit))
+    }
+
+    fn tracks_keys_page(
+        &self,
+        order: TrackListOrder,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<TrackId>, StoreError> {
+        self.read_window(|conn| Self::tracks_keys_page_on(conn, order, &window, limit))
     }
 
     /// Every Track id, path-ascending — the canonical flat ordering
@@ -2970,53 +3126,87 @@ impl LibraryQueryStore for SqliteStore {
         .map_err(|e| op_error("failed to list ignored duplicate pairs", e))
     }
 
-    fn search_page(
+    fn search_anchor_page(
         &self,
         query: &str,
         order: TrackListOrder,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Track>, StoreError> {
         self.read_page(|conn| {
             let total = Self::search_count_on(conn, query)?;
-            let rows = Self::search_window_on(conn, query, order, offset, limit)?;
+            let rows = Self::search_anchor_window_on(conn, query, order, &window, limit)?;
             Ok((total, rows))
         })
     }
 
-    fn search_window(
+    fn search_anchor_window(
         &self,
         query: &str,
         order: TrackListOrder,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Track>, StoreError> {
-        self.read_window(|conn| Self::search_window_on(conn, query, order, offset, limit))
+        self.read_window(|conn| Self::search_anchor_window_on(conn, query, order, &window, limit))
+    }
+
+    fn search_keys_page(
+        &self,
+        query: &str,
+        order: TrackListOrder,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<TrackId>, StoreError> {
+        self.read_window(|conn| Self::search_keys_page_on(conn, query, order, &window, limit))
     }
 
     // --- Custom Smart Playlist reads (rule trees as SQL) ------------------
 
-    fn custom_smart_playlist_page(
+    fn custom_smart_playlist_anchor_page(
         &self,
         tree: &RuleTree,
         order: TrackListOrder,
         needle: Option<&str>,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Track>, StoreError> {
-        // Compiled **outside** the connection, on purpose. A tree this build
-        // cannot read — an unknown field id, an operator its field does not
-        // permit, an empty Box, a tree wider than the engine can bind — is
-        // refused by the compiler with its own reason before a single character
-        // of SQL is prepared, and never reaches a read that would have to
-        // explain the failure as a page. Nothing here chunks or splits a
-        // predicate to get under a ceiling either: half a predicate answers a
-        // different question than the one the listener wrote.
+        // Compiled outside the connection, like every Rule read: an unreadable
+        // tree is refused before any SQL is prepared.
         let predicate = rule_sql::compile(tree, needle)?;
         self.read_page(|conn| {
             let total = Self::rule_tree_count_on(conn, &predicate)?;
-            let rows = Self::rule_tree_window_on(conn, &predicate, order, offset, limit)?;
+            let rows = Self::rule_tree_anchor_window_on(conn, &predicate, order, &window, limit)?;
             Ok((total, rows))
+        })
+    }
+
+    fn custom_smart_playlist_anchor_window(
+        &self,
+        tree: &RuleTree,
+        order: TrackListOrder,
+        needle: Option<&str>,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<Track>, StoreError> {
+        // Compiled outside the connection, like every Rule read: an unreadable
+        // tree is refused before any SQL is prepared.
+        let predicate = rule_sql::compile(tree, needle)?;
+        self.read_window(|conn| {
+            Self::rule_tree_anchor_window_on(conn, &predicate, order, &window, limit)
+        })
+    }
+
+    fn custom_smart_playlist_keys_page(
+        &self,
+        tree: &RuleTree,
+        order: TrackListOrder,
+        needle: Option<&str>,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<TrackId>, StoreError> {
+        let predicate = rule_sql::compile(tree, needle)?;
+        self.read_window(|conn| {
+            Self::rule_tree_keys_page_on(conn, &predicate, order, &window, limit)
         })
     }
 
@@ -3337,48 +3527,66 @@ impl LibraryQueryStore for SqliteStore {
     // Sliced implementations: each read lands here behind its failing
     // store test (search-across-library-entity-columns issue 01).
 
-    fn hit_albums_page(
+    fn hit_albums_anchor_page(
         &self,
         query: &str,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Album>, StoreError> {
         self.read_page(|conn| {
             let total = Self::hit_albums_count_on(conn, query)?;
-            let rows = Self::hit_albums_window_on(conn, query, offset, limit)?;
+            let rows = Self::hit_albums_anchor_window_on(conn, query, &window, limit)?;
             Ok((total, rows))
         })
     }
 
-    fn hit_albums_window(
+    fn hit_albums_anchor_window(
         &self,
         query: &str,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Album>, StoreError> {
-        self.read_window(|conn| Self::hit_albums_window_on(conn, query, offset, limit))
+        self.read_window(|conn| Self::hit_albums_anchor_window_on(conn, query, &window, limit))
     }
 
-    fn hit_artists_page(
+    fn hit_albums_keys_page(
         &self,
         query: &str,
-        offset: usize,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError> {
+        self.read_window(|conn| Self::hit_albums_keys_page_on(conn, query, &window, limit))
+    }
+
+    fn hit_artists_anchor_page(
+        &self,
+        query: &str,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Artist>, StoreError> {
         self.read_page(|conn| {
             let total = Self::hit_artists_count_on(conn, query)?;
-            let rows = Self::hit_artists_window_on(conn, query, offset, limit)?;
+            let rows = Self::hit_artists_anchor_window_on(conn, query, &window, limit)?;
             Ok((total, rows))
         })
     }
 
-    fn hit_artists_window(
+    fn hit_artists_anchor_window(
         &self,
         query: &str,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Artist>, StoreError> {
-        self.read_window(|conn| Self::hit_artists_window_on(conn, query, offset, limit))
+        self.read_window(|conn| Self::hit_artists_anchor_window_on(conn, query, &window, limit))
+    }
+
+    fn hit_artists_keys_page(
+        &self,
+        query: &str,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError> {
+        self.read_window(|conn| Self::hit_artists_keys_page_on(conn, query, &window, limit))
     }
 
     fn album_hit_tracks(
@@ -3446,30 +3654,17 @@ impl LibraryQueryStore for SqliteStore {
         .map_err(|e| op_error("failed to check artist name hit", e))
     }
 
-    fn hit_albums_in_genre(
-        &self,
-        genre: &str,
-        query: &str,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<Album>, StoreError> {
+    fn hit_albums_in_genre(&self, genre: &str, query: &str) -> Result<Vec<Album>, StoreError> {
         self.with_connection(|conn| {
             let needle = query.to_lowercase();
             let mut albums = Self::genre_scoped_hit_albums(conn, genre, &needle)?;
-            albums = albums.into_iter().skip(offset).take(limit).collect();
             Self::attach_genre_hit_track_ids(conn, genre, &needle, &mut albums)?;
             Ok(albums)
         })
         .map_err(|e| op_error("failed to list hit albums in genre", e))
     }
 
-    fn hit_artists_in_genre(
-        &self,
-        genre: &str,
-        query: &str,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<Artist>, StoreError> {
+    fn hit_artists_in_genre(&self, genre: &str, query: &str) -> Result<Vec<Artist>, StoreError> {
         self.with_connection(|conn| {
             let needle = query.to_lowercase();
             // Group the genre-scoped hit albums by artist; the canonical
@@ -3486,8 +3681,6 @@ impl LibraryQueryStore for SqliteStore {
             names.sort();
             Ok(names
                 .into_iter()
-                .skip(offset)
-                .take(limit)
                 .map(|name| Artist {
                     albums: keys_by_artist.remove(&name).unwrap_or_default(),
                     name,
@@ -3554,133 +3747,199 @@ impl LibraryQueryStore for SqliteStore {
 
     // --- Paged browse reads (paginate-browse-columns) ----------------------
     //
-    // Bounded windows + authoritative totals for the browse columns and the
+    // Anchored windows + authoritative totals for the browse columns and the
     // genre drill-downs, ordered purely in SQL. The `direction` lands in the
-    // `ORDER BY` so page offsets stay aligned when the sort reverses.
+    // `ORDER BY` so a window stays aligned when the sort reverses.
 
-    fn artists_page(
+    fn artists_anchor_page(
         &self,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Artist>, StoreError> {
         self.read_page(|conn| {
             let total = Self::artists_count_on(conn)?;
-            let rows = Self::artists_window_on(conn, direction, offset, limit)?;
+            let rows = Self::artists_anchor_window_on(conn, direction, &window, limit)?;
             Ok((total, rows))
         })
     }
 
-    fn artists_window(
+    fn artists_anchor_window(
         &self,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Artist>, StoreError> {
-        self.read_window(|conn| Self::artists_window_on(conn, direction, offset, limit))
+        self.read_window(|conn| Self::artists_anchor_window_on(conn, direction, &window, limit))
     }
 
-    fn albums_page(
+    fn artists_keys_page(
         &self,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError> {
+        self.read_window(|conn| Self::artists_keys_page_on(conn, direction, &window, limit))
+    }
+
+    fn albums_anchor_page(
+        &self,
+        direction: SortDirection,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Album>, StoreError> {
         self.read_page(|conn| {
             let total = Self::albums_count_on(conn)?;
-            let rows = Self::albums_window_on(conn, direction, offset, limit)?;
+            let rows = Self::albums_anchor_window_on(conn, direction, &window, limit)?;
             Ok((total, rows))
         })
     }
 
-    fn albums_window(
+    fn albums_anchor_window(
         &self,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Album>, StoreError> {
-        self.read_window(|conn| Self::albums_window_on(conn, direction, offset, limit))
+        self.read_window(|conn| Self::albums_anchor_window_on(conn, direction, &window, limit))
     }
 
-    fn genres_page(
+    fn albums_keys_page(
         &self,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError> {
+        self.read_window(|conn| Self::albums_keys_page_on(conn, direction, &window, limit))
+    }
+
+    fn genres_anchor_page(
+        &self,
+        direction: SortDirection,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<GenreCount>, StoreError> {
         self.read_page(|conn| {
-            let mut entries = Self::genre_counts_on(conn)?;
-            if matches!(direction, SortDirection::Descending) {
-                entries.reverse();
-            }
+            let entries = Self::genres_listing_on(conn, direction)?;
             let total = entries.len();
-            let rows = entries.into_iter().skip(offset).take(limit).collect();
+            let rows = Self::genres_anchor_window_on(&entries, &window, limit);
             Ok((total, rows))
         })
     }
 
-    fn genres_window(
+    fn genres_anchor_window(
         &self,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<GenreCount>, StoreError> {
-        self.read_window(|conn| Self::genres_window_on(conn, direction, offset, limit))
+        self.read_window(|conn| {
+            let entries = Self::genres_listing_on(conn, direction)?;
+            Ok(Self::genres_anchor_window_on(&entries, &window, limit))
+        })
     }
 
-    fn artists_in_genre_page(
+    fn genres_keys_page(
+        &self,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError> {
+        self.read_window(|conn| {
+            let entries = Self::genres_listing_on(conn, direction)?;
+            Ok(Self::genres_keys_page_on(&entries, &window, limit))
+        })
+    }
+
+    fn artists_in_genre_anchor_page(
         &self,
         genre: &str,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Artist>, StoreError> {
         self.read_page(|conn| {
             let total = Self::artists_in_genre_count_on(conn, genre)?;
-            let rows = Self::artists_in_genre_window_on(conn, genre, direction, offset, limit)?;
+            let artists = Self::artists_in_genre_listing_on(conn, genre, direction)?;
+            let rows = Self::artists_in_genre_anchor_window_on(&artists, &window, limit);
             Ok((total, rows))
         })
     }
 
-    fn artists_in_genre_window(
+    fn artists_in_genre_anchor_window(
         &self,
         genre: &str,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Artist>, StoreError> {
         self.read_window(|conn| {
-            Self::artists_in_genre_window_on(conn, genre, direction, offset, limit)
+            let artists = Self::artists_in_genre_listing_on(conn, genre, direction)?;
+            Ok(Self::artists_in_genre_anchor_window_on(
+                &artists, &window, limit,
+            ))
         })
     }
 
-    fn artist_albums_in_genre_page(
+    fn artists_in_genre_keys_page(
+        &self,
+        genre: &str,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError> {
+        self.read_window(|conn| {
+            let artists = Self::artists_in_genre_listing_on(conn, genre, direction)?;
+            Ok(Self::artists_in_genre_keys_page_on(
+                &artists, &window, limit,
+            ))
+        })
+    }
+
+    fn artist_albums_in_genre_anchor_page(
         &self,
         artist: &str,
         genre: &str,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Album>, StoreError> {
         self.read_page(|conn| {
             let total = Self::artist_albums_in_genre_count_on(conn, artist, genre)?;
-            let rows = Self::artist_albums_in_genre_window_on(
-                conn, artist, genre, direction, offset, limit,
+            let rows = Self::artist_albums_in_genre_anchor_window_on(
+                conn, artist, genre, direction, &window, limit,
             )?;
             Ok((total, rows))
         })
     }
 
-    fn artist_albums_in_genre_window(
+    fn artist_albums_in_genre_anchor_window(
         &self,
         artist: &str,
         genre: &str,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Album>, StoreError> {
         self.read_window(|conn| {
-            Self::artist_albums_in_genre_window_on(conn, artist, genre, direction, offset, limit)
+            Self::artist_albums_in_genre_anchor_window_on(
+                conn, artist, genre, direction, &window, limit,
+            )
+        })
+    }
+
+    fn artist_albums_in_genre_keys_page(
+        &self,
+        artist: &str,
+        genre: &str,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError> {
+        self.read_window(|conn| {
+            Self::artist_albums_in_genre_keys_page_on(
+                conn, artist, genre, direction, &window, limit,
+            )
         })
     }
 
@@ -4235,26 +4494,32 @@ impl SqliteStore {
         .map(count_usize)
     }
 
-    /// One window on an already-held connection, in `order`'s `ORDER BY`. A
-    /// Listing Page calls this instead of a public method — the connection
-    /// lock is not reentrant.
-    fn tracks_window_on(
+    /// One keyset window of the flat listing on an already-held connection.
+    fn tracks_anchor_window_on(
         conn: &Connection,
         order: TrackListOrder,
-        offset: usize,
+        window: &ListingWindow,
         limit: usize,
     ) -> rusqlite::Result<Vec<Track>> {
-        let mut stmt = conn.prepare_cached(&format!(
-            "SELECT {TRACK_COLUMNS} FROM tracks ORDER BY {} LIMIT ?1 OFFSET ?2",
-            order.order_by()
-        ))?;
-        let rows = stmt.query_map(
-            rusqlite::params![
-                i64::try_from(limit).unwrap_or(i64::MAX),
-                i64::try_from(offset).unwrap_or(i64::MAX),
-            ],
-            track_from_row,
-        )?;
+        let (sql, params) = flat_keyset_sql(conn, order, window, limit, false)?;
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), track_from_row)?;
+        rows.collect()
+    }
+
+    /// One identity-only key page of the flat listing on an already-held
+    /// connection.
+    fn tracks_keys_page_on(
+        conn: &Connection,
+        order: TrackListOrder,
+        window: &ListingWindow,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<TrackId>> {
+        let (sql, params) = flat_keyset_sql(conn, order, window, limit, true)?;
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            row.get::<_, String>(0).map(TrackId)
+        })?;
         rows.collect()
     }
 
@@ -4303,7 +4568,7 @@ impl SqliteStore {
         read(&conn).map_err(|e| op_error("failed to read a listing window", e))
     }
 
-    /// Match count for [`Self::search_window_on`] on an already-held connection.
+    /// Match count for [`Self::search_anchor_window_on`] on an already-held connection.
     fn search_count_on(conn: &Connection, query: &str) -> rusqlite::Result<usize> {
         let needle = query.to_lowercase();
         conn.query_row(
@@ -4314,33 +4579,126 @@ impl SqliteStore {
         .map(count_usize)
     }
 
-    /// One search window on an already-held connection, in `order`'s
-    /// `ORDER BY`.
-    fn search_window_on(
+    /// The search predicate as a `WHERE`-ready fragment plus its bound value:
+    /// the literal-substring test over the derived lowercased `search_text`
+    /// column, applied **before** the keyset window so a page cuts its window
+    /// out of the filtered answer.
+    fn search_filter(query: &str) -> (&'static str, Vec<rusqlite::types::Value>) {
+        (
+            "instr(search_text, ?) > 0",
+            vec![rusqlite::types::Value::Text(query.to_lowercase())],
+        )
+    }
+
+    /// One keyset window of the search listing on an already-held connection.
+    fn search_anchor_window_on(
         conn: &Connection,
         query: &str,
         order: TrackListOrder,
-        offset: usize,
+        window: &ListingWindow,
         limit: usize,
     ) -> rusqlite::Result<Vec<Track>> {
-        let needle = query.to_lowercase();
-        let mut stmt = conn.prepare_cached(&format!(
-            "SELECT {TRACK_COLUMNS} FROM tracks
-             WHERE instr(search_text, ?1) > 0
-             ORDER BY {} LIMIT ?2 OFFSET ?3",
-            order.order_by()
-        ))?;
-        let rows = stmt.query_map(
-            rusqlite::params![
-                needle,
-                i64::try_from(limit).unwrap_or(i64::MAX),
-                i64::try_from(offset).unwrap_or(i64::MAX),
-            ],
-            track_from_row,
+        let (filter_sql, filter_params) = Self::search_filter(query);
+        let (sql, params) = keyset_sql(
+            conn,
+            order,
+            window,
+            limit,
+            false,
+            Some((filter_sql, filter_params)),
         )?;
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), track_from_row)?;
         rows.collect()
     }
 
+    /// One identity-only key page of the search listing on an already-held
+    /// connection.
+    fn search_keys_page_on(
+        conn: &Connection,
+        query: &str,
+        order: TrackListOrder,
+        window: &ListingWindow,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<TrackId>> {
+        let (filter_sql, filter_params) = Self::search_filter(query);
+        let (sql, params) = keyset_sql(
+            conn,
+            order,
+            window,
+            limit,
+            true,
+            Some((filter_sql, filter_params)),
+        )?;
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            row.get::<_, String>(0).map(TrackId)
+        })?;
+        rows.collect()
+    }
+
+    /// The compiled rule predicate's bound values as owned SQL values.
+    fn rule_filter(predicate: &Predicate) -> (&str, Vec<rusqlite::types::Value>) {
+        let params = predicate
+            .params
+            .iter()
+            .map(|bound| match bound {
+                rule_sql::Bound::Text(text) => rusqlite::types::Value::Text(text.clone()),
+                rule_sql::Bound::Integer(number) => rusqlite::types::Value::Integer(*number),
+            })
+            .collect();
+        (predicate.sql.as_str(), params)
+    }
+
+    /// One keyset window of the Tracks a compiled Rule predicate matches, on
+    /// an already-held connection. `prepare`d rather than `prepare_cached`:
+    /// the SQL text is as long as the listener's tree, so caching it by text
+    /// would keep one entry per distinct tree the listener ever opened.
+    fn rule_tree_anchor_window_on(
+        conn: &Connection,
+        predicate: &Predicate,
+        order: TrackListOrder,
+        window: &ListingWindow,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<Track>> {
+        let (filter_sql, filter_params) = Self::rule_filter(predicate);
+        let (sql, params) = keyset_sql(
+            conn,
+            order,
+            window,
+            limit,
+            false,
+            Some((filter_sql, filter_params)),
+        )?;
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), track_from_row)?;
+        rows.collect()
+    }
+
+    /// One identity-only key page of the Tracks a compiled Rule predicate
+    /// matches, on an already-held connection.
+    fn rule_tree_keys_page_on(
+        conn: &Connection,
+        predicate: &Predicate,
+        order: TrackListOrder,
+        window: &ListingWindow,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<TrackId>> {
+        let (filter_sql, filter_params) = Self::rule_filter(predicate);
+        let (sql, params) = keyset_sql(
+            conn,
+            order,
+            window,
+            limit,
+            true,
+            Some((filter_sql, filter_params)),
+        )?;
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            row.get::<_, String>(0).map(TrackId)
+        })?;
+        rows.collect()
+    }
     /// Total Tracks matching one compiled Rule predicate on an already-held
     /// connection — the counting half of a Custom Smart Playlist's Listing
     /// Page. `WHERE` is the whole of what the tree asked, combined with the
@@ -4353,43 +4711,6 @@ impl SqliteStore {
             |row| row.get::<_, i64>(0),
         )
         .map(count_usize)
-    }
-
-    /// One window of the Tracks a compiled Rule predicate matches, in `order`,
-    /// on an already-held connection.
-    ///
-    /// The statement is `prepare`d rather than `prepare_cached`, unlike every
-    /// other read here: this SQL text is derived from a listener's tree and is
-    /// as long as that tree, so caching it by text would keep one entry per
-    /// distinct tree the listener ever opened. The plan is cheap to rebuild at
-    /// this size, and a Custom Smart Playlist is opened by a person, not by a
-    /// frame loop.
-    fn rule_tree_window_on(
-        conn: &Connection,
-        predicate: &Predicate,
-        order: TrackListOrder,
-        offset: usize,
-        limit: usize,
-    ) -> rusqlite::Result<Vec<Track>> {
-        let bound = predicate.params.len();
-        let sql = format!(
-            "SELECT {TRACK_COLUMNS} FROM tracks
-             WHERE {}
-             ORDER BY {} LIMIT ?{} OFFSET ?{}",
-            predicate.sql,
-            order.order_by(),
-            bound + 1,
-            bound + 2
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(
-            rusqlite::params_from_iter(predicate.params.iter().cloned().chain([
-                Bound::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
-                Bound::Integer(i64::try_from(offset).unwrap_or(i64::MAX)),
-            ])),
-            track_from_row,
-        )?;
-        rows.collect()
     }
 
     /// Albums that hold `genre` and are hits for `needle`, in canonical
@@ -4518,7 +4839,7 @@ impl SqliteStore {
         Ok(())
     }
 
-    /// Total hit albums for [`Self::hit_albums_window_on`] semantics on an
+    /// Total hit albums for [`Self::hit_albums_anchor_window_on`] semantics on an
     /// already-held connection. A Listing Page calls this instead of
     /// `LibraryQueryStore::hit_albums_count`, which would take the
     /// non-reentrant connection lock a second time.
@@ -4532,67 +4853,8 @@ impl SqliteStore {
         .map(count_usize)
     }
 
-    /// One bounded window of hit albums on an already-held connection. A
-    /// Listing Page calls this instead of `LibraryQueryStore::hit_albums`.
-    fn hit_albums_window_on(
-        conn: &Connection,
-        query: &str,
-        offset: usize,
-        limit: usize,
-    ) -> rusqlite::Result<Vec<Album>> {
-        let needle = query.to_lowercase();
-        // One CTE pass: the window of hit albums LEFT JOINed to their hit
-        // tracks, so membership arrives in canonical per-album track order
-        // and a name-hit album with no matching track still appears. The
-        // hit predicate is the union of the album's own name match and a
-        // member-track match, both literal `instr` over the
-        // write-time-lowercased columns.
-        let mut stmt = conn.prepare_cached(&format!(
-            "WITH window AS (
-                SELECT a.album_artist, a.title, a.year, a.genre
-                FROM albums a
-                WHERE {ALBUM_HIT_SQL}
-                ORDER BY a.album_artist ASC, COALESCE(a.year, 0) DESC, a.title ASC
-                LIMIT ?2 OFFSET ?3
-             )
-             SELECT w.album_artist, w.title, w.year, w.genre,
-                    t.album_title_key, t.path
-             FROM window w
-             LEFT JOIN tracks t
-               ON t.album_artist_key = w.album_artist
-              AND t.album_title_key = w.title
-              AND instr(t.search_text, ?1) > 0
-             ORDER BY w.album_artist ASC, COALESCE(w.year, 0) DESC, w.title ASC,
-                      COALESCE(t.track_number, 0) ASC, t.path ASC",
-        ))?;
-        let rows = stmt.query_map(
-            rusqlite::params![
-                needle,
-                i64::try_from(limit).unwrap_or(i64::MAX),
-                i64::try_from(offset).unwrap_or(i64::MAX),
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(5)?,
-                ))
-            },
-        )?;
-        // The window is ordered canonically and the LEFT JOIN keeps one
-        // row per hit track, so consecutive album rows group naturally.
-        let mut albums: Vec<Album> = Vec::new();
-        for row in rows {
-            let (artist, title, year, genre, hit_path) = row?;
-            push_album_row(&mut albums, artist, title, year, genre, hit_path);
-        }
-        Ok(albums)
-    }
-
-    /// Total hit artists for [`Self::hit_artists_window_on`] semantics on an
-    /// already-held connection. A Listing Page calls this instead of
+    /// Total hit artists for [`Self::hit_artists_anchor_window_on`] semantics
+    /// on an already-held connection. A Listing Page calls this instead of
     /// `LibraryQueryStore::hit_artists_count`.
     fn hit_artists_count_on(conn: &Connection, query: &str) -> rusqlite::Result<usize> {
         let needle = query.to_lowercase();
@@ -4604,96 +4866,146 @@ impl SqliteStore {
         .map(count_usize)
     }
 
-    /// One bounded window of hit artists on an already-held connection. A
-    /// Listing Page calls this instead of `LibraryQueryStore::hit_artists`.
-    fn hit_artists_window_on(
+    // --- Keyset (anchor) reads of the browse and hit listings --------------
+    //
+    // The five listings share one keyset descriptor ([`BrowseKeyset`]) and one
+    // clause builder ([`browse_keyset_clause`]): the listing's own filter
+    // (the hit predicate, or the genre scope) is applied before the keyset
+    // window, the comparison mirrors the listing's `ORDER BY` from the anchor
+    // row's stored sort values, and a `before` window takes the nearest
+    // `limit` rows by the exact reversed order and wraps them back into
+    // listing order. Key pages return the identity only, never a decoded row.
+
+    /// The stored sort values of one Album anchor row, by its identity.
+    fn album_anchor_values_on(
         conn: &Connection,
-        query: &str,
-        offset: usize,
-        limit: usize,
-    ) -> rusqlite::Result<Vec<Artist>> {
-        let needle = query.to_lowercase();
-        // Window of hit artists (name match or any album hit) LEFT JOINed
-        // to their hit albums, so each artist's hit-album keys arrive in
-        // canonical browsing order and a name-hit artist whose albums are
-        // not themselves hits still appears with an empty key list.
-        let mut stmt = conn.prepare_cached(&format!(
-            "WITH window AS (
-                SELECT ar.name
-                FROM artists ar
-                WHERE {ARTIST_HIT_SQL}
-                ORDER BY ar.name ASC
-                LIMIT ?2 OFFSET ?3
-             )
-             SELECT w.name, a.title
-             FROM window w
-             LEFT JOIN albums a
-               ON a.album_artist = w.name
-              AND {ALBUM_HIT_SQL}
-             ORDER BY w.name ASC, COALESCE(a.year, 0) DESC, a.title ASC",
-        ))?;
-        let rows = stmt.query_map(
-            rusqlite::params![
-                needle,
-                i64::try_from(limit).unwrap_or(i64::MAX),
-                i64::try_from(offset).unwrap_or(i64::MAX),
-            ],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
-        )?;
-        // The window is ordered by artist and the LEFT JOIN keeps one row
-        // per hit album, so consecutive rows group naturally.
-        let mut artists: Vec<Artist> = Vec::new();
-        for row in rows {
-            let (name, hit_title) = row?;
-            push_artist_row(&mut artists, name, hit_title);
-        }
-        Ok(artists)
-    }
-
-    /// Total artists for [`Self::artists_window_on`] semantics on an
-    /// already-held connection. A Listing Page calls this instead of
-    /// `LibraryQueryStore::artists_count`, which would take the
-    /// non-reentrant connection lock a second time.
-    fn artists_count_on(conn: &Connection) -> rusqlite::Result<usize> {
-        conn.query_row("SELECT COUNT(*) FROM artists", [], |row| {
-            row.get::<_, i64>(0)
+        id: &str,
+    ) -> rusqlite::Result<Option<Vec<rusqlite::types::Value>>> {
+        use rusqlite::types::Value;
+        let Some((artist, title)) = riff_persistence::store::album_anchor_id_parts(id) else {
+            return Ok(None);
+        };
+        conn.prepare_cached(
+            "SELECT album_artist, COALESCE(year, 0), title FROM albums
+             WHERE album_artist = ?1 AND title = ?2",
+        )?
+        .query_row([artist, title], |row| {
+            Ok(vec![
+                Value::Text(row.get(0)?),
+                Value::Integer(row.get(1)?),
+                Value::Text(row.get(2)?),
+            ])
         })
-        .map(count_usize)
+        .optional()
     }
 
-    /// One bounded artist window on an already-held connection. A Listing
-    /// Page calls this instead of `LibraryQueryStore::artists_window`.
-    fn artists_window_on(
+    /// The stored sort values of one Album anchor row of the
+    /// artist-albums-in-genre drill-down, by its identity: the coalesced year
+    /// and the title (the artist is the drill-down's own scope).
+    fn album_genre_anchor_values_on(
+        conn: &Connection,
+        id: &str,
+    ) -> rusqlite::Result<Option<Vec<rusqlite::types::Value>>> {
+        use rusqlite::types::Value;
+        let Some((artist, title)) = riff_persistence::store::album_anchor_id_parts(id) else {
+            return Ok(None);
+        };
+        conn.prepare_cached(
+            "SELECT COALESCE(year, 0), title FROM albums
+             WHERE album_artist = ?1 AND title = ?2",
+        )?
+        .query_row([artist, title], |row| {
+            Ok(vec![Value::Integer(row.get(0)?), Value::Text(row.get(1)?)])
+        })
+        .optional()
+    }
+
+    /// The stored name of one Artist anchor row, by its identity.
+    fn artist_anchor_values_on(
+        conn: &Connection,
+        id: &str,
+    ) -> rusqlite::Result<Option<Vec<rusqlite::types::Value>>> {
+        conn.prepare_cached("SELECT name FROM artists WHERE name = ?1")?
+            .query_row([id], |row| {
+                Ok(vec![rusqlite::types::Value::Text(row.get(0)?)])
+            })
+            .optional()
+    }
+
+    /// The Artists root's keyset order for `direction`.
+    fn artists_keyset(direction: SortDirection) -> BrowseKeyset {
+        BrowseKeyset {
+            columns: vec![(
+                BrowseSortKey::Column("name"),
+                matches!(direction, SortDirection::Ascending),
+            )],
+        }
+    }
+
+    /// The Albums root's (and hit-albums') keyset order for `direction`: the
+    /// mixed browsing order — album artist ascending, coalesced year
+    /// descending, title ascending — and its exact reversal.
+    fn albums_keyset(direction: SortDirection) -> BrowseKeyset {
+        let ascending = matches!(direction, SortDirection::Ascending);
+        BrowseKeyset {
+            columns: vec![
+                (BrowseSortKey::Column("album_artist"), ascending),
+                (BrowseSortKey::CoalescedYear, !ascending),
+                (BrowseSortKey::Column("title"), ascending),
+            ],
+        }
+    }
+
+    /// The artist-albums-in-genre drill-down's keyset order for `direction`:
+    /// coalesced year descending, title ascending, and its exact reversal.
+    fn genre_albums_keyset(direction: SortDirection) -> BrowseKeyset {
+        let ascending = matches!(direction, SortDirection::Ascending);
+        BrowseKeyset {
+            columns: vec![
+                (BrowseSortKey::CoalescedYear, !ascending),
+                (BrowseSortKey::Column("title"), ascending),
+            ],
+        }
+    }
+
+    /// One keyset window of the Artists root on an already-held connection.
+    fn artists_anchor_window_on(
         conn: &Connection,
         direction: SortDirection,
-        offset: usize,
+        window: &ListingWindow,
         limit: usize,
     ) -> rusqlite::Result<Vec<Artist>> {
-        let name_order = match direction {
-            SortDirection::Ascending => "ASC",
-            SortDirection::Descending => "DESC",
+        let keyset = Self::artists_keyset(direction);
+        let ascending = matches!(direction, SortDirection::Ascending);
+        let order = if ascending { "ASC" } else { "DESC" };
+        let reverse = if ascending { "DESC" } else { "ASC" };
+        let anchor = match window {
+            ListingWindow::Start => None,
+            ListingWindow::After(a) | ListingWindow::Before(a) => {
+                Self::artist_anchor_values_on(conn, &a.id)?
+            }
+        };
+        let (where_sql, params) =
+            browse_keyset_clause(&keyset, "ar", anchor.as_deref(), window, limit, None);
+        let inner_order = if matches!(window, ListingWindow::Before(_)) {
+            reverse
+        } else {
+            order
         };
         let mut stmt = conn.prepare_cached(&format!(
             "WITH window AS (
-                SELECT name FROM artists
-                ORDER BY name {name_order}
-                LIMIT ?1 OFFSET ?2
+                SELECT ar.name FROM artists ar
+                WHERE {where_sql}
+                ORDER BY ar.name {inner_order} LIMIT ?
              )
              SELECT w.name, a.title
              FROM window w
              LEFT JOIN albums a ON a.album_artist = w.name
-             ORDER BY w.name {name_order}, COALESCE(a.year, 0) DESC, a.title ASC"
+             ORDER BY w.name {order}, COALESCE(a.year, 0) DESC, a.title ASC"
         ))?;
-        let rows = stmt.query_map(
-            rusqlite::params![
-                i64::try_from(limit).unwrap_or(i64::MAX),
-                i64::try_from(offset).unwrap_or(i64::MAX),
-            ],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
-        )?;
-        // The window is ordered by artist and the LEFT JOIN keeps one row
-        // per album, so consecutive rows group naturally into artists
-        // carrying their canonical album keys.
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
         let mut artists: Vec<Artist> = Vec::new();
         for row in rows {
             let (name, title) = row?;
@@ -4702,35 +5014,78 @@ impl SqliteStore {
         Ok(artists)
     }
 
-    /// Total albums for [`Self::albums_window_on`] semantics on an
-    /// already-held connection. A Listing Page calls this instead of
-    /// `LibraryQueryStore::albums_count`, which would take the
-    /// non-reentrant connection lock a second time.
-    fn albums_count_on(conn: &Connection) -> rusqlite::Result<usize> {
-        conn.query_row("SELECT COUNT(*) FROM albums", [], |row| {
-            row.get::<_, i64>(0)
-        })
-        .map(count_usize)
-    }
-
-    /// One bounded album window on an already-held connection. A Listing
-    /// Page calls this instead of `LibraryQueryStore::albums_window`.
-    fn albums_window_on(
+    /// One identity-only key page of the Artists root on an already-held
+    /// connection.
+    fn artists_keys_page_on(
         conn: &Connection,
         direction: SortDirection,
-        offset: usize,
+        window: &ListingWindow,
         limit: usize,
-    ) -> rusqlite::Result<Vec<Album>> {
-        let (artist_order, year_order, title_order) = match direction {
-            SortDirection::Ascending => ("ASC", "DESC", "ASC"),
-            SortDirection::Descending => ("DESC", "ASC", "DESC"),
+    ) -> rusqlite::Result<Vec<String>> {
+        let keyset = Self::artists_keyset(direction);
+        let ascending = matches!(direction, SortDirection::Ascending);
+        let order = if ascending { "ASC" } else { "DESC" };
+        let reverse = if ascending { "DESC" } else { "ASC" };
+        let anchor = match window {
+            ListingWindow::Start => None,
+            ListingWindow::After(a) | ListingWindow::Before(a) => {
+                Self::artist_anchor_values_on(conn, &a.id)?
+            }
+        };
+        let (where_sql, params) =
+            browse_keyset_clause(&keyset, "ar", anchor.as_deref(), window, limit, None);
+        let inner_order = if matches!(window, ListingWindow::Before(_)) {
+            reverse
+        } else {
+            order
         };
         let mut stmt = conn.prepare_cached(&format!(
             "WITH window AS (
-                SELECT album_artist, title, year, genre
-                FROM albums
-                ORDER BY album_artist {artist_order}, COALESCE(year, 0) {year_order}, title {title_order}
-                LIMIT ?1 OFFSET ?2
+                SELECT ar.name FROM artists ar
+                WHERE {where_sql}
+                ORDER BY ar.name {inner_order} LIMIT ?
+             )
+             SELECT w.name FROM window w ORDER BY w.name {order}"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            row.get::<_, String>(0)
+        })?;
+        rows.collect()
+    }
+
+    /// One keyset window of the Albums root on an already-held connection.
+    fn albums_anchor_window_on(
+        conn: &Connection,
+        direction: SortDirection,
+        window: &ListingWindow,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<Album>> {
+        let keyset = Self::albums_keyset(direction);
+        let ascending = matches!(direction, SortDirection::Ascending);
+        let (artist_order, year_order, title_order) = if ascending {
+            ("ASC", "DESC", "ASC")
+        } else {
+            ("DESC", "ASC", "DESC")
+        };
+        let anchor = match window {
+            ListingWindow::Start => None,
+            ListingWindow::After(a) | ListingWindow::Before(a) => {
+                Self::album_anchor_values_on(conn, &a.id)?
+            }
+        };
+        let (where_sql, params) =
+            browse_keyset_clause(&keyset, "a", anchor.as_deref(), window, limit, None);
+        let inner_order = if matches!(window, ListingWindow::Before(_)) {
+            keyset.reverse_order_by("a")
+        } else {
+            keyset.order_by("a")
+        };
+        let mut stmt = conn.prepare_cached(&format!(
+            "WITH window AS (
+                SELECT a.album_artist, a.title, a.year, a.genre
+                FROM albums a
+                WHERE {where_sql}
+                ORDER BY {inner_order} LIMIT ?
              )
              SELECT w.album_artist, w.title, w.year, w.genre,
                     t.album_title_key, t.path
@@ -4741,23 +5096,15 @@ impl SqliteStore {
              ORDER BY w.album_artist {artist_order}, COALESCE(w.year, 0) {year_order}, w.title {title_order},
                       COALESCE(t.track_number, 0) ASC, t.path ASC"
         ))?;
-        let rows = stmt.query_map(
-            rusqlite::params![
-                i64::try_from(limit).unwrap_or(i64::MAX),
-                i64::try_from(offset).unwrap_or(i64::MAX),
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(5)?,
-                ))
-            },
-        )?;
-        // The window is ordered canonically and the LEFT JOIN keeps one
-        // row per track, so consecutive rows group naturally per album.
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        })?;
         let mut albums: Vec<Album> = Vec::new();
         for row in rows {
             let (artist, title, year, genre, path) = row?;
@@ -4766,7 +5113,446 @@ impl SqliteStore {
         Ok(albums)
     }
 
-    /// Total genre entries for [`Self::genres_window_on`] semantics on an
+    /// One identity-only key page of the Albums root on an already-held
+    /// connection.
+    fn albums_keys_page_on(
+        conn: &Connection,
+        direction: SortDirection,
+        window: &ListingWindow,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<String>> {
+        let keyset = Self::albums_keyset(direction);
+        let ascending = matches!(direction, SortDirection::Ascending);
+        let (artist_order, year_order, title_order) = if ascending {
+            ("ASC", "DESC", "ASC")
+        } else {
+            ("DESC", "ASC", "DESC")
+        };
+        let anchor = match window {
+            ListingWindow::Start => None,
+            ListingWindow::After(a) | ListingWindow::Before(a) => {
+                Self::album_anchor_values_on(conn, &a.id)?
+            }
+        };
+        let (where_sql, params) =
+            browse_keyset_clause(&keyset, "a", anchor.as_deref(), window, limit, None);
+        let inner_order = if matches!(window, ListingWindow::Before(_)) {
+            keyset.reverse_order_by("a")
+        } else {
+            keyset.order_by("a")
+        };
+        let mut stmt = conn.prepare_cached(&format!(
+            "WITH window AS (
+                SELECT a.album_artist, a.title, a.year
+                FROM albums a
+                WHERE {where_sql}
+                ORDER BY {inner_order} LIMIT ?
+             )
+             SELECT w.album_artist, w.title FROM window w
+             ORDER BY w.album_artist {artist_order}, COALESCE(w.year, 0) {year_order}, w.title {title_order}"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            row.map(|(artist, title)| riff_persistence::store::album_anchor_id(&artist, &title))
+        })
+        .collect()
+    }
+
+    /// One keyset window of the hit-album listing on an already-held
+    /// connection.
+    fn hit_albums_anchor_window_on(
+        conn: &Connection,
+        query: &str,
+        window: &ListingWindow,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<Album>> {
+        let needle = query.to_lowercase();
+        let keyset = Self::albums_keyset(SortDirection::Ascending);
+        let anchor = match window {
+            ListingWindow::Start => None,
+            ListingWindow::After(a) | ListingWindow::Before(a) => {
+                Self::album_anchor_values_on(conn, &a.id)?
+            }
+        };
+        let (where_sql, params) = browse_keyset_clause(
+            &keyset,
+            "a",
+            anchor.as_deref(),
+            window,
+            limit,
+            Some((
+                ALBUM_HIT_SQL,
+                vec![rusqlite::types::Value::Text(needle.clone())],
+            )),
+        );
+        let inner_order = if matches!(window, ListingWindow::Before(_)) {
+            keyset.reverse_order_by("a")
+        } else {
+            keyset.order_by("a")
+        };
+        let mut stmt = conn.prepare_cached(&format!(
+            "WITH window AS (
+                SELECT a.album_artist, a.title, a.year, a.genre
+                FROM albums a
+                WHERE {where_sql}
+                ORDER BY {inner_order} LIMIT ?
+             )
+             SELECT w.album_artist, w.title, w.year, w.genre,
+                    t.album_title_key, t.path
+             FROM window w
+             LEFT JOIN tracks t
+               ON t.album_artist_key = w.album_artist
+              AND t.album_title_key = w.title
+              AND instr(t.search_text, ?1) > 0
+             ORDER BY w.album_artist ASC, COALESCE(w.year, 0) DESC, w.title ASC,
+                      COALESCE(t.track_number, 0) ASC, t.path ASC"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        })?;
+        let mut albums: Vec<Album> = Vec::new();
+        for row in rows {
+            let (artist, title, year, genre, path) = row?;
+            push_album_row(&mut albums, artist, title, year, genre, path);
+        }
+        Ok(albums)
+    }
+
+    /// One identity-only key page of the hit-album listing on an already-held
+    /// connection.
+    fn hit_albums_keys_page_on(
+        conn: &Connection,
+        query: &str,
+        window: &ListingWindow,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<String>> {
+        let needle = query.to_lowercase();
+        let keyset = Self::albums_keyset(SortDirection::Ascending);
+        let anchor = match window {
+            ListingWindow::Start => None,
+            ListingWindow::After(a) | ListingWindow::Before(a) => {
+                Self::album_anchor_values_on(conn, &a.id)?
+            }
+        };
+        let (where_sql, params) = browse_keyset_clause(
+            &keyset,
+            "a",
+            anchor.as_deref(),
+            window,
+            limit,
+            Some((ALBUM_HIT_SQL, vec![rusqlite::types::Value::Text(needle)])),
+        );
+        let inner_order = if matches!(window, ListingWindow::Before(_)) {
+            keyset.reverse_order_by("a")
+        } else {
+            keyset.order_by("a")
+        };
+        let mut stmt = conn.prepare_cached(&format!(
+            "WITH window AS (
+                SELECT a.album_artist, a.title, a.year
+                FROM albums a
+                WHERE {where_sql}
+                ORDER BY {inner_order} LIMIT ?
+             )
+             SELECT w.album_artist, w.title FROM window w
+             ORDER BY w.album_artist ASC, COALESCE(w.year, 0) DESC, w.title ASC"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            row.map(|(artist, title)| riff_persistence::store::album_anchor_id(&artist, &title))
+        })
+        .collect()
+    }
+
+    /// One keyset window of the hit-artist listing on an already-held
+    /// connection.
+    fn hit_artists_anchor_window_on(
+        conn: &Connection,
+        query: &str,
+        window: &ListingWindow,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<Artist>> {
+        let needle = query.to_lowercase();
+        let keyset = Self::artists_keyset(SortDirection::Ascending);
+        let anchor = match window {
+            ListingWindow::Start => None,
+            ListingWindow::After(a) | ListingWindow::Before(a) => {
+                Self::artist_anchor_values_on(conn, &a.id)?
+            }
+        };
+        let (where_sql, params) = browse_keyset_clause(
+            &keyset,
+            "ar",
+            anchor.as_deref(),
+            window,
+            limit,
+            Some((
+                ARTIST_HIT_SQL,
+                vec![rusqlite::types::Value::Text(needle.clone())],
+            )),
+        );
+        let inner_order = if matches!(window, ListingWindow::Before(_)) {
+            keyset.reverse_order_by("ar")
+        } else {
+            keyset.order_by("ar")
+        };
+        let mut stmt = conn.prepare_cached(&format!(
+            "WITH window AS (
+                SELECT ar.name FROM artists ar
+                WHERE {where_sql}
+                ORDER BY {inner_order} LIMIT ?
+             )
+             SELECT w.name, a.title
+             FROM window w
+             LEFT JOIN albums a
+               ON a.album_artist = w.name
+              AND {ALBUM_HIT_SQL}
+             ORDER BY w.name ASC, COALESCE(a.year, 0) DESC, a.title ASC"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
+        let mut artists: Vec<Artist> = Vec::new();
+        for row in rows {
+            let (name, title) = row?;
+            push_artist_row(&mut artists, name, title);
+        }
+        Ok(artists)
+    }
+
+    /// One identity-only key page of the hit-artist listing on an already-held
+    /// connection.
+    fn hit_artists_keys_page_on(
+        conn: &Connection,
+        query: &str,
+        window: &ListingWindow,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<String>> {
+        let needle = query.to_lowercase();
+        let keyset = Self::artists_keyset(SortDirection::Ascending);
+        let anchor = match window {
+            ListingWindow::Start => None,
+            ListingWindow::After(a) | ListingWindow::Before(a) => {
+                Self::artist_anchor_values_on(conn, &a.id)?
+            }
+        };
+        let (where_sql, params) = browse_keyset_clause(
+            &keyset,
+            "ar",
+            anchor.as_deref(),
+            window,
+            limit,
+            Some((ARTIST_HIT_SQL, vec![rusqlite::types::Value::Text(needle)])),
+        );
+        let inner_order = if matches!(window, ListingWindow::Before(_)) {
+            keyset.reverse_order_by("ar")
+        } else {
+            keyset.order_by("ar")
+        };
+        let mut stmt = conn.prepare_cached(&format!(
+            "WITH window AS (
+                SELECT ar.name FROM artists ar
+                WHERE {where_sql}
+                ORDER BY {inner_order} LIMIT ?
+             )
+             SELECT w.name FROM window w ORDER BY w.name ASC"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            row.get::<_, String>(0)
+        })?;
+        rows.collect()
+    }
+
+    /// One keyset window of the artist-albums-in-genre drill-down on an
+    /// already-held connection.
+    fn artist_albums_in_genre_anchor_window_on(
+        conn: &Connection,
+        artist: &str,
+        genre: &str,
+        direction: SortDirection,
+        window: &ListingWindow,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<Album>> {
+        let keyset = Self::genre_albums_keyset(direction);
+        let ascending = matches!(direction, SortDirection::Ascending);
+        let (year_order, title_order) = if ascending {
+            ("DESC", "ASC")
+        } else {
+            ("ASC", "DESC")
+        };
+        let anchor = match window {
+            ListingWindow::Start => None,
+            ListingWindow::After(a) | ListingWindow::Before(a) => {
+                Self::album_genre_anchor_values_on(conn, &a.id)?
+            }
+        };
+        let genre_filter = format!("a.album_artist = ? AND {}", genre_membership_sql("a"));
+        let (where_sql, params) = browse_keyset_clause(
+            &keyset,
+            "a",
+            anchor.as_deref(),
+            window,
+            limit,
+            Some((
+                genre_filter.as_str(),
+                vec![
+                    rusqlite::types::Value::Text(artist.to_owned()),
+                    rusqlite::types::Value::Text(genre.to_owned()),
+                ],
+            )),
+        );
+        let inner_order = if matches!(window, ListingWindow::Before(_)) {
+            keyset.reverse_order_by("a")
+        } else {
+            keyset.order_by("a")
+        };
+        let mut stmt = conn.prepare_cached(&format!(
+            "WITH window AS (
+                SELECT a.title, a.year, a.genre FROM albums a
+                WHERE {where_sql}
+                ORDER BY {inner_order} LIMIT ?
+             )
+             SELECT w.title, w.year, w.genre, t.album_title_key, t.path, t.genre
+             FROM window w
+             LEFT JOIN tracks t
+               ON t.album_artist_key = ?1
+              AND t.album_title_key = w.title
+             ORDER BY COALESCE(w.year, 0) {year_order}, w.title {title_order},
+                      COALESCE(t.track_number, 0) ASC, t.path ASC"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        })?;
+        let mut albums: Vec<Album> = Vec::new();
+        for row in rows {
+            let (title, year, album_genre, path, stored_genre) = row?;
+            if albums.last().is_some_and(|a: &Album| a.title == title) {
+                if let (Some(path), Some(stored_genre)) = (path, stored_genre)
+                    && genre_contains(&stored_genre, genre)
+                {
+                    albums
+                        .last_mut()
+                        .expect("just checked")
+                        .tracks
+                        .push(TrackId(path));
+                }
+            } else {
+                let mut album = Album {
+                    title,
+                    artist: artist.to_owned(),
+                    tracks: Vec::new(),
+                    year: year.and_then(|y| u32::try_from(y).ok()),
+                    genre: album_genre,
+                };
+                if let (Some(path), Some(stored_genre)) = (path, stored_genre)
+                    && genre_contains(&stored_genre, genre)
+                {
+                    album.tracks.push(TrackId(path));
+                }
+                albums.push(album);
+            }
+        }
+        Ok(albums)
+    }
+
+    /// One identity-only key page of the artist-albums-in-genre drill-down on
+    /// an already-held connection.
+    fn artist_albums_in_genre_keys_page_on(
+        conn: &Connection,
+        artist: &str,
+        genre: &str,
+        direction: SortDirection,
+        window: &ListingWindow,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<String>> {
+        let keyset = Self::genre_albums_keyset(direction);
+        let ascending = matches!(direction, SortDirection::Ascending);
+        let (year_order, title_order) = if ascending {
+            ("DESC", "ASC")
+        } else {
+            ("ASC", "DESC")
+        };
+        let anchor = match window {
+            ListingWindow::Start => None,
+            ListingWindow::After(a) | ListingWindow::Before(a) => {
+                Self::album_genre_anchor_values_on(conn, &a.id)?
+            }
+        };
+        let genre_filter = format!("a.album_artist = ? AND {}", genre_membership_sql("a"));
+        let (where_sql, params) = browse_keyset_clause(
+            &keyset,
+            "a",
+            anchor.as_deref(),
+            window,
+            limit,
+            Some((
+                genre_filter.as_str(),
+                vec![
+                    rusqlite::types::Value::Text(artist.to_owned()),
+                    rusqlite::types::Value::Text(genre.to_owned()),
+                ],
+            )),
+        );
+        let inner_order = if matches!(window, ListingWindow::Before(_)) {
+            keyset.reverse_order_by("a")
+        } else {
+            keyset.order_by("a")
+        };
+        let mut stmt = conn.prepare_cached(&format!(
+            "WITH window AS (
+                SELECT a.title, a.year FROM albums a
+                WHERE {where_sql}
+                ORDER BY {inner_order} LIMIT ?
+             )
+             SELECT w.title FROM window w
+             ORDER BY COALESCE(w.year, 0) {year_order}, w.title {title_order}"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            row.get::<_, String>(0)
+        })?;
+        rows.map(|row| row.map(|title| riff_persistence::store::album_anchor_id(artist, &title)))
+            .collect()
+    }
+
+    /// Total artists for [`Self::artists_anchor_window_on`] semantics on an
+    /// already-held connection. A Listing Page calls this instead of
+    /// `LibraryQueryStore::artists_count`, which would take the
+    /// non-reentrant connection lock a second time.
+    fn artists_count_on(conn: &Connection) -> rusqlite::Result<usize> {
+        conn.query_row("SELECT COUNT(*) FROM artists", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map(count_usize)
+    }
+
+    /// Total albums for [`Self::albums_anchor_window_on`] semantics on an
+    /// already-held connection. A Listing Page calls this instead of
+    /// `LibraryQueryStore::albums_count`, which would take the
+    /// non-reentrant connection lock a second time.
+    fn albums_count_on(conn: &Connection) -> rusqlite::Result<usize> {
+        conn.query_row("SELECT COUNT(*) FROM albums", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map(count_usize)
+    }
+
+    /// Total genre entries for [`Self::genres_listing_on`] semantics on an
     /// already-held connection. A Listing Page calls this instead of
     /// `LibraryQueryStore::genres_count`, which would take the
     /// non-reentrant connection lock a second time.
@@ -4778,26 +5564,44 @@ impl SqliteStore {
         sorted_genre_counts(rows)
     }
 
-    /// One bounded genre window on an already-held connection. A Listing
-    /// Page calls this instead of `LibraryQueryStore::genres_window`.
-    fn genres_window_on(
+    /// The Genres root's entries in the listing order for `direction`: the
+    /// entries split in Rust (exactly like `genre_counts`), and the direction
+    /// reversal is a Rust reorder of the pre-window entries.
+    fn genres_listing_on(
         conn: &Connection,
         direction: SortDirection,
-        offset: usize,
-        limit: usize,
     ) -> rusqlite::Result<Vec<GenreCount>> {
-        // The entries split in Rust (exactly like `genre_counts`); the
-        // window slices the sorted entries afterwards, so the direction
-        // reversal is a Rust reorder of the pre-window entries.
         let mut entries = Self::genre_counts_on(conn)?;
         match direction {
             SortDirection::Ascending => {}
             SortDirection::Descending => entries.reverse(),
         }
-        Ok(entries.into_iter().skip(offset).take(limit).collect())
+        Ok(entries)
     }
 
-    /// Total artists within `genre` for [`Self::artists_in_genre_window_on`]
+    /// One keyset window of the Genres root over its materialized listing.
+    fn genres_anchor_window_on(
+        entries: &[GenreCount],
+        window: &ListingWindow,
+        limit: usize,
+    ) -> Vec<GenreCount> {
+        anchor_window_over(entries, window, limit, |entry| entry.genre.clone())
+    }
+
+    /// One identity-only key page of the Genres root over its materialized
+    /// listing.
+    fn genres_keys_page_on(
+        entries: &[GenreCount],
+        window: &ListingWindow,
+        limit: usize,
+    ) -> Vec<String> {
+        Self::genres_anchor_window_on(entries, window, limit)
+            .into_iter()
+            .map(|entry| entry.genre)
+            .collect()
+    }
+
+    /// Total artists within `genre` for [`Self::artists_in_genre_anchor_window_on`]
     /// semantics on an already-held connection. A Listing Page calls this
     /// instead of `LibraryQueryStore::artists_in_genre_count`, which would
     /// take the non-reentrant connection lock a second time.
@@ -4820,19 +5624,15 @@ impl SqliteStore {
         Ok(artists.len())
     }
 
-    /// One bounded window of genre artists on an already-held connection. A
-    /// Listing Page calls this instead of
-    /// `LibraryQueryStore::artists_in_genre_window`.
-    fn artists_in_genre_window_on(
+    /// A genre's artists in the listing order for `direction`: the
+    /// genre-scoped (artist, album) membership splits in Rust like
+    /// `artists_in_genre`, and the direction reversal is a Rust reorder of
+    /// the name-ascending list.
+    fn artists_in_genre_listing_on(
         conn: &Connection,
         genre: &str,
         direction: SortDirection,
-        offset: usize,
-        limit: usize,
     ) -> rusqlite::Result<Vec<Artist>> {
-        // The genre-scoped (artist, album) membership splits in Rust like
-        // `artists_in_genre`; the window slices the name-ascending artists
-        // afterwards, so the direction reversal is a Rust reorder.
         let mut stmt = conn.prepare(&format!(
             "SELECT album_artist_key, album_title_key, genre
              FROM tracks
@@ -4863,8 +5663,6 @@ impl SqliteStore {
         }
         Ok(names
             .into_iter()
-            .skip(offset)
-            .take(limit)
             .map(|name| Artist {
                 albums: keys_by_artist.remove(&name).unwrap_or_default(),
                 name,
@@ -4872,8 +5670,30 @@ impl SqliteStore {
             .collect())
     }
 
+    /// One keyset window of a genre's artists over its materialized listing.
+    fn artists_in_genre_anchor_window_on(
+        artists: &[Artist],
+        window: &ListingWindow,
+        limit: usize,
+    ) -> Vec<Artist> {
+        anchor_window_over(artists, window, limit, |artist| artist.name.clone())
+    }
+
+    /// One identity-only key page of a genre's artists over its materialized
+    /// listing.
+    fn artists_in_genre_keys_page_on(
+        artists: &[Artist],
+        window: &ListingWindow,
+        limit: usize,
+    ) -> Vec<String> {
+        Self::artists_in_genre_anchor_window_on(artists, window, limit)
+            .into_iter()
+            .map(|artist| artist.name)
+            .collect()
+    }
+
     /// Total albums within `artist` and `genre` for
-    /// [`Self::artist_albums_in_genre_window_on`] semantics on an
+    /// [`Self::artist_albums_in_genre_anchor_window_on`] semantics on an
     /// already-held connection. A Listing Page calls this instead of
     /// `LibraryQueryStore::artist_albums_in_genre_count`, which would take
     /// the non-reentrant connection lock a second time.
@@ -4898,90 +5718,6 @@ impl SqliteStore {
             }
         }
         Ok(titles.len())
-    }
-
-    /// One bounded window of genre albums on an already-held connection. A
-    /// Listing Page calls this instead of
-    /// `LibraryQueryStore::artist_albums_in_genre_window`.
-    fn artist_albums_in_genre_window_on(
-        conn: &Connection,
-        artist: &str,
-        genre: &str,
-        direction: SortDirection,
-        offset: usize,
-        limit: usize,
-    ) -> rusqlite::Result<Vec<Album>> {
-        let (year_order, title_order) = match direction {
-            SortDirection::Ascending => ("DESC", "ASC"),
-            SortDirection::Descending => ("ASC", "DESC"),
-        };
-        let mut stmt = conn.prepare_cached(&format!(
-            "WITH window AS (
-                SELECT title, year, genre FROM albums
-                WHERE album_artist = ?1
-                ORDER BY COALESCE(year, 0) {year_order}, title {title_order}
-                LIMIT ?2 OFFSET ?3
-             )
-             SELECT w.title, w.year, w.genre, t.album_title_key, t.path, t.genre
-             FROM window w
-             LEFT JOIN tracks t
-               ON t.album_artist_key = ?1
-              AND t.album_title_key = w.title
-             ORDER BY COALESCE(w.year, 0) {year_order}, w.title {title_order},
-                      COALESCE(t.track_number, 0) ASC, t.path ASC"
-        ))?;
-        let rows = stmt.query_map(
-            rusqlite::params![
-                artist,
-                i64::try_from(limit).unwrap_or(i64::MAX),
-                i64::try_from(offset).unwrap_or(i64::MAX),
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<i64>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                ))
-            },
-        )?;
-        // The window is ordered canonically and the LEFT JOIN keeps one
-        // row per track, so consecutive rows group naturally per album.
-        // Only tracks whose own genre carries `genre` join an album's
-        // membership — a Metal track never lands in the Rock list.
-        let mut albums: Vec<Album> = Vec::new();
-        for row in rows {
-            let (title, year, album_genre, path, stored_genre) = row?;
-            if albums.last().is_some_and(|a: &Album| a.title == title) {
-                if let (Some(path), Some(stored_genre)) = (path, stored_genre)
-                    && genre_contains(&stored_genre, genre)
-                {
-                    albums
-                        .last_mut()
-                        .expect("just checked")
-                        .tracks
-                        .push(TrackId(path));
-                }
-            } else {
-                albums.push(Album {
-                    artist: artist.to_string(),
-                    title,
-                    year: narrow_u32(year),
-                    genre: album_genre,
-                    tracks: path
-                        .zip(stored_genre)
-                        .filter(|(_, stored)| genre_contains(stored, genre))
-                        .map(|(p, _)| vec![TrackId(p)])
-                        .unwrap_or_default(),
-                });
-            }
-        }
-        // Drop albums holding no matching track (the genre filter): the
-        // LEFT JOIN kept them for ordering, but without a genre-bearing
-        // member they have no row in the scoped list.
-        albums.retain(|album| !album.tracks.is_empty());
-        Ok(albums)
     }
 }
 
@@ -5388,6 +6124,520 @@ impl SettingsStore for SqliteStore {
             },
         )
     }
+}
+
+/// The stored sort values of one anchor row of the flat listing, read by its
+/// path. The keyset comparison is derived from these so it mirrors the
+/// order's `ORDER BY` exactly rather than guessing from a decoded row.
+#[derive(Debug, Clone)]
+struct TrackAnchorValues {
+    path: String,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    duration_nanos: Option<i64>,
+}
+
+/// One flat-listing order's keyset descriptor: the sort expression beside the
+/// unique `path` tiebreak, whether the order runs ascending, and the two
+/// `ORDER BY` clauses (the listing's own and its exact reversal for a
+/// `before` window's nearest-`limit` selection).
+struct FlatKeyset {
+    /// The primary sort expression, or `None` for the pure path orders.
+    key_expr: Option<&'static str>,
+    /// Whether the order runs ascending (both the key and the path tiebreak).
+    ascending: bool,
+    /// The listing's own `ORDER BY`.
+    order_by: &'static str,
+    /// The exact reversal of `order_by` — the `ORDER BY` a `before` window
+    /// uses to take the nearest `limit` rows before the anchor.
+    reverse_order_by: &'static str,
+}
+
+impl FlatKeyset {
+    fn of(order: TrackListOrder) -> Self {
+        match order {
+            TrackListOrder::PathAsc => Self {
+                key_expr: None,
+                ascending: true,
+                order_by: "path ASC",
+                reverse_order_by: "path DESC",
+            },
+            TrackListOrder::PathDesc => Self {
+                key_expr: None,
+                ascending: false,
+                order_by: "path DESC",
+                reverse_order_by: "path ASC",
+            },
+            TrackListOrder::TitleAsc => Self {
+                key_expr: Some("title COLLATE NOCASE"),
+                ascending: true,
+                order_by: "title COLLATE NOCASE ASC, path ASC",
+                reverse_order_by: "title COLLATE NOCASE DESC, path DESC",
+            },
+            TrackListOrder::TitleDesc => Self {
+                key_expr: Some("title COLLATE NOCASE"),
+                ascending: false,
+                order_by: "title COLLATE NOCASE DESC, path DESC",
+                reverse_order_by: "title COLLATE NOCASE ASC, path ASC",
+            },
+            TrackListOrder::ArtistAsc => Self {
+                key_expr: Some("artist COLLATE NOCASE"),
+                ascending: true,
+                order_by: "artist COLLATE NOCASE ASC, path ASC",
+                reverse_order_by: "artist COLLATE NOCASE DESC, path DESC",
+            },
+            TrackListOrder::ArtistDesc => Self {
+                key_expr: Some("artist COLLATE NOCASE"),
+                ascending: false,
+                order_by: "artist COLLATE NOCASE DESC, path DESC",
+                reverse_order_by: "artist COLLATE NOCASE ASC, path ASC",
+            },
+            TrackListOrder::AlbumAsc => Self {
+                key_expr: Some("album COLLATE NOCASE"),
+                ascending: true,
+                order_by: "album COLLATE NOCASE ASC, path ASC",
+                reverse_order_by: "album COLLATE NOCASE DESC, path DESC",
+            },
+            TrackListOrder::AlbumDesc => Self {
+                key_expr: Some("album COLLATE NOCASE"),
+                ascending: false,
+                order_by: "album COLLATE NOCASE DESC, path DESC",
+                reverse_order_by: "album COLLATE NOCASE ASC, path ASC",
+            },
+            TrackListOrder::DurationAsc => Self {
+                key_expr: Some("duration_nanos"),
+                ascending: true,
+                order_by: "duration_nanos ASC, path ASC",
+                reverse_order_by: "duration_nanos DESC, path DESC",
+            },
+            TrackListOrder::DurationDesc => Self {
+                key_expr: Some("duration_nanos"),
+                ascending: false,
+                order_by: "duration_nanos DESC, path DESC",
+                reverse_order_by: "duration_nanos ASC, path ASC",
+            },
+        }
+    }
+
+    /// The anchor value for this order's primary key, if the order has one.
+    fn key_value(&self, anchor: &TrackAnchorValues) -> Option<rusqlite::types::Value> {
+        use rusqlite::types::Value;
+        match self.key_expr? {
+            "title COLLATE NOCASE" => Some(anchor.title.clone().map_or(Value::Null, Value::Text)),
+            "artist COLLATE NOCASE" => Some(anchor.artist.clone().map_or(Value::Null, Value::Text)),
+            "album COLLATE NOCASE" => Some(anchor.album.clone().map_or(Value::Null, Value::Text)),
+            "duration_nanos" => Some(anchor.duration_nanos.map_or(Value::Null, Value::Integer)),
+            other => unreachable!("unknown flat keyset expression {other}"),
+        }
+    }
+}
+
+/// The inner subquery selection of a `before` **key page**: the order's sort
+/// key column beside `path`, so the outer `ORDER BY` can re-order the nearest
+/// `limit` rows into listing order. The outer query returns `path` alone, so
+/// no Track row is ever decoded.
+fn keyset_key_page_selection(keyset: &FlatKeyset) -> String {
+    match keyset.key_expr {
+        Some(key_expr) => format!("{key_expr}, path"),
+        None => "path".to_owned(),
+    }
+}
+
+/// One sort key of a browse or hit listing.
+#[derive(Debug, Clone, Copy)]
+enum BrowseSortKey {
+    /// A plain NOT NULL column of the listing's base table.
+    Column(&'static str),
+    /// The album's coalesced release year (`COALESCE(year, 0)`), never NULL.
+    CoalescedYear,
+}
+
+impl BrowseSortKey {
+    /// The SQL expression for `alias`'s column.
+    fn expr(self, alias: &str) -> String {
+        match self {
+            Self::Column(column) => format!("{alias}.{column}"),
+            Self::CoalescedYear => format!("COALESCE({alias}.year, 0)"),
+        }
+    }
+}
+
+/// The keyset order of a browse or hit listing: a lexicographic list of NOT
+/// NULL sort columns whose last column is the unique identity tiebreak. It
+/// mirrors the listing's existing `ORDER BY` exactly (the alias-prefixed
+/// expressions and their directions), so the anchor comparison cannot drift
+/// from the window's ordering.
+struct BrowseKeyset {
+    columns: Vec<(BrowseSortKey, bool)>,
+}
+
+impl BrowseKeyset {
+    /// The listing's own `ORDER BY` over `alias`.
+    fn order_by(&self, alias: &str) -> String {
+        self.columns
+            .iter()
+            .map(|(key, ascending)| {
+                format!(
+                    "{} {}",
+                    key.expr(alias),
+                    if *ascending { "ASC" } else { "DESC" }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The exact reversal of [`Self::order_by`]: the `ORDER BY` a `before`
+    /// window uses to take the nearest `limit` rows before the anchor.
+    fn reverse_order_by(&self, alias: &str) -> String {
+        self.columns
+            .iter()
+            .map(|(key, ascending)| {
+                format!(
+                    "{} {}",
+                    key.expr(alias),
+                    if *ascending { "DESC" } else { "ASC" }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The nested lexicographic comparison selecting the rows strictly after
+    /// (or before) the anchor tuple in the listing order. Every sort column is
+    /// NOT NULL, so the comparison is a plain `=` chain and a strict `>`/`<`
+    /// on each column advances past every tie on the identity tiebreak.
+    fn predicate(
+        &self,
+        anchor: &[rusqlite::types::Value],
+        alias: &str,
+        before: bool,
+    ) -> (String, Vec<rusqlite::types::Value>) {
+        use rusqlite::types::Value;
+        fn build(
+            columns: &[(BrowseSortKey, bool)],
+            anchor: &[Value],
+            alias: &str,
+            before: bool,
+            index: usize,
+            params: &mut Vec<Value>,
+        ) -> String {
+            use std::fmt::Write as _;
+            let Some((key, ascending)) = columns.get(index) else {
+                return String::new();
+            };
+            let expr = key.expr(alias);
+            let op = if *ascending ^ before { ">" } else { "<" };
+            let value = anchor[index].clone();
+            // Placeholder order in the SQL text: strict comparison, then (if
+            // there is a next column) equality, then the nested comparison.
+            let mut clause = format!("({expr} {op} ?");
+            params.push(value.clone());
+            if index + 1 < columns.len() {
+                params.push(value);
+                let inner = build(columns, anchor, alias, before, index + 1, params);
+                let _ = write!(clause, " OR ({expr} = ? AND {inner})");
+            }
+            clause.push(')');
+            clause
+        }
+        let mut params: Vec<Value> = Vec::new();
+        let predicate = build(&self.columns, anchor, alias, before, 0, &mut params);
+        (predicate, params)
+    }
+}
+
+/// One browse/hit listing's keyset clause: the `WHERE`-ready predicate (the
+/// listing's own filter AND the keyset comparison), its bound values in
+/// placeholder order, and the two `ORDER BY` clauses (the listing's own and
+/// its exact reversal). `anchor` is the anchor row's stored sort values in
+/// the keyset's column order, or `None` for a listing-start window.
+fn browse_keyset_clause(
+    keyset: &BrowseKeyset,
+    alias: &str,
+    anchor: Option<&[rusqlite::types::Value]>,
+    window: &ListingWindow,
+    limit: usize,
+    filter: Option<(&str, Vec<rusqlite::types::Value>)>,
+) -> (String, Vec<rusqlite::types::Value>) {
+    use rusqlite::types::Value;
+    let before = matches!(window, ListingWindow::Before(_));
+    let (keyset_sql, keyset_params) = match anchor {
+        None => ("1 = 1".to_owned(), Vec::new()),
+        Some(anchor) => keyset.predicate(anchor, alias, before),
+    };
+    let (where_sql, mut params) = match filter {
+        Some((filter_sql, filter_params)) => {
+            let mut combined = filter_params;
+            combined.extend(keyset_params);
+            (format!("({filter_sql}) AND ({keyset_sql})"), combined)
+        }
+        None => (keyset_sql, keyset_params),
+    };
+    params.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
+    (where_sql, params)
+}
+
+/// Build one flat-listing keyset statement and its bound parameters.
+///
+/// The anchor row's **stored** sort values drive the comparison, so it
+/// mirrors the order's `ORDER BY` exactly: a SQLite row-value comparison
+/// `(key, path) > (?k, ?p)` is NULL-safe and places NULLs first ascending /
+/// last descending, matching `ORDER BY` (the duration `NULL` and a missing
+/// title/artist/album), and its strict inequality advances past every tie on
+/// the path tiebreak. `after` takes the rows after the anchor in listing
+/// order; `before` takes the nearest `limit` rows before the anchor by
+/// selecting in the reversed order and re-ordering the result back into
+/// listing order.
+///
+/// `keys_only` selects the tiebreak identities (`path`) alone — a key page,
+/// never a decoded row.
+pub fn flat_keyset_sql(
+    conn: &Connection,
+    order: TrackListOrder,
+    window: &ListingWindow,
+    limit: usize,
+    keys_only: bool,
+) -> rusqlite::Result<(String, Vec<rusqlite::types::Value>)> {
+    keyset_sql(conn, order, window, limit, keys_only, None)
+}
+
+/// Returns the keyset **source** (the `tracks` table, or a `UNION ALL`
+/// subquery for the descending-travel non-NULL branch), the keyset `WHERE`
+/// predicate for a plain source (empty for a union source), and the source's
+/// bound values in placeholder order. The anchor's own stored key value picks
+/// the predicate shape: the common non-NULL anchor in ascending travel is a
+/// single index range (`key >= ? AND (key > ? OR path > ?)`), the descending
+/// travel pairs a non-NULL range with the NULL tail through `UNION ALL` (so
+/// both branches keep the index range), and a NULL anchor walks the NULL
+/// group (no range is possible there).
+fn keyset_source(
+    keyset: &FlatKeyset,
+    anchor: Option<&TrackAnchorValues>,
+    before: bool,
+    keys_only: bool,
+    filter: Option<(&str, Vec<rusqlite::types::Value>)>,
+) -> (String, String, Vec<rusqlite::types::Value>) {
+    use rusqlite::types::Value;
+
+    let union_selection = if keys_only {
+        keyset_key_page_selection(keyset)
+    } else {
+        TRACK_COLUMNS.to_owned()
+    };
+    let (filter_sql, filter_params) = match filter {
+        Some((filter_sql, filter_params)) => (filter_sql.to_owned(), filter_params),
+        None => (String::new(), Vec::new()),
+    };
+    let with_filter = |clause: &str| -> String {
+        if filter_sql.is_empty() {
+            clause.to_owned()
+        } else if clause.is_empty() {
+            format!("({filter_sql})")
+        } else {
+            format!("({filter_sql}) AND ({clause})")
+        }
+    };
+    // The filter is spliced into the keyset source: once for a plain branch,
+    // once per `UNION ALL` arm for the descending branch. A numbered filter
+    // (the Rule compiler's `?1..?N`) references the same numbers in both
+    // arms and binds once; a positional filter (the search predicate's `?`)
+    // consumes its value in each arm and binds once per arm.
+    let numbered = filter_sql.contains("?1");
+
+    let (union, predicate, mut params): (Option<String>, String, Vec<Value>) = match anchor {
+        None => (None, with_filter("1 = 1"), Vec::new()),
+        Some(anchor) => {
+            let path = Value::Text(anchor.path.clone());
+            match keyset.key_expr {
+                None => {
+                    let op = if keyset.ascending ^ before { ">" } else { "<" };
+                    (None, with_filter(&format!("path {op} ?")), vec![path])
+                }
+                Some(key_expr) => {
+                    let key = keyset
+                        .key_value(anchor)
+                        .expect("a keyed order yields its anchor value");
+                    let travelling_ascending = keyset.ascending ^ before;
+                    let anchor_null = matches!(key, Value::Null);
+                    match (travelling_ascending, anchor_null) {
+                        // Ascending travel, non-NULL anchor: NULLs sort
+                        // before every non-NULL row, so every row after
+                        // the anchor has a non-NULL key at or after it —
+                        // the `>=` term is the range seek.
+                        (true, false) => (
+                            None,
+                            with_filter(&format!(
+                                "{key_expr} >= ? AND ({key_expr} > ? OR path > ?)"
+                            )),
+                            vec![key.clone(), key, path],
+                        ),
+                        // Ascending travel, NULL anchor: the rest of the
+                        // NULL group (path > the anchor) followed by every
+                        // non-NULL row. No range is possible here.
+                        (true, true) => (
+                            None,
+                            with_filter(&format!("({key_expr} IS NOT NULL OR path > ?)")),
+                            vec![path],
+                        ),
+                        // Descending travel, non-NULL anchor: every
+                        // non-NULL row with a smaller key, or the same key
+                        // with a smaller path — plus every NULL-key row,
+                        // which sorts last in descending order. The range
+                        // and the NULL tail are two `SEARCH` branches
+                        // joined by `UNION ALL`.
+                        (false, false) => {
+                            let arm = with_filter(&format!(
+                                "{key_expr} <= ? AND ({key_expr} < ? OR path < ?)"
+                            ));
+                            let tail = with_filter(&format!("{key_expr} IS NULL"));
+                            let mut arm_params: Vec<Value> = Vec::new();
+                            arm_params.extend(filter_params.iter().cloned());
+                            arm_params.push(key.clone());
+                            arm_params.push(key);
+                            arm_params.push(path.clone());
+                            if !numbered {
+                                arm_params.extend(filter_params.iter().cloned());
+                            }
+                            (
+                                Some(format!(
+                                    "(SELECT {union_selection} FROM tracks WHERE {arm} \
+                                         UNION ALL \
+                                         SELECT {union_selection} FROM tracks WHERE {tail})"
+                                )),
+                                String::new(),
+                                arm_params,
+                            )
+                        }
+                        // Descending travel, NULL anchor: the NULL group
+                        // rows with a smaller path; the non-NULL rows sort
+                        // before the anchor and are excluded.
+                        (false, true) => (
+                            None,
+                            with_filter(&format!("({key_expr} IS NULL AND path < ?)")),
+                            vec![path],
+                        ),
+                    }
+                }
+            }
+        }
+    };
+    // The plain branches carry the filter's placeholders inside their own
+    // predicate, which follows the filter in the SQL text; the union branch
+    // already bound the filter once per arm.
+    if union.is_none() {
+        params.splice(0..0, filter_params.iter().cloned());
+    }
+
+    let source = union.unwrap_or_else(|| "tracks".to_owned());
+    (source, predicate, params)
+}
+
+/// Build one keyset statement over `tracks` with an optional extra filter
+/// predicate applied **before** the keyset window: `filter` is a `WHERE`-ready
+/// boolean expression (parenthesised as a whole) plus the values it binds, in
+/// placeholder order. The keyset comparison, the ORDER BY, the `before`
+/// reverse-limit-then-listing-order wrap, and the selection (`TRACK_COLUMNS`
+/// or just `path` for a key page) are the same one house every Track listing
+/// uses — the order descriptor and the comparison live here and nowhere else,
+/// so the flat, search and Custom Smart Playlist listings cannot drift.
+///
+/// The filter's placeholders precede the keyset's in the SQL text and in the
+/// returned parameter vector, and the limit is bound last.
+fn keyset_sql(
+    conn: &Connection,
+    order: TrackListOrder,
+    window: &ListingWindow,
+    limit: usize,
+    keys_only: bool,
+    filter: Option<(&str, Vec<rusqlite::types::Value>)>,
+) -> rusqlite::Result<(String, Vec<rusqlite::types::Value>)> {
+    use rusqlite::types::Value;
+
+    let keyset = FlatKeyset::of(order);
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let selection = if keys_only {
+        "path".to_owned()
+    } else {
+        TRACK_COLUMNS.to_owned()
+    };
+
+    let anchor = match window {
+        ListingWindow::Start => None,
+        ListingWindow::After(anchor) | ListingWindow::Before(anchor) => conn
+            .prepare_cached(
+                "SELECT path, title, artist, album, duration_nanos FROM tracks WHERE path = ?1",
+            )?
+            .query_row([&anchor.id], |row| {
+                Ok(TrackAnchorValues {
+                    path: row.get(0)?,
+                    title: row.get(1)?,
+                    artist: row.get(2)?,
+                    album: row.get(3)?,
+                    duration_nanos: row.get(4)?,
+                })
+            })
+            .optional()?,
+    };
+
+    // The comparison predicate: rows after (or before) the anchor row in the
+    // listing order. `before` reverses the operator so the selection is the
+    // rows before the anchor, then re-orders the result into listing order.
+    //
+    // The predicate is chosen from the anchor's own stored key value (see
+    // [`keyset_source`]): a SQLite range seek is built from a simple
+    // `key <op> ?` term, so the old single NULL-aware expression could never
+    // become a range and planned as `SCAN tracks USING COVERING INDEX`.
+    let before = matches!(window, ListingWindow::Before(_));
+    let (source, where_clause, mut params) =
+        keyset_source(&keyset, anchor.as_ref(), before, keys_only, filter);
+    let union_selection = if keys_only {
+        keyset_key_page_selection(&keyset)
+    } else {
+        TRACK_COLUMNS.to_owned()
+    };
+    params.push(Value::Integer(limit));
+
+    let where_sql = if where_clause.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {where_clause}")
+    };
+
+    // A key page always selects the sort key beside `path` in the inner
+    // query (its `ORDER BY` names the key column), and the outer `SELECT`
+    // narrows the result to `path` alone.
+    let sql = if before {
+        let inner = if keys_only {
+            keyset_key_page_selection(&keyset)
+        } else {
+            selection.clone()
+        };
+        let outer = if keys_only {
+            "path".to_owned()
+        } else {
+            "*".to_owned()
+        };
+        format!(
+            "SELECT {outer} FROM (SELECT {inner} FROM {source}{where_sql} \
+             ORDER BY {} LIMIT ?) ORDER BY {}",
+            keyset.reverse_order_by, keyset.order_by
+        )
+    } else if keys_only {
+        format!(
+            "SELECT path FROM (SELECT {union_selection} FROM {source}{where_sql} \
+             ORDER BY {} LIMIT ?)",
+            keyset.order_by
+        )
+    } else {
+        format!(
+            "SELECT {selection} FROM {source}{where_sql} ORDER BY {} LIMIT ?",
+            keyset.order_by
+        )
+    };
+
+    Ok((sql, params))
 }
 
 #[cfg(test)]

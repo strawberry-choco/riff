@@ -95,7 +95,7 @@ impl FlaggedListProjection {
 mod tests {
     use super::*;
     use crate::app::projection::windowed_list::{MAX_CACHED_WINDOWS, WINDOW_SIZE};
-    use crate::app::store::StoreError;
+    use crate::app::store::{ListingAnchor, ListingWindow, StoreError};
     use crate::domain::{Track, TrackId};
     use riff_persistence::fidelity::FidelityStatus;
     use riff_persistence::track::TrackMetadata;
@@ -133,6 +133,11 @@ mod tests {
     /// A fake flagged page source: `rows` window slices in path order, a
     /// count answer independent of the window length, load counters, and a
     /// failure knob.
+    ///
+    /// The fake implements the anchor protocol the real flagged listing
+    /// moved to: `walk` serves identity-only key pages (ordered paths, never
+    /// decoded rows) and `fetch` serves the decoded target window by anchor.
+    /// The two counters tell a cold jump's walk from its single window read.
     struct Fixture {
         projection: FlaggedListProjection,
         fidelity_generation: StoreGeneration,
@@ -140,6 +145,8 @@ mod tests {
         rows: Vec<FlaggedTrack>,
         total: usize,
         window_loads: usize,
+        walk_loads: usize,
+        walked_identities: usize,
         count_loads: usize,
         fail: bool,
     }
@@ -155,6 +162,8 @@ mod tests {
                 rows: tracks(rows),
                 total,
                 window_loads: 0,
+                walk_loads: 0,
+                walked_identities: 0,
                 count_loads: 0,
                 fail: false,
             }
@@ -166,26 +175,92 @@ mod tests {
             FlaggedProjectionKey::at(&self.library_generation)
         }
 
-        /// Row `index` through the projection, against the fake page
-        /// source, accumulating the fetch counter.
+        /// The tiebreak identity of one flagged row: its path.
+        fn anchor_of(row: &FlaggedTrack) -> String {
+            row.track.id.0.clone()
+        }
+
+        /// The rows of the window named by `window`, capped by `limit`, in
+        /// listing order — the fake `fetch`.
+        fn window_rows(
+            rows: &[FlaggedTrack],
+            window: &ListingWindow,
+            limit: usize,
+        ) -> Vec<FlaggedTrack> {
+            let (start, end) = Self::slice(rows, window, limit);
+            rows[start..end].to_vec()
+        }
+
+        /// The identity-only key page named by `window`, capped by `limit` —
+        /// the fake `walk`.
+        fn key_page(rows: &[FlaggedTrack], window: &ListingWindow, limit: usize) -> Vec<String> {
+            let (start, end) = Self::slice(rows, window, limit);
+            rows[start..end].iter().map(Self::anchor_of).collect()
+        }
+
+        /// The half-open slice of `rows` a keyset window names: the listing
+        /// start, the rows strictly after an anchor, or the rows strictly
+        /// before an anchor (returned in listing order, not reversed).
+        fn slice(rows: &[FlaggedTrack], window: &ListingWindow, limit: usize) -> (usize, usize) {
+            match window {
+                ListingWindow::Start => {
+                    let end = limit.min(rows.len());
+                    (0, end)
+                }
+                ListingWindow::After(ListingAnchor { id }) => {
+                    let start = rows
+                        .iter()
+                        .position(|row| row.track.id.0.as_str() > id.as_str())
+                        .unwrap_or(rows.len());
+                    let end = start.saturating_add(limit).min(rows.len());
+                    (start, end)
+                }
+                ListingWindow::Before(ListingAnchor { id }) => {
+                    let end = rows
+                        .iter()
+                        .position(|row| row.track.id.0.as_str() >= id.as_str())
+                        .unwrap_or(rows.len());
+                    let start = end.saturating_sub(limit);
+                    (start, end)
+                }
+            }
+        }
+
+        /// Row `index` through the projection, against the fake anchor page
+        /// source, accumulating the fetch and walk counters.
         fn row(&mut self, index: usize) -> Result<Option<Arc<FlaggedTrack>>, StoreError> {
             let key = self.key();
             let rows = self.rows.clone();
             let fail = self.fail;
-            let mut loads = 0usize;
-            let mut window = |offset: usize, limit: usize| {
-                loads += 1;
+            let mut window_loads = 0usize;
+            let mut walk_loads = 0usize;
+            let mut walked = 0usize;
+            let mut walk = |window: &ListingWindow, limit: usize| {
+                walk_loads += 1;
+                if fail {
+                    return Err(StoreError::InvalidOperation(
+                        "flagged key page boom".to_string(),
+                    ));
+                }
+                let page = Self::key_page(&rows, window, limit);
+                walked += page.len();
+                Ok(page)
+            };
+            let mut fetch = |window: &ListingWindow, limit: usize| {
+                window_loads += 1;
                 if fail {
                     return Err(StoreError::InvalidOperation(
                         "flagged page boom".to_string(),
                     ));
                 }
-                let start = offset.min(rows.len());
-                let end = start.saturating_add(limit).min(rows.len());
-                Ok(rows[start..end].to_vec())
+                Ok(Self::window_rows(&rows, window, limit))
             };
-            let result = self.projection.row(key, index, &mut window);
-            self.window_loads += loads;
+            let result = self
+                .projection
+                .row(key, index, &Self::anchor_of, &mut walk, &mut fetch);
+            self.window_loads += window_loads;
+            self.walk_loads += walk_loads;
+            self.walked_identities += walked;
             result
         }
 
@@ -390,5 +465,179 @@ mod tests {
             "the evicted window refetches"
         );
         assert!(f.cached_row(0).is_some());
+    }
+
+    #[test]
+    fn backward_scroll_reads_the_previous_window_before_the_first_held_row() {
+        // Three windows plus a tail: rows 0..157.
+        let rows = WINDOW_SIZE * 3 + 7;
+        let mut f = Fixture::new(rows, rows);
+
+        // Load the first window and the third window, skipping the second:
+        // the third window is a cold jump, so its previous window is not
+        // held.
+        let _ = f.row(0).expect("first window loads").expect("row 0 exists");
+        let _ = f
+            .row(2 * WINDOW_SIZE)
+            .expect("third window loads")
+            .expect("row exists");
+        assert_eq!(f.window_loads, 2, "two windows fetched so far");
+        assert!(f.walk_loads > 0, "the cold jump walked key pages");
+
+        // Scroll back up one window: it is not held, so the projection reads
+        // exactly one window `before` the first held row (the third window's
+        // first row) and returns the row at that index.
+        let row = f
+            .row(2 * WINDOW_SIZE - 1)
+            .expect("previous window loads")
+            .expect("row exists");
+        assert_eq!(
+            row.track.id.0,
+            format!("f:\\{:03}.flac", 2 * WINDOW_SIZE - 1),
+            "the row is the last row of the previous window"
+        );
+        assert_eq!(
+            f.window_loads, 3,
+            "one anchored `before` read fetches the previous window"
+        );
+        assert_eq!(
+            f.walk_loads, 1,
+            "a backward scroll never walks key pages — only the cold jump did"
+        );
+
+        // Rows inside the now-held previous window cost no store read.
+        let _ = f
+            .row(2 * WINDOW_SIZE - 2)
+            .expect("window loads")
+            .expect("row exists");
+        assert_eq!(f.window_loads, 3, "the previous window is held");
+    }
+
+    #[test]
+    fn a_cold_jump_walks_identity_only_key_pages_then_fetches_one_window() {
+        // A listing deep enough that jumping straight to a far window has no
+        // adjacent checkpoint.
+        let rows = WINDOW_SIZE * 12;
+        let mut f = Fixture::new(rows, rows);
+
+        // Load the first window so there is a known checkpoint to walk from.
+        let _ = f.row(0).expect("first window loads").expect("row 0 exists");
+        assert_eq!(f.window_loads, 1);
+        assert_eq!(f.walk_loads, 0);
+
+        // Cold jump to the tenth window: the walk must read key pages only,
+        // in bounded chunks, then fetch the one target window.
+        let target = 10 * WINDOW_SIZE;
+        let row = f.row(target).expect("cold jump loads").expect("row exists");
+        assert_eq!(row.track.id.0, format!("f:\\{target:03}.flac"));
+        assert_eq!(
+            f.window_loads, 2,
+            "the cold jump fetches exactly one target window"
+        );
+        assert!(
+            f.walk_loads > 1,
+            "the walked prefix is read in bounded key-page chunks, not one full decode"
+        );
+        // The walk starts after the held first window's last row (index
+        // WINDOW_SIZE - 1) and walks the rows between that checkpoint and the
+        // target window: exactly `target - WINDOW_SIZE` identities, read in
+        // bounded key pages of at most WALK_CHUNK.
+        let walked_prefix = target - WINDOW_SIZE;
+        assert_eq!(
+            f.walked_identities, walked_prefix,
+            "the walk counts exactly the rows between the checkpoint and the target"
+        );
+        assert_eq!(
+            f.walk_loads,
+            walked_prefix.div_ceil(crate::app::projection::windowed_list::WALK_CHUNK),
+            "the walk reads bounded key pages, never full-row window decode"
+        );
+    }
+
+    #[test]
+    fn checkpoint_reuse_makes_adjacent_windows_one_anchored_read() {
+        let rows = WINDOW_SIZE * 4;
+        let mut f = Fixture::new(rows, rows);
+
+        // Walk forward one window at a time: each next window is one anchored
+        // read after the previous window's last row, with no key-page walk.
+        let _ = f.row(0).expect("first window loads").expect("row 0 exists");
+        for window in 1..4 {
+            let _ = f
+                .row(window * WINDOW_SIZE)
+                .expect("window loads")
+                .expect("row exists");
+        }
+        assert_eq!(f.window_loads, 4, "four windows, one anchored read each");
+        assert_eq!(
+            f.walk_loads, 0,
+            "adjacent windows reuse checkpoints and never walk"
+        );
+    }
+
+    #[test]
+    fn a_fidelity_bump_drops_checkpoints_so_a_stale_anchor_is_never_used() {
+        let rows = WINDOW_SIZE * 4;
+        let mut f = Fixture::new(rows, rows);
+
+        let _ = f.row(0).expect("first window loads").expect("row 0 exists");
+        let _ = f
+            .row(WINDOW_SIZE)
+            .expect("second window loads")
+            .expect("row exists");
+        assert_eq!(f.window_loads, 2);
+        assert_eq!(f.walk_loads, 0);
+
+        // A committed Passport batch moves the fidelity generation: the held
+        // windows and their checkpoints are dropped together.
+        f.commit_fidelity();
+
+        // The next window is loaded again — it does not reuse a stale anchor.
+        let _ = f
+            .row(WINDOW_SIZE)
+            .expect("window reloads")
+            .expect("row exists");
+        assert_eq!(
+            f.window_loads, 3,
+            "the generation bump discarded the cached window and its checkpoint"
+        );
+    }
+
+    #[test]
+    fn a_library_epoch_change_drops_checkpoints_so_a_stale_anchor_is_never_used() {
+        let rows = WINDOW_SIZE * 4;
+        let mut f = Fixture::new(rows, rows);
+
+        let _ = f.row(0).expect("first window loads").expect("row 0 exists");
+        let _ = f
+            .row(WINDOW_SIZE)
+            .expect("second window loads")
+            .expect("row exists");
+        assert_eq!(f.window_loads, 2);
+
+        f.commit_library();
+
+        let _ = f
+            .row(WINDOW_SIZE)
+            .expect("window reloads")
+            .expect("row exists");
+        assert_eq!(
+            f.window_loads, 3,
+            "the key retarget discarded the cached window and its checkpoint"
+        );
+    }
+
+    #[test]
+    fn past_the_end_after_a_walk_returns_no_row() {
+        let rows = WINDOW_SIZE * 3;
+        let mut f = Fixture::new(rows, rows);
+
+        let _ = f.row(0).expect("first window loads").expect("row 0 exists");
+        assert!(
+            f.row(rows + WINDOW_SIZE)
+                .expect("past the end answers")
+                .is_none(),
+            "a jump past the listing end returns no row"
+        );
     }
 }

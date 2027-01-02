@@ -231,7 +231,11 @@ fn unavailable_removable_root_keeps_tracks_visible_and_gates_scan_and_passes() {
     // The Track stays visible and cataloged while its volume is absent.
     assert_eq!(
         store
-            .tracks_page(TrackListOrder::PathAsc, 0, 10)
+            .tracks_anchor_page(
+                TrackListOrder::PathAsc,
+                riff_persistence::store::ListingWindow::Start,
+                0,
+            )
             .unwrap()
             .total(),
         1
@@ -243,7 +247,12 @@ fn unavailable_removable_root_keeps_tracks_visible_and_gates_scan_and_passes() {
     assert_eq!(store.folder_track_count(Path::new(OLD_ROOT)).unwrap(), 1);
     assert_eq!(
         store
-            .search_page("offline", TrackListOrder::PathAsc, 0, 10)
+            .search_anchor_page(
+                "offline",
+                TrackListOrder::PathAsc,
+                riff_persistence::store::ListingWindow::Start,
+                0,
+            )
             .unwrap()
             .total(),
         1,
@@ -291,7 +300,11 @@ fn unavailable_removable_root_keeps_tracks_visible_and_gates_scan_and_passes() {
     assert_eq!(walk_calls.lock().unwrap().len(), 0, "no walk ran");
     assert_eq!(
         store
-            .tracks_page(TrackListOrder::PathAsc, 0, 10)
+            .tracks_anchor_page(
+                TrackListOrder::PathAsc,
+                riff_persistence::store::ListingWindow::Start,
+                0,
+            )
             .unwrap()
             .total(),
         1,
@@ -604,7 +617,11 @@ fn scan_after_confirmed_relocation_uses_freshness_and_creates_no_duplicate_rows(
     );
     assert_eq!(
         store
-            .tracks_page(TrackListOrder::PathAsc, 0, 10)
+            .tracks_anchor_page(
+                TrackListOrder::PathAsc,
+                riff_persistence::store::ListingWindow::Start,
+                0,
+            )
             .unwrap()
             .total(),
         1,

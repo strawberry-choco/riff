@@ -1225,8 +1225,8 @@ pub struct LibraryCounts {
 }
 
 /// The explicit A–Z / Z–A direction of a store listing read. Paged browse
-/// reads take this so the direction lands in the query's `ORDER BY`: page
-/// offsets stay aligned when the sort reverses, and `Descending` is exact
+/// reads take this so the direction lands in the query's `ORDER BY`: windows
+/// stay aligned when the sort reverses, and `Descending` is exact
 /// descending SQL order rather than an in-memory reversal of an ascending
 /// copy (paginate-browse-columns spec, user story 15).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1238,15 +1238,15 @@ pub enum SortDirection {
 }
 
 /// The explicit order of a flat track-listing read
-/// ([`LibraryQueryStore::tracks_page`] / [`LibraryQueryStore::search_page`]):
-/// the canonical path order and its reversal, a title, artist, album or
-/// duration order, each ascending and descending. The order lands in the
-/// query's `ORDER BY` — page offsets stay aligned when it changes, and no
-/// in-memory copy of a window is ever reversed (the same contract
-/// [`SortDirection`] gives the browse reads).
+/// ([`LibraryQueryStore::tracks_anchor_page`] /
+/// [`LibraryQueryStore::search_anchor_page`]): the canonical path order and
+/// its reversal, a title, artist, album or duration order, each ascending and
+/// descending. The order lands in the query's `ORDER BY` — windows stay
+/// aligned when it changes, and no in-memory copy of a window is ever reversed
+/// (the same contract [`SortDirection`] gives the browse reads).
 ///
 /// Every order ends in the path, which is unique, so each is total: two
-/// windows cut at different offsets can never show the same row twice. The
+/// windows cut at different cursors can never show the same row twice. The
 /// descending order is its ascending twin with every key reversed — the
 /// exact reversal the store's paging contract is pinned against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -1338,6 +1338,98 @@ impl<T> Page<T> {
     #[must_use]
     pub fn into_rows(self) -> Vec<T> {
         self.rows
+    }
+}
+
+/// One anchor row a keyset window read resumes from, named by the listing's
+/// unique tiebreak identity — the column the listing's `ORDER BY` ends on
+/// (a Track path for the track listings, a flagged row's path for the review
+/// list, an album/artist identity for the browse columns).
+///
+/// The anchor row is the boundary row the caller already holds from a cached
+/// window. The store adapter derives the keyset comparison from the anchor
+/// row's **stored** sort values, so the SQL ordering semantics live in one
+/// place and a cursor cannot drift from the listing's `ORDER BY`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ListingAnchor {
+    /// The listing's unique tiebreak identity: the anchor row's last
+    /// `ORDER BY` column.
+    pub id: String,
+}
+
+impl ListingAnchor {
+    /// An anchor naming the row whose tiebreak identity is `id`.
+    #[must_use]
+    pub fn new(id: impl Into<String>) -> Self {
+        Self { id: id.into() }
+    }
+
+    /// The anchor naming the row with `id`.
+    #[must_use]
+    pub fn from_id(id: &str) -> Self {
+        Self::new(id.to_owned())
+    }
+}
+
+/// The unique identity of one Album row for a keyset anchor or key page: its
+/// `(album_artist, title)` primary key, joined by a unit separator that a tag
+/// cannot carry. An Album's `ORDER BY` tiebreak is its title beside the album
+/// artist, so the identity is what the adapter looks the anchor row up by.
+///
+/// [`album_anchor_id_parts`] splits it back; an id that does not split is not
+/// a known album identity.
+#[must_use]
+pub fn album_anchor_id(album_artist: &str, title: &str) -> String {
+    format!("{album_artist}\u{1f}{title}")
+}
+
+/// The `(album_artist, title)` an [`album_anchor_id`] names, or `None` when
+/// `id` is not an album identity.
+#[must_use]
+pub fn album_anchor_id_parts(id: &str) -> Option<(&str, &str)> {
+    id.split_once('\u{1f}')
+}
+
+/// Where a keyset window read starts: the start of the listing, a row to read
+/// after, or a row to read before.
+///
+/// * [`Self::Start`] is the listing's first row (the count read asks for the
+///   start with limit zero).
+/// * [`Self::After`] serves the next window: the rows that come strictly
+///   after the anchor row in listing order.
+/// * [`Self::Before`] serves the previous window: the rows that come strictly
+///   before the anchor row, returned **in listing order** (ascending within
+///   the window, not reversed), so a caller can render them the same way it
+///   renders a forward window.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ListingWindow {
+    /// The listing's first row.
+    Start,
+    /// The rows strictly after `anchor` in listing order.
+    After(ListingAnchor),
+    /// The rows strictly before `anchor`, returned in listing order.
+    Before(ListingAnchor),
+}
+
+impl ListingWindow {
+    /// The window that starts at the listing's first row.
+    #[must_use]
+    pub fn start() -> Self {
+        Self::Start
+    }
+
+    /// The window of rows strictly after the row whose tiebreak identity is
+    /// `id`.
+    #[must_use]
+    pub fn after(id: impl Into<String>) -> Self {
+        Self::After(ListingAnchor::new(id))
+    }
+
+    /// The window of rows strictly before the row whose tiebreak identity is
+    /// `id`, in listing order.
+    #[must_use]
+    pub fn before(id: impl Into<String>) -> Self {
+        Self::Before(ListingAnchor::new(id))
     }
 }
 
@@ -1464,9 +1556,10 @@ impl RuleTree {
 /// Two obligations are part of this interface. A page read must compose
 /// private connection-level helpers and never call back through a public
 /// method on this trait — the connection lock is not reentrant, so a nested
-/// call deadlocks. And a page read takes an offset, never a window length it
-/// invents: how many rows a surface displays belongs to that surface's Scroll
-/// Memory, so the store must not guess at pagination.
+/// call deadlocks. And a page read takes its cursor anchor and limit from the
+/// caller, never a window length it invents: how many rows a surface displays
+/// belongs to that surface's Scroll Memory, so the store must not guess at
+/// pagination.
 ///
 /// [`Self::folder_track_count`] is deliberately not a page read. It counts an
 /// unbounded list that the listing already materialises, so it has no second
@@ -1496,28 +1589,55 @@ pub trait LibraryQueryStore {
     /// for one scan; the filter reads this ONCE per scan, never per path.
     fn metadata_version(&self) -> Result<u32, StoreError>;
 
-    /// The flat library list's Listing Page at `offset`: the total number of
-    /// stored Tracks and one window of `limit` rows, in `order`, read as one
-    /// fact under a single connection acquisition. The default order
-    /// ([`TrackListOrder::PathAsc`]) is the canonical flat ordering.
-    fn tracks_page(
+    /// The flat library list's **keyset** Listing Page at `window` in `order`:
+    /// the total number of stored Tracks and one window of `limit` rows, read
+    /// as one fact under a single connection acquisition.
+    ///
+    /// `window` is the cursor anchor — the listing start, the rows strictly
+    /// after an anchor row's path, or the rows strictly before one (returned
+    /// in listing order). The anchor is named by the row's tiebreak identity
+    /// (its path); the adapter derives the keyset comparison from that row's
+    /// **stored** sort values so the comparison mirrors `order`'s `ORDER BY`
+    /// exactly (case-insensitive title/artist/album, ascending/descending
+    /// flips, null-duration placement, and the path tiebreak). A `limit` of
+    /// zero with [`ListingWindow::Start`] is the count read: it returns no
+    /// rows.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn tracks_anchor_page(
         &self,
         order: TrackListOrder,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Track>, StoreError>;
 
-    /// One window of the flat library list without its total. A Session
-    /// Projection whose total is already cached asks for only the rows it
-    /// needs; adapters may override this to skip the count query.
-    fn tracks_window(
+    /// One keyset window of the flat library list without its total.
+    fn tracks_anchor_window(
         &self,
         order: TrackListOrder,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Track>, StoreError> {
-        self.tracks_page(order, offset, limit).map(Page::into_rows)
+        self.tracks_anchor_page(order, window, limit)
+            .map(Page::into_rows)
     }
+
+    /// One **key page** of the flat library list: the ordered tiebreak
+    /// identities (Track paths) of up to `limit` rows starting at `window` in
+    /// `order`, without decoding any Track row. This is the read a cold jump
+    /// walks with — it keeps only the last cursor and advances an index
+    /// count — before fetching the target window by anchor. A `limit` of zero
+    /// returns no identities.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn tracks_keys_page(
+        &self,
+        order: TrackListOrder,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<TrackId>, StoreError>;
 
     /// The Library-count totals — tracks, artists, albums, genres — in ONE
     /// query (design-handoff issue 05), so the sidebar-counts read model
@@ -1547,58 +1667,115 @@ pub trait LibraryQueryStore {
         Ok(Vec::new())
     }
 
-    /// The search listing's Listing Page for `query` at `offset`: the match
-    /// total and one window of `limit` rows, in `order`, read as one fact
-    /// under a single connection acquisition.
-    fn search_page(
+    /// The search listing's **keyset** Listing Page at `window` in `order`:
+    /// the match total and one window of `limit` rows, read as one fact under
+    /// a single connection acquisition.
+    ///
+    /// The same search predicate the listing applies (`search_text`
+    /// substring) is applied **before** the keyset window, and the anchor
+    /// comparison is the same one [`Self::tracks_anchor_page`] uses — the
+    /// anchor row's stored sort values drive it, mirroring `order`'s
+    /// `ORDER BY` exactly (case-insensitive title/artist/album,
+    /// ascending/descending flips, null-duration placement, and the path
+    /// tiebreak). A `limit` of zero with [`ListingWindow::Start`] is the
+    /// count read: it returns no rows.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn search_anchor_page(
         &self,
         query: &str,
         order: TrackListOrder,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Track>, StoreError>;
 
-    /// One window of the search listing without its total.
-    fn search_window(
+    /// One keyset window of the search listing without its total.
+    fn search_anchor_window(
         &self,
         query: &str,
         order: TrackListOrder,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Track>, StoreError> {
-        self.search_page(query, order, offset, limit)
+        self.search_anchor_page(query, order, window, limit)
             .map(Page::into_rows)
     }
 
+    /// One **key page** of the search listing: the ordered tiebreak
+    /// identities (Track paths) of up to `limit` matching rows starting at
+    /// `window` in `order`, without decoding any Track row. The search
+    /// predicate is applied before the keyset window, exactly like
+    /// [`Self::search_anchor_page`]. A `limit` of zero returns no identities.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn search_keys_page(
+        &self,
+        query: &str,
+        order: TrackListOrder,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<TrackId>, StoreError>;
+
     // --- Custom Smart Playlist reads (rule trees as SQL) ------------------
 
-    /// A Custom Smart Playlist's Listing Page: the total number of Tracks its
-    /// Rule tree matches and one window of `limit` of them, in `order`, read as
-    /// one fact under a single connection acquisition.
+    /// A Custom Smart Playlist's **keyset** Listing Page at `window` in
+    /// `order`: the total number of Tracks its Rule tree matches and one
+    /// window of `limit` of them, read as one fact under a single connection
+    /// acquisition.
     ///
-    /// The tree is compiled to one predicate over the `tracks` table — never a
-    /// join to the `albums` or `artists` entity tables, because a Rule tests
-    /// the Track's own tag, not the album's. `needle` is the listing's current
-    /// search text and is combined into this read with `AND`, the way the folder
-    /// and genre-filtered reads combine theirs: a needle applied after paging
-    /// would silently drop rows from a window that was cut on the unfiltered
-    /// answer. `None` means no needle.
+    /// The compiled rule predicate (with `needle` combined in by `AND`) is
+    /// applied **before** the keyset window, and the anchor comparison is the
+    /// same one [`Self::tracks_anchor_page`] uses — the anchor row's stored
+    /// sort values drive it, mirroring `order`'s `ORDER BY` exactly. An
+    /// unreadable tree is refused before any SQL is prepared, the same
+    /// refusal the listing's rule predicate gives. A `limit` of zero with
+    /// [`ListingWindow::Start`] is the count read: it returns no rows.
     ///
-    /// A tree this store cannot turn into a predicate is an error carrying a
-    /// reason, never an empty page: a tree holding a field id this build does
-    /// not read, an operator its field does not permit, a Box with nothing in
-    /// it, or a tree wide enough to pass the engine's own ceiling on bound
-    /// values. Each is refused before any SQL is produced, and a listing that
-    /// cannot be computed says so instead of showing nothing — "no matches" and
-    /// "cannot tell" are different answers, and only one of them is a page.
-    fn custom_smart_playlist_page(
+    /// # Errors
+    /// Returns the compiler's reason for an unreadable tree, or
+    /// [`StoreError::InvalidOperation`] when the read fails.
+    fn custom_smart_playlist_anchor_page(
         &self,
         tree: &RuleTree,
         order: TrackListOrder,
         needle: Option<&str>,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Track>, StoreError>;
+
+    /// One keyset window of a Custom Smart Playlist without its total.
+    fn custom_smart_playlist_anchor_window(
+        &self,
+        tree: &RuleTree,
+        order: TrackListOrder,
+        needle: Option<&str>,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<Track>, StoreError> {
+        self.custom_smart_playlist_anchor_page(tree, order, needle, window, limit)
+            .map(Page::into_rows)
+    }
+
+    /// One **key page** of a Custom Smart Playlist: the ordered tiebreak
+    /// identities (Track paths) of up to `limit` matching rows starting at
+    /// `window` in `order`, without decoding any Track row. The compiled
+    /// rule predicate (with `needle` combined in) is applied before the keyset
+    /// window, exactly like [`Self::custom_smart_playlist_anchor_page`]. A
+    /// `limit` of zero returns no identities.
+    ///
+    /// # Errors
+    /// Returns the compiler's reason for an unreadable tree, or
+    /// [`StoreError::InvalidOperation`] when the read fails.
+    fn custom_smart_playlist_keys_page(
+        &self,
+        tree: &RuleTree,
+        order: TrackListOrder,
+        needle: Option<&str>,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<TrackId>, StoreError>;
 
     /// Every artist in the collection, name-ascending (byte-wise, matching
     /// the former UI sort). Each artist's `albums` lists its composite keys
@@ -1631,7 +1808,7 @@ pub trait LibraryQueryStore {
     fn folder_has_audio(&self, folder: &std::path::Path) -> Result<bool, StoreError>;
 
     /// Whether any stored Track under `folder` matches the search query
-    /// (same substring semantics as [`Self::search_page`]: the query is
+    /// (same substring semantics as [`Self::search_anchor_page`]: the query is
     /// lowercased in Rust and matched literally against the derived
     /// Rust-lowercased search text).
     fn folder_has_search_match(
@@ -1701,7 +1878,7 @@ pub trait LibraryQueryStore {
     /// out an `Arc` clone after that, and its length is the listener's
     /// distinct genre-entry count rather than their track count. The
     /// follow-up, if the Genres listing ever needs a capped list read of its
-    /// own, is to page it through [`Self::genres_page`] — which already
+    /// own, is to page it through [`Self::genres_anchor_page`] — which already
     /// answers a window plus the total — and to give the two membership
     /// questions a point read, not to bound this one. Deliberately **not**
     /// reused by the picker reads below: they answer a different question, on
@@ -1737,47 +1914,95 @@ pub trait LibraryQueryStore {
 
     // --- Entity hit reads (search across Library sections) -----------------
 
-    /// The hit-album Drill Column's Listing Page for `query` at `offset`:
-    /// the hit total and one window of `limit` albums in the canonical
-    /// browsing order, read as one fact under a single connection acquisition.
-    fn hit_albums_page(
+    /// The hit-album Drill Column's **keyset** Listing Page for `query` at
+    /// `window`: the hit total and one window of `limit` albums in the
+    /// canonical browsing order, read as one fact under a single connection
+    /// acquisition.
+    ///
+    /// The hit predicate ([`Self::hit_albums_anchor_page`]'s) is applied **before**
+    /// the keyset window, and the anchor comparison mirrors the canonical
+    /// browsing order exactly (album artist ascending, coalesced year
+    /// descending, title ascending) from the anchor row's stored sort values.
+    /// The anchor names an album by its identity (see
+    /// [`album_anchor_id`]). A `limit` of zero with [`ListingWindow::Start`]
+    /// is the count read: it returns no rows.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn hit_albums_anchor_page(
         &self,
         query: &str,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Album>, StoreError>;
 
-    /// One window of the hit-album listing without its total.
-    fn hit_albums_window(
+    /// One keyset window of the hit-album listing without its total.
+    fn hit_albums_anchor_window(
         &self,
         query: &str,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Album>, StoreError> {
-        self.hit_albums_page(query, offset, limit)
+        self.hit_albums_anchor_page(query, window, limit)
             .map(Page::into_rows)
     }
 
-    /// The hit-artist Drill Column's Listing Page for `query` at `offset`:
-    /// the hit total and one window of `limit` artists, name-ascending, read
-    /// as one fact under a single connection acquisition.
-    fn hit_artists_page(
+    /// One **key page** of the hit-album listing: the ordered album
+    /// identities (see [`album_anchor_id`]) of up to `limit` hit albums
+    /// starting at `window`, without decoding any album row. The hit
+    /// predicate is applied before the keyset window.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn hit_albums_keys_page(
         &self,
         query: &str,
-        offset: usize,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError>;
+
+    /// The hit-artist Drill Column's **keyset** Listing Page for `query` at
+    /// `window`: the hit total and one window of `limit` artists,
+    /// name-ascending, read as one fact under a single connection acquisition.
+    ///
+    /// The hit predicate ([`Self::hit_artists_anchor_page`]'s) is applied **before**
+    /// the keyset window, and the anchor comparison mirrors the
+    /// name-ascending order from the anchor row's stored name. The anchor
+    /// names an artist by its name. A `limit` of zero with
+    /// [`ListingWindow::Start`] is the count read: it returns no rows.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn hit_artists_anchor_page(
+        &self,
+        query: &str,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Artist>, StoreError>;
 
-    /// One window of the hit-artist listing without its total.
-    fn hit_artists_window(
+    /// One keyset window of the hit-artist listing without its total.
+    fn hit_artists_anchor_window(
         &self,
         query: &str,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Artist>, StoreError> {
-        self.hit_artists_page(query, offset, limit)
+        self.hit_artists_anchor_page(query, window, limit)
             .map(Page::into_rows)
     }
+
+    /// One **key page** of the hit-artist listing: the ordered artist names
+    /// of up to `limit` hit artists starting at `window`, without decoding
+    /// any artist row. The hit predicate is applied before the keyset window.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn hit_artists_keys_page(
+        &self,
+        query: &str,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError>;
 
     /// One album's tracks that match `query`, in canonical album-track
     /// order (track number ascending with missing numbers first, path
@@ -1804,33 +2029,27 @@ pub trait LibraryQueryStore {
     /// Unknown artists yield `false`.
     fn artist_is_name_hit(&self, artist: &str, query: &str) -> Result<bool, StoreError>;
 
-    /// One bounded window of hit albums within `genre` for `query`, in the
-    /// canonical browsing order. An album appears when it holds at least one
-    /// track with `genre` (semicolon-separated entries, exactly like
-    /// [`Self::artists_in_genre`]) and is itself a hit — its album artist or
-    /// title matches, or a genre-bearing member track matches. Each returned
-    /// album carries only the genre-bearing hit track ids in canonical
-    /// album-track order.
-    fn hit_albums_in_genre(
-        &self,
-        genre: &str,
-        query: &str,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<Album>, StoreError>;
+    /// Every hit album within `genre` for `query`, in the canonical browsing
+    /// order. An album appears when it holds at least one track with `genre`
+    /// (semicolon-separated entries, exactly like [`Self::artists_in_genre`])
+    /// and is itself a hit — its album artist or title matches, or a
+    /// genre-bearing member track matches. Each returned album carries only
+    /// the genre-bearing hit track ids in canonical album-track order.
+    ///
+    /// This is an unbounded whole-list read: the genre-scoped hit columns
+    /// materialize and slice their rows in Rust rather than paging through the
+    /// store, so it carries no offset or limit.
+    fn hit_albums_in_genre(&self, genre: &str, query: &str) -> Result<Vec<Album>, StoreError>;
 
-    /// One bounded window of hit artists within `genre` for `query`,
-    /// name-ascending. An artist appears when at least one of its albums is
-    /// a genre-scoped hit (holds a `genre`-bearing track and is itself a
-    /// hit); each artist carries only those genre-scoped hit-album keys in
-    /// canonical browsing order.
-    fn hit_artists_in_genre(
-        &self,
-        genre: &str,
-        query: &str,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<Artist>, StoreError>;
+    /// Every hit artist within `genre` for `query`, name-ascending. An artist
+    /// appears when at least one of its albums is a genre-scoped hit (holds a
+    /// `genre`-bearing track and is itself a hit); each artist carries only
+    /// those genre-scoped hit-album keys in canonical browsing order.
+    ///
+    /// This is an unbounded whole-list read: the genre-scoped hit column
+    /// materializes and slices its rows in Rust, so it carries no offset or
+    /// limit.
+    fn hit_artists_in_genre(&self, genre: &str, query: &str) -> Result<Vec<Artist>, StoreError>;
 
     /// One album's tracks that match `query` among the tracks carrying
     /// `genre` (semicolon-separated entries), in canonical album-track
@@ -1852,123 +2071,236 @@ pub trait LibraryQueryStore {
     // --- Paged browse reads (paginate-browse-columns) ----------------------
     //
     // The browse columns (Artists, Albums, Genres) and the genre drill-downs
-    // serve bounded windows with authoritative totals exactly like the flat
+    // serve anchored windows with authoritative totals exactly like the flat
     // and hit listings (ADR 0003). Each windowed read takes the list's
     // explicit [`SortDirection`] so the A–Z / Z–A toggle lands in the SQL
-    // `ORDER BY` — page offsets stay aligned when the sort reverses, and
+    // `ORDER BY` — a window stays aligned when the sort reverses, and
     // descending is exact descending SQL order, not an in-memory reversal.
 
-    /// The Artists root's Listing Page at `offset` for `direction`: the
-    /// artist total and one window of `limit` artists, each carrying its
-    /// album keys, read as one fact under a single connection acquisition.
-    fn artists_page(
+    /// The Artists root's **keyset** Listing Page at `window` for
+    /// `direction`: the artist total and one window of `limit` artists, each
+    /// carrying its album keys, read as one fact under a single connection
+    /// acquisition.
+    ///
+    /// The anchor comparison mirrors the listing's name order
+    /// (`name COLLATE NOCASE ASC|DESC`) from the anchor row's stored name; the
+    /// anchor names an artist by its name. A `limit` of zero with
+    /// [`ListingWindow::Start`] is the count read: it returns no rows.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn artists_anchor_page(
         &self,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Artist>, StoreError>;
 
-    /// One window of the Artists root without its total.
-    fn artists_window(
+    /// One keyset window of the Artists root without its total.
+    fn artists_anchor_window(
         &self,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Artist>, StoreError> {
-        self.artists_page(direction, offset, limit)
+        self.artists_anchor_page(direction, window, limit)
             .map(Page::into_rows)
     }
 
-    /// The Albums root's Listing Page at `offset` for `direction`: the album
-    /// total and one window of `limit` albums in the flat browsing order or
-    /// its exact reversal, read as one fact under a single connection
-    /// acquisition.
-    fn albums_page(
+    /// One **key page** of the Artists root: the ordered artist names of up
+    /// to `limit` artists starting at `window` in `direction`, without
+    /// decoding any artist row.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn artists_keys_page(
         &self,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError>;
+
+    /// The Albums root's **keyset** Listing Page at `window` for `direction`:
+    /// the album total and one window of `limit` albums in the flat browsing
+    /// order or its exact reversal, read as one fact under a single
+    /// connection acquisition.
+    ///
+    /// The anchor comparison mirrors the mixed-direction browsing order
+    /// exactly (`album_artist COLLATE NOCASE ASC, COALESCE(year, 0) DESC,
+    /// title COLLATE NOCASE ASC`, and its exact reversal) from the anchor
+    /// row's stored sort values; the anchor names an album by its identity
+    /// (see [`album_anchor_id`]). A `limit` of zero with
+    /// [`ListingWindow::Start`] is the count read: it returns no rows.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn albums_anchor_page(
+        &self,
+        direction: SortDirection,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Album>, StoreError>;
 
-    /// One window of the Albums root without its total.
-    fn albums_window(
+    /// One keyset window of the Albums root without its total.
+    fn albums_anchor_window(
         &self,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Album>, StoreError> {
-        self.albums_page(direction, offset, limit)
+        self.albums_anchor_page(direction, window, limit)
             .map(Page::into_rows)
     }
 
-    /// The Genres root's Listing Page at `offset` for `direction`: the genre
-    /// total and one window of `limit` entries, read as one fact under a
-    /// single connection acquisition.
-    fn genres_page(
+    /// One **key page** of the Albums root: the ordered album identities
+    /// (see [`album_anchor_id`]) of up to `limit` albums starting at `window`
+    /// in `direction`, without decoding any album row.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn albums_keys_page(
         &self,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError>;
+
+    /// The Genres root's **keyset** Listing Page at `window` for `direction`:
+    /// the genre total and one window of `limit` entries, read as one fact
+    /// under a single connection acquisition.
+    ///
+    /// The anchor comparison mirrors the listing's genre-name order
+    /// (`genre ASC|DESC`) from the anchor row's genre name; the anchor names
+    /// a genre by its name. A `limit` of zero with [`ListingWindow::Start`]
+    /// is the count read: it returns no rows.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn genres_anchor_page(
+        &self,
+        direction: SortDirection,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<GenreCount>, StoreError>;
 
-    /// One window of the Genres root without its total.
-    fn genres_window(
+    /// One keyset window of the Genres root without its total.
+    fn genres_anchor_window(
         &self,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<GenreCount>, StoreError> {
-        self.genres_page(direction, offset, limit)
+        self.genres_anchor_page(direction, window, limit)
             .map(Page::into_rows)
     }
 
-    /// The genre drill-down's Listing Page of artists within `genre` at
-    /// `offset`: the total and one window of `limit` artists, read as one
-    /// fact under a single connection acquisition.
-    fn artists_in_genre_page(
+    /// One **key page** of the Genres root: the ordered genre names of up to
+    /// `limit` entries starting at `window` in `direction`, without any
+    /// per-genre count work beyond the listing's own.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn genres_keys_page(
+        &self,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError>;
+
+    /// The genre drill-down's **keyset** Listing Page of artists within
+    /// `genre` at `window`: the total and one window of `limit` artists, read
+    /// as one fact under a single connection acquisition.
+    ///
+    /// The anchor comparison mirrors the name order (`name ASC|DESC`) from the
+    /// anchor row's stored name; the anchor names an artist by its name. A
+    /// `limit` of zero with [`ListingWindow::Start`] is the count read: it
+    /// returns no rows.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn artists_in_genre_anchor_page(
         &self,
         genre: &str,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Artist>, StoreError>;
 
-    /// One window of a genre's artists without its total.
-    fn artists_in_genre_window(
+    /// One keyset window of a genre's artists without its total.
+    fn artists_in_genre_anchor_window(
         &self,
         genre: &str,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Artist>, StoreError> {
-        self.artists_in_genre_page(genre, direction, offset, limit)
+        self.artists_in_genre_anchor_page(genre, direction, window, limit)
             .map(Page::into_rows)
     }
 
-    /// The artist-and-genre drill-down's Listing Page at `offset`: the album
-    /// total and one window of `limit` albums, read as one fact under a
-    /// single connection acquisition.
-    fn artist_albums_in_genre_page(
+    /// One **key page** of a genre's artists: the ordered artist names of up
+    /// to `limit` artists starting at `window` in `direction`.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn artists_in_genre_keys_page(
+        &self,
+        genre: &str,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError>;
+
+    /// The artist-and-genre drill-down's **keyset** Listing Page at `window`:
+    /// the album total and one window of `limit` albums, read as one fact
+    /// under a single connection acquisition.
+    ///
+    /// The anchor comparison mirrors the drill-down's order exactly
+    /// (`COALESCE(year, 0) DESC, title COLLATE NOCASE ASC` and its exact
+    /// reversal, scoped to `artist`'s albums that hold `genre`) from the
+    /// anchor row's stored sort values; the anchor names an album by its
+    /// identity (see [`album_anchor_id`]). A `limit` of zero with
+    /// [`ListingWindow::Start`] is the count read: it returns no rows.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn artist_albums_in_genre_anchor_page(
         &self,
         artist: &str,
         genre: &str,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Page<Album>, StoreError>;
 
-    /// One window of an artist's albums within a genre without its total.
-    fn artist_albums_in_genre_window(
+    /// One keyset window of an artist's albums within a genre without its
+    /// total.
+    fn artist_albums_in_genre_anchor_window(
         &self,
         artist: &str,
         genre: &str,
         direction: SortDirection,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<Album>, StoreError> {
-        self.artist_albums_in_genre_page(artist, genre, direction, offset, limit)
+        self.artist_albums_in_genre_anchor_page(artist, genre, direction, window, limit)
             .map(Page::into_rows)
     }
+
+    /// One **key page** of an artist's albums within a genre: the ordered
+    /// album identities (see [`album_anchor_id`]) of up to `limit` albums
+    /// starting at `window` in `direction`, without decoding any album row.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn artist_albums_in_genre_keys_page(
+        &self,
+        artist: &str,
+        genre: &str,
+        direction: SortDirection,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError>;
 
     // --- Custom Smart Playlist value pickers ------------------------------
     //
@@ -2162,7 +2494,10 @@ pub trait FidelityStore: Send + Sync {
     /// filtered by the flagged predicate — a non-zero finding mask or a
     /// failed analysis, the same predicate [`FidelityCoverage::flagged`]
     /// counts — so the header count and the served rows cannot disagree.
-    /// Ordered by `tracks.path` ascending, honoring `offset` and `limit`.
+    /// Ordered by `tracks.path` ascending; the window starts at `window`
+    /// (the listing start, the rows after a path, or the rows before a path
+    /// returned in path order) and is capped by `limit`. A `limit` of zero
+    /// with [`ListingWindow::Start`] is the count read: it returns no rows.
     /// Tracks with no row at the version, and rows at any other version,
     /// are never served. Each row joins the Track to its Passport's summary
     /// at the version — status, error and finding mask — as a
@@ -2173,9 +2508,25 @@ pub trait FidelityStore: Send + Sync {
     fn flagged_page(
         &self,
         analysis_version: u32,
-        offset: usize,
+        window: ListingWindow,
         limit: usize,
     ) -> Result<Vec<FlaggedTrack>, StoreError>;
+
+    /// One **key page** of the flagged review list: the ordered tiebreak
+    /// identities (paths) of up to `limit` flagged rows starting at `window`,
+    /// without joining or decoding any Track row. This is the read a cold
+    /// jump walks with — it keeps only the last cursor and advances an index
+    /// count, never full-row window decode — before fetching the target
+    /// window by anchor. A `limit` of zero returns no identities.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::InvalidOperation`] when the read fails.
+    fn flagged_keys_page(
+        &self,
+        analysis_version: u32,
+        window: ListingWindow,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError>;
 
     /// The session fidelity generation bumped after each committed fidelity
     /// batch. Clones share the implementor's own counter.

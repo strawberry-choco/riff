@@ -41,8 +41,9 @@ jobs:
       # cargo version is not something this workflow should quietly depend on:
       # the manifests are edition 2024, which older cargo cannot parse. Pin the
       # same toolchain the build job installs, minus the lint components that
-      # only CI needs. The version is ci.yml's pin — these workflows are one
-      # decision, so bump the three `toolchain:` values together or not at all.
+      # only CI needs. The version is ci.yml's and the root rust-toolchain.toml's
+      # pin — one decision, so bump the file and every `toolchain:` value in
+      # both workflows together or not at all.
       - name: Install Rust
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
         with:

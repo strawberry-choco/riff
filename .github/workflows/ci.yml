@@ -58,7 +58,9 @@ jobs:
       # `assert_is_empty`). `msrv` in the manifests is separate — 1.97, and no job
       # enforces it. Bump deliberately: install the new version locally and get a
       # clean `cargo +<new> clippy --locked --all-targets --keep-going -- -D warnings`
-      # first, remembering that a platform's `cfg` arms compile only on it.
+      # first, remembering that a platform's `cfg` arms compile only on it. The
+      # root `rust-toolchain.toml` carries the same version for local runs — move
+      # it with these `toolchain:` values.
       - name: Install Rust
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
         with:

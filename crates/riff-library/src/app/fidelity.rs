@@ -1394,7 +1394,6 @@ mod tests {
                 })
                 .count();
             assert_eq!(levels, 1, "exactly one spectrum level fires: {produced:?}");
-            assert!(!produced.is_empty());
         }
     }
 
